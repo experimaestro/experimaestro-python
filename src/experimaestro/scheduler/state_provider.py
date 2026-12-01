@@ -1538,15 +1538,9 @@ class OfflineStateProvider(StateProvider):
         # of their services); a new service changes the membership of the
         # cached services lists of its run, which are dropped (and only them,
         # to keep the started service instances of the other runs)
-        elif isinstance(event, ServiceStateChangedEvent):
+        elif isinstance(event, (ServiceStateChangedEvent, ServiceAddedEvent)):
             self._apply_to_cached_experiments(event)
-            self._query_cache.touch()
-            self._update_cached_service_state(event)
-
-        elif isinstance(event, ServiceAddedEvent):
-            self._apply_to_cached_experiments(event)
-            self._query_cache.touch()
-            self._drop_cached_services(event)
+            self._update_cached_queries(event)
 
     def _cached_services_of(
         self, event: "ServiceEventBase"
@@ -1611,6 +1605,8 @@ class OfflineStateProvider(StateProvider):
             ActionAddedEvent,
             ExperimentJobStateEvent,
             JobSubmittedEvent,
+            ServiceAddedEvent,
+            ServiceStateChangedEvent,
         )
 
         match event:
@@ -1625,6 +1621,12 @@ class OfflineStateProvider(StateProvider):
             case ActionAddedEvent():
                 self._query_cache.touch()
                 self._drop_run_objects(event.experiment_id, event.run_id or None)
+            case ServiceStateChangedEvent():
+                self._query_cache.touch()
+                self._update_cached_service_state(event)
+            case ServiceAddedEvent():
+                self._query_cache.touch()
+                self._drop_cached_services(event)
 
     def _drop_run_objects(self, experiment_id: str, run_id: str | None) -> None:
         """Drop the cached objects of a run, which got new ones

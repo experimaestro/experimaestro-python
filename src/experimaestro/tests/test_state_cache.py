@@ -8,6 +8,7 @@ asks for a full refresh (``refresh=True``).
 import threading
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -672,3 +673,92 @@ def test_service_state_changed_updates_cached_services(provider):
     assert cached is service
     assert cached.state.name == "RUNNING"
     assert provider.calls["services:exp1"] == 1
+
+
+def _write_run_status(workspace: Path, exp_id: str, run_id: str) -> Path:
+    import json
+
+    run_dir = workspace / "experiments" / exp_id / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    status = {
+        "experiment_id": exp_id,
+        "run_id": run_id,
+        "status": "running",
+        "jobs": {},
+        "services": {},
+        "actions": {},
+        "events_count": 0,
+    }
+    (run_dir / "status.json").write_text(json.dumps(status))
+    return run_dir
+
+
+def test_workspace_provider_service_added_invalidates_services_cache(tmp_path):
+    """WorkspaceStateProvider._on_experiment_event drops cached services on ServiceAddedEvent
+
+    Regression test: if get_services() is queried for a relaunched run before
+    ServiceAddedEvent arrives, the cached empty list must be invalidated when
+    the service is later registered.
+    """
+    from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
+
+    _write_run_status(tmp_path, "exp1", "run1")
+    (tmp_path / "experiments" / "exp1" / "current").symlink_to("run1")
+
+    provider = WorkspaceStateProvider(tmp_path, no_cleanup=True)
+    try:
+        assert provider.get_services("exp1", "run1") == []
+
+        provider._on_experiment_event(
+            "exp1",
+            ServiceAddedEvent(
+                experiment_id="exp1",
+                run_id="run1",
+                service_id="tensorboard",
+                description="TensorBoard",
+                service_class="xpmir.TensorboardService",
+                state_dict={},
+            ),
+        )
+
+        services = provider.get_services("exp1", "run1")
+        assert [s.id for s in services] == ["tensorboard"]
+
+        provider._on_experiment_event(
+            "exp1",
+            ServiceStateChangedEvent(
+                experiment_id="exp1",
+                run_id="run1",
+                service_id="tensorboard",
+                state="RUNNING",
+            ),
+        )
+        (svc,) = provider.get_services("exp1", "run1")
+        assert svc.state.name == "RUNNING"
+    finally:
+        provider.close()
+
+
+def test_workspace_provider_refresh_resolves_updated_current_run(tmp_path):
+    """Explicit refresh=True re-reads the current run symlink on WorkspaceStateProvider"""
+    from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
+
+    _write_run_status(tmp_path, "exp1", "run1")
+    _write_run_status(tmp_path, "exp1", "run2")
+    current_link = tmp_path / "experiments" / "exp1" / "current"
+    current_link.symlink_to("run1")
+
+    provider = WorkspaceStateProvider(tmp_path, no_cleanup=True)
+    try:
+        exp = provider.get_experiment("exp1")
+        assert exp is not None
+        assert exp.run_id == "run1"
+
+        current_link.unlink()
+        current_link.symlink_to("run2")
+
+        refreshed = provider.get_experiment("exp1", refresh=True)
+        assert refreshed is not None
+        assert refreshed.run_id == "run2"
+    finally:
+        provider.close()

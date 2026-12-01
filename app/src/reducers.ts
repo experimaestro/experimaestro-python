@@ -274,7 +274,8 @@ function dropJobsOnRunChange(
   runId: string | null | undefined,
 ) {
   if (
-    draft.currentExperiment === experimentId &&
+    (draft.currentExperiment === experimentId ||
+      draft.currentExperiment === null) &&
     draft.currentRun === null &&
     runId &&
     prevRunId &&
@@ -445,6 +446,7 @@ export const slice = createSlice({
         // The server only sends the events of the experiment whose jobs were
         // last requested: the jobs of the others would go stale, and are
         // requested again when shown (App.tsx)
+        draft.jobs = { byId: {}, ids: [] };
         draft.jobsRequested = [];
       }
       if (payload.run !== draft.currentRun) {
@@ -456,8 +458,31 @@ export const slice = createSlice({
     },
 
 
-    setRuns(draft, action: PayloadAction<Run[]>) {
-      draft.runs = action.payload;
+    setRuns(
+      draft,
+      action: PayloadAction<{ experimentId?: string; runs: Run[] }>,
+    ) {
+      const { experimentId, runs } = action.payload;
+      if (
+        experimentId &&
+        draft.currentExperiment &&
+        experimentId !== draft.currentExperiment
+      ) {
+        return;
+      }
+      draft.runs = runs;
+      const targetExpId = experimentId || draft.currentExperiment;
+      if (targetExpId && draft.experiments.byId[targetExpId]) {
+        const current = runs.find((r) => r.isCurrent);
+        const currentRunId = current?.run_id || current?.current_run_id;
+        if (currentRunId) {
+          const prevRunId = draft.experiments.byId[targetExpId].current_run_id;
+          if (prevRunId !== currentRunId) {
+            draft.experiments.byId[targetExpId].current_run_id = currentRunId;
+            dropJobsOnRunChange(draft, targetExpId, prevRunId, currentRunId);
+          }
+        }
+      }
     },
 
 

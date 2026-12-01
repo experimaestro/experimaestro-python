@@ -29,6 +29,9 @@ const Actions: React.FC = () => {
   const actionsState = useAppSelector((s) => s.db.actions);
   const currentExperiment = useAppSelector((s) => s.db.currentExperiment);
   const currentRun = useAppSelector((s) => s.db.currentRun);
+  const currentRunId = useAppSelector((s) =>
+    currentExperiment ? s.db.experiments.byId[currentExperiment]?.current_run_id : null,
+  );
   const connectionStatus = useAppSelector((s) => s.db.connectionStatus);
   const dispatch = useDispatch();
   const { success, error, info } = useMessages();
@@ -43,7 +46,7 @@ const Actions: React.FC = () => {
     if (connectionStatus !== "connected") return;
     dispatch(storeActions.clearActions());
     client.request_actions(currentExperiment, currentRun);
-  }, [connectionStatus, currentExperiment, currentRun]);
+  }, [connectionStatus, currentExperiment, currentRun, currentRunId]);
 
   // Register the action round-trip callbacks
   useEffect(() => {
