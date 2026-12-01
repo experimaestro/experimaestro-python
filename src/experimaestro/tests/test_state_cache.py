@@ -762,3 +762,195 @@ def test_workspace_provider_refresh_resolves_updated_current_run(tmp_path):
         assert refreshed.run_id == "run2"
     finally:
         provider.close()
+
+
+def test_started_service_survives_experiment_cache_invalidation(provider):
+    """Started services in _service_cache survive experiment/run invalidations
+    (e.g. killing, finishing, or relaunching an experiment)"""
+    from experimaestro.scheduler.state_status import RunCompletedEvent
+
+    provider.services[("exp1", "run1")] = [_service("tensorboard", "run1")]
+    (service,) = provider.get_services("exp1", run_id="run1")
+    service._state_name = "RUNNING"
+
+    # Simulate storage returning a fresh STOPPED instance on re-read
+    provider.services[("exp1", "run1")] = [_service("tensorboard", "run1")]
+
+    for event in (
+        ExperimentUpdatedEvent(experiment_id="exp1"),
+        RunUpdatedEvent(experiment_id="exp1", run_id="run1"),
+        RunCompletedEvent(experiment_id="exp1", run_id="run1"),
+    ):
+        provider.apply_event(event)
+        assert provider.get_started_services() == [service]
+        (fetched,) = provider.get_services("exp1", run_id="run1")
+        assert fetched is service
+        assert fetched.state.name == "RUNNING"
+
+    # Once stopped, get_started_services drops it and refresh replaces it
+    service._state_name = "STOPPED"
+    assert provider.get_started_services() == []
+    (fresh,) = provider.get_services("exp1", run_id="run1", refresh=True)
+    assert fresh is not service
+    assert fresh.state.name == "STOPPED"
+
+
+def test_started_service_survives_service_added_and_refresh(provider):
+    """Adding another service to the same run or refreshing preserves running services"""
+    provider.services[("exp1", "run1")] = [_service("s1", "run1")]
+    (running_s1,) = provider.get_services("exp1", run_id="run1")
+    running_s1._state_name = "RUNNING"
+
+    # Storage now has a fresh STOPPED s1 and a newly added s2
+    provider.services[("exp1", "run1")] = [
+        _service("s1", "run1"),
+        _service("s2", "run1"),
+    ]
+    provider.apply_event(
+        ServiceAddedEvent(experiment_id="exp1", run_id="run1", service_id="s2")
+    )
+
+    services = provider.get_services("exp1", run_id="run1")
+    assert [s.id for s in services] == ["s1", "s2"]
+    assert services[0] is running_s1
+    assert services[0].state.name == "RUNNING"
+
+    refreshed = provider.get_services("exp1", run_id="run1", refresh=True)
+    assert refreshed[0] is running_s1
+
+
+def test_current_run_shares_cache_key_with_explicit_run_id(provider):
+    """run_id=None resolves to get_current_run() so Current run and explicit run_id
+    share the exact same cache entry"""
+    provider.get_jobs("exp1")
+    provider.get_jobs("exp1", run_id="run1")
+    assert provider.calls["jobs:exp1"] == 1
+
+    provider.get_tags_map("exp1")
+    provider.get_tags_map("exp1", run_id="run1")
+    assert provider.calls["tags:exp1"] == 1
+
+    provider.get_dependencies_map("exp1")
+    provider.get_dependencies_map("exp1", run_id="run1")
+    assert provider.calls["deps:exp1"] == 1
+
+    provider.get_experiment_job_info("exp1")
+    provider.get_experiment_job_info("exp1", run_id="run1")
+    assert provider.calls["job_info:exp1"] == 1
+
+    provider.get_run_objects("exp1")
+    provider.get_run_objects("exp1", run_id="run1")
+    assert provider.calls["objects:exp1:run1"] == 1
+
+
+def test_state_bridge_broadcasts_job_add_on_submitted_experiment_job_state(provider):
+    """StateBridge sends job.add for ExperimentJobStateEvent(scheduler_state='submitted')
+    and job.update for subsequent states"""
+    import asyncio
+    from experimaestro.webui.state_bridge import StateBridge
+
+    sent: list[tuple[str, dict]] = []
+
+    class FakeWSHandler:
+        def recipients(self, event):
+            return ["ws1"]
+
+        async def send_event(self, event, msg_type, payload, recipients=None):
+            sent.append((msg_type, payload))
+
+    bridge = StateBridge.__new__(StateBridge)
+    bridge.state_provider = provider
+    bridge.ws_handler = FakeWSHandler()
+
+    asyncio.run(
+        bridge._handle_experiment_job_state(
+            ExperimentJobStateEvent(
+                job_id="exp1-job",
+                task_id="task.a",
+                experiment_id="exp1",
+                run_id="run1",
+                scheduler_state="submitted",
+            )
+        )
+    )
+    asyncio.run(
+        bridge._handle_experiment_job_state(
+            ExperimentJobStateEvent(
+                job_id="exp1-job",
+                task_id="task.a",
+                experiment_id="exp1",
+                run_id="run1",
+                scheduler_state="running",
+            )
+        )
+    )
+
+    assert [msg_type for msg_type, _ in sent] == ["job.add", "job.update"]
+    assert sent[0][1]["jobId"] == sent[1][1]["jobId"]
+    assert sent[0][1]["experimentIds"] == ["exp1"]
+
+
+def test_submitted_job_without_tags_or_deps_is_added_to_experiment_and_get_job(
+    provider,
+):
+    """ExperimentJobStateEvent(scheduler_state='submitted') with no tags/deps
+    populates MockExperiment.job_infos and makes get_job() return the cached job
+    even before its directory exists on disk"""
+    exp = MockExperiment(workdir=None, run_id="run1", experiment_id_override="exp1")
+    event = ExperimentJobStateEvent(
+        job_id="root-job",
+        task_id="task.root",
+        experiment_id="exp1",
+        run_id="run1",
+        scheduler_state="submitted",
+        tags=[],
+        depends_on=[],
+    )
+    exp.apply_event(event)
+    assert "root-job" in exp.job_infos
+    assert exp.job_infos["root-job"].task_id == "task.root"
+
+    # Simulate _fetch_job returning None (directory not yet created on disk)
+    provider._fetch_job = lambda task_id, job_id, *, refresh=False: None
+    assert provider.get_job("task.root", "root-job") is None
+
+    provider.apply_event(event)
+    job = provider.get_job("task.root", "root-job")
+    assert job is not None
+    assert job.identifier == "root-job"
+
+
+def test_proxy_service_url_falls_back_to_started_service_after_relaunch(provider):
+    """When an experiment relaunches (current_run=run2, STOPPED), proxy sub-requests
+    without runId still resolve to the RUNNING service from run1"""
+    from types import SimpleNamespace
+    from experimaestro.webui.routes.proxy import _service_url
+
+    svc_run1 = _service("tensorboard", "run1")
+    svc_run1._state_name = "RUNNING"
+    svc_run1._url = "http://localhost:54819"
+    svc_run1.to_service = lambda: svc_run1
+    svc_run1.get_url = lambda: "http://localhost:54819"
+
+    svc_run2 = _service("tensorboard", "run2")
+    svc_run2._state_name = "STOPPED"
+    svc_run2.to_service = lambda: svc_run2
+
+    provider.services[("exp1", "run1")] = [svc_run1]
+    provider.services[("exp1", "run2")] = [svc_run2]
+
+    # Populate _service_cache with running run1 service
+    provider.get_services("exp1", run_id="run1")
+    # Switch current run to run2
+    provider._fetch_current_run = lambda exp_id, *, refresh=False: "run2"
+    provider.apply_event(RunUpdatedEvent(experiment_id="exp1", run_id="run2"))
+
+    server = SimpleNamespace(state_provider=provider)
+    url, err = _service_url(server, "exp1", "tensorboard", None)
+    assert err is None
+    assert url == "http://localhost:54819"
+
+    # Explicit run_id=run1 also resolves directly
+    url_explicit, err_explicit = _service_url(server, "exp1", "tensorboard", "run1")
+    assert err_explicit is None
+    assert url_explicit == "http://localhost:54819"

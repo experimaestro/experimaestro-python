@@ -88,11 +88,17 @@ const Services = () => {
                             size="sm"
                             variant="outline-primary"
                             className="me-1"
-                            href={`/services/${encodeURIComponent(
-                              experimentId,
-                            )}/${encodeURIComponent(id)}/${
-                              svc.runId ? `?runId=${encodeURIComponent(svc.runId)}` : ""
-                            }`}
+                            href={
+                              svc.runId
+                                ? `/services/${encodeURIComponent(
+                                    experimentId,
+                                  )}/runs/${encodeURIComponent(
+                                    svc.runId,
+                                  )}/${encodeURIComponent(id)}/`
+                                : `/services/${encodeURIComponent(
+                                    experimentId,
+                                  )}/${encodeURIComponent(id)}/`
+                            }
                             target="_blank"
                           >
                             Open

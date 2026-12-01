@@ -138,8 +138,11 @@ class StateBridge:
         await self._broadcast_job_update(event)
 
     async def _handle_experiment_job_state(self, event: ExperimentJobStateEvent):
-        """Handle scheduler lifecycle state change - broadcast job.update"""
-        await self._broadcast_job_update(event)
+        """Handle scheduler lifecycle state change - broadcast job.add or job.update"""
+        if event.scheduler_state == "submitted":
+            await self._handle_job_submitted(event)
+        else:
+            await self._broadcast_job_update(event)
 
     async def _handle_job_progress(self, event: JobProgressEvent):
         """Handle progress update - broadcast job.update"""
@@ -183,7 +186,9 @@ class StateBridge:
                 recipients,
             )
 
-    async def _handle_job_submitted(self, event: JobSubmittedEvent):
+    async def _handle_job_submitted(
+        self, event: JobSubmittedEvent | ExperimentJobStateEvent
+    ):
         """Handle job added to experiment - broadcast job.add"""
         from experimaestro.webui.websocket import serialize_job
 

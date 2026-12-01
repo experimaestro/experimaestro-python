@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, Request, Response, WebSocket
 from fastapi.responses import RedirectResponse
@@ -14,11 +15,40 @@ logger = logging.getLogger("xpm.webui.proxy")
 router = APIRouter()
 
 
+def _run_id_from_headers(headers) -> str | None:
+    """Extract runId query parameter from the Referer header if present."""
+    referer = headers.get("referer")
+    if not referer:
+        return None
+    params = parse_qs(urlparse(referer).query)
+    values = params.get("runId")
+    return values[0] if values else None
+
+
 def _service_url(server, experiment_id: str, service_id: str, run_id):
     """Returns ``(url, None)``, or ``(None, (status, message))``"""
     service = find_service(
         server.state_provider, experiment_id, service_id, run_id=run_id
     )
+    # When no run_id was specified (e.g. a service's relative sub-requests on
+    # the legacy URL after an experiment relaunched), fall back to a running
+    # service for the same (experiment_id, service_id)
+    if run_id is None and (
+        service is None or service.to_service().state.name != "RUNNING"
+    ):
+        started = next(
+            (
+                s
+                for s in server.state_provider.get_started_services()
+                if s.experiment_id == experiment_id
+                and s.id == service_id
+                and s.to_service().state.name == "RUNNING"
+            ),
+            None,
+        )
+        if started is not None:
+            service = started
+
     if service is None:
         return None, (404, f"Service {service_id} not found")
 
@@ -33,22 +63,23 @@ def _service_url(server, experiment_id: str, service_id: str, run_id):
     return base_url.rstrip("/"), None
 
 
-@router.api_route(
-    "/services/{experiment_id}/{service_id}/{path:path}",
-    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-)
-async def proxy_service(
-    request: Request, experiment_id: str, service_id: str, path: str = ""
-):
-    """Proxy requests to a service
-
-    Routes /services/{experiment_id}/{service_id}/{path} to the service's URL.
-    """
+async def _proxy_http(
+    request: Request,
+    experiment_id: str,
+    service_id: str,
+    path: str,
+    run_id: str | None,
+) -> Response:
+    resolved_run_id = (
+        run_id
+        or request.query_params.get("runId")
+        or _run_id_from_headers(request.headers)
+    )
     base_url, error = _service_url(
         request.app.state.server,
         experiment_id,
         service_id,
-        request.query_params.get("runId"),
+        resolved_run_id,
     )
     if base_url is None:
         status, message = error
@@ -109,6 +140,44 @@ async def proxy_service(
         )
 
 
+@router.get("/services/{experiment_id}/runs/{run_id}/{service_id}")
+async def redirect_run_service(experiment_id: str, run_id: str, service_id: str):
+    """Redirect to run-scoped service with trailing slash"""
+    return RedirectResponse(
+        url=f"/services/{experiment_id}/runs/{run_id}/{service_id}/",
+        status_code=308,
+    )
+
+
+@router.api_route(
+    "/services/{experiment_id}/runs/{run_id}/{service_id}/{path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+)
+async def proxy_run_service(
+    request: Request,
+    experiment_id: str,
+    run_id: str,
+    service_id: str,
+    path: str = "",
+):
+    """Proxy requests to a run-scoped service so relative sub-requests keep run_id"""
+    return await _proxy_http(request, experiment_id, service_id, path, run_id)
+
+
+@router.api_route(
+    "/services/{experiment_id}/{service_id}/{path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+)
+async def proxy_service(
+    request: Request, experiment_id: str, service_id: str, path: str = ""
+):
+    """Proxy requests to a service
+
+    Routes /services/{experiment_id}/{service_id}/{path} to the service's URL.
+    """
+    return await _proxy_http(request, experiment_id, service_id, path, None)
+
+
 @router.get("/services/{experiment_id}/{service_id}")
 async def redirect_service(experiment_id: str, service_id: str):
     """Redirect to service with trailing slash"""
@@ -118,11 +187,13 @@ async def redirect_service(experiment_id: str, service_id: str):
     )
 
 
-@router.websocket("/services/{experiment_id}/{service_id}/{path:path}")
-async def proxy_service_websocket(
-    websocket: WebSocket, experiment_id: str, service_id: str, path: str = ""
+async def _proxy_websocket(
+    websocket: WebSocket,
+    experiment_id: str,
+    service_id: str,
+    path: str,
+    run_id: str | None,
 ):
-    """Proxy a websocket to a service (e.g. a viewer streaming its data)"""
     import websockets
     from websockets.exceptions import ConnectionClosed
 
@@ -131,8 +202,13 @@ async def proxy_service_websocket(
         await websocket.close(code=1008, reason="Invalid token")
         return
 
+    resolved_run_id = (
+        run_id
+        or websocket.query_params.get("runId")
+        or _run_id_from_headers(websocket.headers)
+    )
     base_url, error = _service_url(
-        server, experiment_id, service_id, websocket.query_params.get("runId")
+        server, experiment_id, service_id, resolved_run_id
     )
     if base_url is None:
         await websocket.close(code=1011, reason=error[1])
@@ -183,3 +259,23 @@ async def proxy_service_websocket(
             await asyncio.gather(*tasks, return_exceptions=True)
     with contextlib.suppress(Exception):
         await websocket.close()
+
+
+@router.websocket("/services/{experiment_id}/runs/{run_id}/{service_id}/{path:path}")
+async def proxy_run_service_websocket(
+    websocket: WebSocket,
+    experiment_id: str,
+    run_id: str,
+    service_id: str,
+    path: str = "",
+):
+    """Proxy a websocket to a run-scoped service"""
+    await _proxy_websocket(websocket, experiment_id, service_id, path, run_id)
+
+
+@router.websocket("/services/{experiment_id}/{service_id}/{path:path}")
+async def proxy_service_websocket(
+    websocket: WebSocket, experiment_id: str, service_id: str, path: str = ""
+):
+    """Proxy a websocket to a service (e.g. a viewer streaming its data)"""
+    await _proxy_websocket(websocket, experiment_id, service_id, path, None)

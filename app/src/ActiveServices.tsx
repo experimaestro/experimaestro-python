@@ -48,11 +48,13 @@ export const ActiveServices = () => {
             {" / "}
             {svc.state === "RUNNING" ? (
               <a
-                href={`/services/${encodeURIComponent(
-                  experimentId,
-                )}/${encodeURIComponent(id)}/${
-                  svc.runId ? `?runId=${encodeURIComponent(svc.runId)}` : ""
-                }`}
+                href={
+                  svc.runId
+                    ? `/services/${encodeURIComponent(
+                        experimentId,
+                      )}/runs/${encodeURIComponent(svc.runId)}/${encodeURIComponent(id)}/`
+                    : `/services/${encodeURIComponent(experimentId)}/${encodeURIComponent(id)}/`
+                }
                 target="_blank"
                 rel="noreferrer"
                 title={svc.description || "Open the service"}

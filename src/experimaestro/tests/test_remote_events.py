@@ -297,7 +297,9 @@ def asking_jobs(client) -> tuple[threading.Thread, list]:
     answers: list = []
     sent = len(client._stdin.getvalue())
     thread = threading.Thread(
-        target=lambda: answers.append(client.get_jobs("exp", refresh=True))
+        target=lambda: answers.append(
+            client.get_jobs("exp", run_id="run", refresh=True)
+        )
     )
     thread.start()
     deadline = time.monotonic() + 5
