@@ -7,6 +7,7 @@ import { formatShortDate, formatDuration, formatCO2 } from "./format";
 import client, { ExperimentsCarbonResult } from "./client";
 import { useMessages } from "./ui/messages";
 import { clearOnEscape, useShortcuts } from "./shortcuts";
+import { copyToClibpoard } from "./clipboard";
 import { KeyHints, SortHeader, sortedMessage } from "./ui/sorting";
 import { ExperimentTags } from "./ui/tags";
 import { CollapseExpandIcon } from "./ui/icons";
@@ -187,7 +188,21 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
   const [grouping, setGrouping] = useState<Grouping>(loadGrouping);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const searchInput = useRef<HTMLInputElement>(null);
-  const { info } = useMessages();
+  const hoveredExp = useRef<Experiment | null>(null);
+  const { info, success, warning, error } = useMessages();
+
+  const copy = (what: string, content: string) =>
+    copyToClibpoard(content)
+      .then(() => success(`${what} copied: ${content}`))
+      .catch((e) => error(`Error when copying the ${what.toLowerCase()}: ${e}`));
+
+  const copyFolder = (exp: Experiment) => {
+    if (!exp.workdir) {
+      warning("No folder available for this experiment");
+      return;
+    }
+    copy("Experiment folder", exp.workdir);
+  };
 
   function changeSort(next: Sort) {
     setSort(next);
@@ -227,6 +242,18 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
     O: () => sortBy("id"),
     g: () =>
       changeGrouping(GROUPINGS[(GROUPINGS.indexOf(grouping) + 1) % GROUPINGS.length]),
+    c: () => {
+      const hovered = hoveredExp.current;
+      if (!hovered) return;
+      const exp = experiments.byId[hovered.experiment_id];
+      if (exp) copy("Experiment id", exp.experiment_id);
+    },
+    f: () => {
+      const hovered = hoveredExp.current;
+      if (!hovered) return;
+      const exp = experiments.byId[hovered.experiment_id];
+      if (exp) copyFolder(exp);
+    },
   });
 
   const shown = useMemo(() => {
@@ -329,6 +356,12 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
         data-status={exp.statusCategory}
         style={{ cursor: "pointer" }}
         onClick={() => onOpen(id)}
+        onMouseEnter={() => {
+          hoveredExp.current = exp;
+        }}
+        onMouseLeave={() => {
+          if (hoveredExp.current?.experiment_id === id) hoveredExp.current = null;
+        }}
         title="Open jobs"
       >
         <td>
@@ -362,6 +395,24 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
           onClick={(e) => e.stopPropagation()}
           title=""
         >
+          <i
+            className="fas fa-clipboard action"
+            data-action="copy-id"
+            title="Copy the experiment id (c)"
+            aria-label="Copy the experiment id"
+            onClick={() => copy("Experiment id", exp.experiment_id)}
+          />
+          <i
+            className={`fas fa-folder action${exp.workdir ? "" : " disabled"}`}
+            data-action="copy-folder"
+            title={
+              exp.workdir
+                ? "Copy the experiment folder (f)"
+                : "No folder available for this experiment"
+            }
+            aria-label="Copy the experiment folder"
+            onClick={() => copyFolder(exp)}
+          />
           <i
             className="fa fa-skull-crossbones action"
             title="Kill all running jobs"
@@ -471,6 +522,7 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
           ["O", "sort by name"],
           ["D", "sort by date"],
           ["g", "group (none, prefix, tag)"],
+          ["c f", "copy hovered experiment id / folder"],
         ]}
       />
 

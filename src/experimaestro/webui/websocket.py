@@ -261,8 +261,15 @@ def serialize_live_job(job: Job) -> dict[str, Any]:
     )
 
 
-def serialize_experiment(exp: BaseExperiment) -> dict[str, Any]:
-    """Serialize an experiment using ``state_dict()`` plus aggregate counts."""
+def serialize_experiment(
+    exp: BaseExperiment, provider: StateProvider | None = None
+) -> dict[str, Any]:
+    """Serialize an experiment using ``state_dict()`` plus aggregate counts.
+
+    When ``provider`` is given, ``workdir`` is translated through
+    ``provider.translate_path()`` so remote workspaces report the remote path
+    rather than the local cache path.
+    """
     d = exp.state_dict()
 
     def _count(attr: str) -> int:
@@ -278,9 +285,13 @@ def serialize_experiment(exp: BaseExperiment) -> dict[str, Any]:
     )
 
     workdir = getattr(exp, "workdir", None)
+    if workdir and provider is not None:
+        workdir_str = provider.translate_path(workdir)
+    else:
+        workdir_str = str(workdir) if workdir else None
     return {
         "experiment_id": d.get("experiment_id"),
-        "workdir": str(workdir) if workdir else None,
+        "workdir": workdir_str,
         "current_run_id": d.get("run_id"),
         "status": d.get("status"),
         # Displayed status, shared with the TUI (BaseExperiment.status_category)
@@ -378,9 +389,13 @@ def serialize_action(
     }
 
 
-def serialize_run(run: BaseExperiment, current_run_id: str | None) -> dict[str, Any]:
+def serialize_run(
+    run: BaseExperiment,
+    current_run_id: str | None,
+    provider: StateProvider | None = None,
+) -> dict[str, Any]:
     """Serialize one experiment run for the run-history view."""
-    payload = serialize_experiment(run)
+    payload = serialize_experiment(run, provider=provider)
     run_id = payload.get("current_run_id")
     payload["run_id"] = run_id
     payload["isCurrent"] = run_id is not None and run_id == current_run_id
@@ -778,7 +793,8 @@ class WebSocketHandler:
 
         def serialize():
             return [
-                serialize_experiment(e) for e in self.state_provider.get_experiments()
+                serialize_experiment(e, provider=self.state_provider)
+                for e in self.state_provider.get_experiments()
             ]
 
         for experiment in await self._in_thread(serialize):
@@ -1112,7 +1128,7 @@ class WebSocketHandler:
         def serialize():
             runs = self.state_provider.get_experiment_runs(experiment_id) or []
             current = self.state_provider.get_current_run(experiment_id)
-            return [serialize_run(r, current) for r in runs]
+            return [serialize_run(r, current, provider=self.state_provider) for r in runs]
 
         runs = await self._in_thread(serialize)
         await websocket.send_json(

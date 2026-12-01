@@ -130,7 +130,7 @@ class StateBridge:
         # Fetch experiment from state provider
         experiment = self.state_provider.get_experiment(event.experiment_id)
         if experiment:
-            payload = serialize_experiment(experiment)
+            payload = serialize_experiment(experiment, provider=self.state_provider)
             await self.ws_handler.send_event(event, "experiment.add", payload)
 
     async def _handle_job_state_changed(self, event: JobStateChangedEvent):
@@ -274,7 +274,7 @@ class StateBridge:
         # Run updates affect experiment stats, so broadcast experiment update
         experiment = self.state_provider.get_experiment(event.experiment_id)
         if experiment:
-            payload = serialize_experiment(experiment)
+            payload = serialize_experiment(experiment, provider=self.state_provider)
             await self.ws_handler.send_event(event, "experiment.add", payload)
 
     async def _handle_connection_state(self, event: ConnectionStateEvent):

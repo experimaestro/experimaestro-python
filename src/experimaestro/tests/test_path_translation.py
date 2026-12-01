@@ -90,3 +90,29 @@ def test_ssh_state_provider_client_translate_path():
     # Test for experiments (direct use of translate_path as in experiments.py)
     exp = MockExperiment(local_path)
     assert client.translate_path(exp.workdir) == expected_remote
+
+
+def test_serialize_experiment_translates_workdir():
+    from experimaestro.scheduler.state_provider import (
+        MockExperiment as RealMockExperiment,
+    )
+    from experimaestro.webui.websocket import serialize_experiment
+
+    client = SSHStateProviderClient(
+        host="remote-host", remote_workspace="/remote/workspace"
+    )
+    client.local_cache_dir = Path("/tmp/local/cache")
+
+    local_workdir = Path("/tmp/local/cache/experiments/exp1/run1")
+    exp = RealMockExperiment(
+        workdir=local_workdir,
+        run_id="run1",
+        experiment_id_override="exp1",
+    )
+
+    payload = serialize_experiment(exp, provider=client)
+    assert payload["workdir"] == "/remote/workspace/experiments/exp1/run1"
+
+    # Without provider, falls back to local path string
+    payload_no_provider = serialize_experiment(exp)
+    assert payload_no_provider["workdir"] == str(local_workdir)
