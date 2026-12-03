@@ -24,9 +24,12 @@ The hooks then run on every `git commit`:
 - **mypy** on the whole package (see [Type checking](#type-checking))
 - YAML check, end-of-file and trailing-whitespace fixers
 - no blanket `# noqa`, no `eval()`, no `FIXME:`/`TODO:` markers
-- **web UI build sync**: if you change `app/`, rebuild with
+- **web UI build sync**: if you change `app/` (even a file that does not
+  change the bundle, such as `package-lock.json`), rebuild with
   `cd app && npm run build` and stage `src/experimaestro/webui/data/` in the
-  same commit
+  same commit. The build writes in `webui/data/build-stamp` the hash of the
+  sources it was built from (`scripts/webui-source-hash.sh`), and the hook
+  checks that it is the hash of the staged sources
 - **Conventional Commits** for the commit message (see below)
 
 When a hook modifies files (e.g. formatting), the commit is aborted: stage the
@@ -42,8 +45,7 @@ Before opening a pull request, run the hooks on every file you touched:
 pre-commit run --all-files
 ```
 
-Do not bypass the hooks with `--no-verify`, except for the documented web UI
-case where a change under `app/` does not affect the build output.
+Do not bypass the hooks with `--no-verify`.
 
 ## Commit messages
 

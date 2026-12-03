@@ -1,32 +1,31 @@
 #!/usr/bin/env sh
-# Fail the commit when the frontend source (app/) changed but the packaged
-# build output (src/experimaestro/webui/data/) was not rebuilt and staged.
+# Fail the commit when the packaged web UI (src/experimaestro/webui/data/) was
+# not built from the staged frontend sources (app/).
 #
-# The built web UI is committed so the Python package builds without Node. This
-# guard keeps the committed assets from drifting away from their source: edit
-# app/, rebuild, and stage the result in the same commit.
-#
-# Bypass intentionally with `git commit --no-verify` when a change under app/
-# genuinely does not affect the build output (e.g. tests, README).
+# The built web UI is committed so the Python package builds without Node.
+# `npm run build` writes in src/experimaestro/webui/data/build-stamp the hash
+# of the sources it was built from (scripts/webui-source-hash.sh); this hook
+# checks that it is the hash of the staged sources. A change under app/ that
+# does not change the bundle (e.g. package-lock.json, tests) then only changes
+# the stamp: rebuild and stage it all the same.
 set -eu
 
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
+stamp=src/experimaestro/webui/data/build-stamp
 
-app_changed=$(printf '%s\n' "$staged" \
-    | grep -E '^app/' \
-    | grep -vE '^app/(node_modules|dist)/' || true)
-data_changed=$(printf '%s\n' "$staged" \
-    | grep -E '^src/experimaestro/webui/data/' || true)
+# Nothing to check when neither the sources nor the build are staged
+if ! git diff --cached --name-only --diff-filter=ACMRD \
+    | grep -E '^(app/|src/experimaestro/webui/data/)' \
+    | grep -qvE '^app/(node_modules|dist)/'; then
+    exit 0
+fi
 
-if [ -n "$app_changed" ] && [ -z "$data_changed" ]; then
-    echo "error: frontend source changed but the built web UI was not updated." >&2
+expected=$(sh "$(dirname "$0")/webui-source-hash.sh" --index)
+actual=$(git show ":$stamp" 2>/dev/null || true)
+
+if [ "$expected" != "$actual" ]; then
+    echo "error: the built web UI does not match the staged sources under app/." >&2
     echo >&2
-    echo "Changed under app/:" >&2
-    printf '  %s\n' $app_changed >&2
-    echo >&2
-    echo "Rebuild and stage the packaged assets:" >&2
+    echo "Rebuild (this updates $stamp) and stage the packaged assets:" >&2
     echo "  (cd app && npm run build) && git add src/experimaestro/webui/data" >&2
-    echo >&2
-    echo "Or bypass if the change does not affect the build: git commit --no-verify" >&2
     exit 1
 fi
