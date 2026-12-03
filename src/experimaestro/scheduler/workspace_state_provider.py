@@ -1844,9 +1844,8 @@ class WorkspaceStateProvider(OfflineStateProvider):
         """Get a job directly by task_id and job_id"""
         job_path = self.workspace_path / "jobs" / task_id / job_id
         if not job_path.exists():
-            # A newly submitted job may not have its directory created on disk
-            # yet, while _handle_experiment_event already cached a minimal MockJob
-            return self._get_cached_job(f"{task_id_hash(task_id)}:{job_id}")
+            # (a job just submitted is still found, see get_job)
+            return None
 
         return self._get_or_load_job(job_id, task_id)
 
