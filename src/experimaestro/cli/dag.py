@@ -5,6 +5,8 @@ from __future__ import annotations
 __lazy_modules__ = ["experimaestro.scheduler.state_provider"]  # PEP 810 (Python 3.15+)
 
 import json
+import logging
+import os
 import tempfile
 import webbrowser
 from pathlib import Path
@@ -14,6 +16,8 @@ from rich_click import RichCommand
 from termcolor import cprint
 
 from experimaestro.scheduler.state_provider import StateProvider
+
+logger = logging.getLogger("experimaestro")
 
 
 def _open_provider(workspace: str | None, experiment_id: str | None) -> StateProvider:
@@ -37,6 +41,65 @@ def _open_provider(workspace: str | None, experiment_id: str | None) -> StatePro
 
     ws = find_workspace(experiment_id=experiment_id)
     return WorkspaceStateProvider(ws.path, no_cleanup=True)
+
+
+def _fetch_hf_json_via_http(repo_id: str):
+    """Fetch experimaestro.json directly from Hugging Face Hub via HTTP."""
+    import httpx
+
+    url = f"https://huggingface.co/{repo_id}/resolve/main/experimaestro.json"
+    headers: dict[str, str] = {}
+    if token := os.environ.get("HF_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+
+    resp = httpx.get(url, headers=headers, follow_redirects=True, timeout=30.0)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _load_hf_graph(repo_id: str):
+    """Try to resolve and load experimaestro.json from Hugging Face Hub.
+
+    Returns ``(graph, None)`` on success, or ``(None, error_message)`` if the
+    repository/file could not be fetched. Raises ``click.exceptions.Exit(1)``
+    if the file was fetched but failed to parse as a serialized graph.
+    """
+    from experimaestro.ui.graph import load_serialized_graph
+
+    cprint(
+        f"Resolving experimaestro.json from Hugging Face Hub: {repo_id}...",
+        "cyan",
+    )
+    try:
+        try:
+            from huggingface_hub import hf_hub_download
+
+            source: Path | object = Path(
+                hf_hub_download(repo_id=repo_id, filename="experimaestro.json")
+            )
+        except ImportError:
+            logger.debug(
+                "huggingface_hub is not installed; falling back to direct HTTP "
+                "download for %s",
+                repo_id,
+            )
+            source = _fetch_hf_json_via_http(repo_id)
+    except Exception as e:
+        logger.warning(
+            "Failed to fetch experimaestro.json from Hugging Face Hub (%s): %s",
+            repo_id,
+            e,
+        )
+        return None, str(e)
+
+    try:
+        return load_serialized_graph(source, experiment_id=repo_id), None
+    except Exception as e:
+        cprint(
+            f"Error loading serialized graph from Hugging Face Hub ({repo_id}): {e}",
+            "red",
+        )
+        raise click.exceptions.Exit(1) from e
 
 
 def _load_graph(
@@ -65,29 +128,25 @@ def _load_graph(
                 cprint(f"Error loading serialized graph from {target}: {e}", "red")
                 raise click.exceptions.Exit(1)
 
+    hf_error: str | None = None
     # 2. Hugging Face repository ID (e.g. VictorMorand/Mice-P-61m)
-    if target and "/" in target:
-        try:
-            from huggingface_hub import hf_hub_download
-
-            cprint(
-                f"Resolving experimaestro.json from Hugging Face Hub: {target}...",
-                "cyan",
-            )
-            hf_file = Path(
-                hf_hub_download(repo_id=target, filename="experimaestro.json")
-            )
-            graph = load_serialized_graph(hf_file, experiment_id=target)
+    if target and "/" in target and ":" not in target:
+        graph, hf_error = _load_hf_graph(target)
+        if graph is not None:
             statuses = {n.id: "done" for n in graph.nodes.values() if n.kind.is_job}
             return graph, statuses, {}
-        except ImportError:
-            pass
-        except Exception:
-            # Not an HF model or download failed; fall through to workspace check
-            pass
 
     # 3. Workspace (job or experiment)
-    provider = _open_provider(workspace, target)
+    try:
+        provider = _open_provider(workspace, target)
+    except (AssertionError, click.exceptions.Exit, SystemExit) as e:
+        if hf_error is not None:
+            cprint(
+                f"Hugging Face Hub resolution for '{target}' failed: {hf_error}",
+                "red",
+            )
+            raise click.exceptions.Exit(1) from e
+        raise
     try:
         if target and (":" in target or "/" in target):
             try:
@@ -99,11 +158,16 @@ def _load_graph(
                 graph = load_serialized_graph(params_path)
                 statuses = {n.id: "done" for n in graph.nodes.values() if n.kind.is_job}
                 return graph, statuses, {}
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Job params lookup failed for %s: %s", target, e)
 
         exp = _select_experiment(provider, target)
         if exp is None:
+            if hf_error is not None:
+                cprint(
+                    f"Hugging Face Hub resolution for '{target}' also failed: {hf_error}",
+                    "yellow",
+                )
             raise click.exceptions.Exit(1)
         try:
             graph = load_experiment_graph(provider, exp.experiment_id, run_id)
