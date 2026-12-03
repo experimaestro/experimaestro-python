@@ -20,6 +20,7 @@ from experimaestro.tui.messages import (
 )
 from experimaestro.carbon.base import CarbonAggregateData
 from experimaestro.carbon.utils import format_co2_kg
+from experimaestro.ui.dates import run_started_text
 from experimaestro.ui.experiments import (
     EXPERIMENT_GROUPINGS,
     ExperimentGrouping,
@@ -101,6 +102,8 @@ class ExperimentsList(Widget):
         #: experiment can be in several groups); group headers by "\0" + name
         self.row_experiments: dict[str, str | None] = {}
         self._runs_counts: dict[str, str] = {}
+        #: Run shown when collapsed (None: the current run)
+        self.shown_run_id: str | None = None
 
     def _matches(self, experiment) -> bool:
         """Whether an experiment is shown with the current search"""
@@ -343,6 +346,7 @@ class ExperimentsList(Widget):
         # Collapsed header (hidden initially)
         with Horizontal(id="collapsed-header", classes="hidden"):
             yield Label("", id="collapsed-experiment-info")
+            yield Label("", id="collapsed-run-started")
 
         # Full experiments table
         with Container(id="experiments-table-container"):
@@ -359,6 +363,8 @@ class ExperimentsList(Widget):
         # Start expanded
         self.add_class("expanded")
         self._initial_load = True
+        # The time elapsed since the run shown started
+        self.set_interval(60, self._refresh_collapsed_header)
 
         self.query_one("#experiments-search", Input).display = False
         table = self.query_one("#experiments-table", DataTable)
@@ -665,17 +671,43 @@ class ExperimentsList(Widget):
         if not exp_info:
             return
 
-        run_id = getattr(exp_info, "current_run_id", None)
         status = self._format_experiment_status(exp_info)
+        # The run shown: the current one, or a former one
+        run_id = self.shown_run_id or getattr(exp_info, "current_run_id", None)
+        started_at = exp_info.started_at
+        if self.shown_run_id is not None:
+            run = next(
+                (
+                    run
+                    for run in self.state_provider.get_experiment_runs(experiment_id)
+                    if run.run_id == self.shown_run_id
+                ),
+                None,
+            )
+            started_at = run.started_at if run is not None else None
 
         collapsed_label = self.query_one("#collapsed-experiment-info", Label)
         run_text = f" [{run_id}]" if run_id else ""
         collapsed_label.update(
             f"📊 {experiment_id}{run_text} - {status} (click to go back)"
         )
+        self.query_one("#collapsed-run-started", Label).update(
+            run_started_text(started_at)
+        )
 
-    def collapse_to_experiment(self, experiment_id: str) -> None:
-        """Collapse the experiments list to show only the selected experiment"""
+    def _refresh_collapsed_header(self) -> None:
+        if self.collapsed and self.current_experiment:
+            self._update_collapsed_header(self.current_experiment)
+
+    def collapse_to_experiment(
+        self, experiment_id: str, run_id: str | None = None
+    ) -> None:
+        """Collapse the experiments list to show only the selected experiment
+
+        Args:
+            run_id: The run shown, if not the current one
+        """
+        self.shown_run_id = run_id
         self._update_collapsed_header(experiment_id)
 
         # Hide table, show collapsed header

@@ -989,7 +989,9 @@ class ExperimaestroUI(App):
 
         # Collapse experiments list
         experiments_list = self.query_one(ExperimentsList)
-        experiments_list.collapse_to_experiment(message.experiment_id)
+        experiments_list.collapse_to_experiment(
+            message.experiment_id, None if message.is_current else message.run_id
+        )
 
         # Focus the jobs table
         jobs_table = self.query_one("#jobs-table", DataTable)

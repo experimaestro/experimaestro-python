@@ -280,6 +280,12 @@ class BrowserDriver:
             await selector.select_option(run_id)
             await self.settle()
 
+    def _run_started(self) -> Locator:
+        return self.page.locator(".run-started")
+
+    async def run_started(self) -> str:
+        return (await self._run_started().inner_text()).strip()
+
     async def _experiment_action(
         self, experiment_id: str, title: str, confirm: str
     ) -> Notification | None:

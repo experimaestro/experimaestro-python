@@ -87,7 +87,12 @@ Then open `http://localhost:12345` in your browser.
   failure reason with what happened (see below) and its
   dependencies with their status (click a dependency to open its details,
   e.g. to find the job at the source of a failure)
-- **Experiment Filtering**: Filter jobs by experiment ID and run
+- **Experiment Filtering**: Filter jobs by experiment ID and run (the run
+  selector, below the experiment one, lists the runs with their start; the
+  current one is starred)
+- **Run start**: Below the selectors, when the run shown (the current one or
+  a past one) started, e.g. `Started 2026-12-03 09:42 (2 h ago)` — the full
+  date and time when hovering it
 - **Log Viewing**: View stdout/stderr logs directly in the browser (stderr
   first), once the job has started (the logs of a waiting or scheduled job
   are those of an earlier run, and are not shown). The end of a log is shown first and followed as it grows; earlier
@@ -170,7 +175,9 @@ experimaestro --workdir /path/to/workspace monitor --console
 
 - **Experiments Table**: Lists experiments with ID (and [tags](#experiment-tags)),
   hostname, jobs count, status, and duration; grouped by prefix or tag with `g`
-  (`Enter` on a group collapses or expands it)
+  (`Enter` on a group collapses or expands it). Once an experiment is selected,
+  its header shows the run shown and when it started, as in the web UI
+  (`Started 2026-12-03 09:42 (2 h ago)`)
 - **Job Table**: Scrollable list of jobs with status indicators, filtered with
   [filter expressions](#job-filter-expressions) (`/`)
 - **Tree View**: Jobs grouped by status, task and/or tag (`t`)

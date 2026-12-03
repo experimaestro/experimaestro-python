@@ -155,6 +155,11 @@ class UIDriver(Protocol):
         """Show the jobs of an experiment (its current run by default)"""
         ...
 
+    async def run_started(self) -> str:
+        """When the run shown (by :meth:`open_experiment`) started, as shown
+        with the experiment: ``Started 2026-12-03 09:42 (2 h ago)``"""
+        ...
+
     async def visible_jobs(self) -> set[str]:
         """Identifiers of the jobs listed for the open experiment"""
         ...

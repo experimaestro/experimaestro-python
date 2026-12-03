@@ -264,6 +264,9 @@ class TuiDriver:
             clipboard.copy = original
         return copied[-1] if copied else None
 
+    async def run_started(self) -> str:
+        return str(self.app.query_one("#collapsed-run-started", Label).render())
+
     async def kill_experiment(self, experiment_id: str) -> Notification:
         await self._show_experiments()
         await self._select_row(self._table("#experiments-table"), experiment_id)

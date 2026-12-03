@@ -18,7 +18,7 @@ import Actions from "./Actions";
 import Orphans from "./Orphans";
 import LogViewer from "./LogViewer";
 import { ExperimentSelector } from "./ExperimentSelector";
-import { RunSelector } from "./RunSelector";
+import { RunSelector, RunStarted } from "./RunSelector";
 
 import { useAppSelector, useNavigate } from "./store";
 import { actions, jobsKey } from "./reducers";
@@ -220,6 +220,7 @@ export default () => {
             <div className="d-flex flex-column gap-1 ms-3">
               {isScoped(view) && <ExperimentSelector />}
               {isScoped(view) && <RunSelector />}
+              {isScoped(view) && <RunStarted />}
             </div>
             <Button
               variant="outline-light"

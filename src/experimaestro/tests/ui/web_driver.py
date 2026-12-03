@@ -184,6 +184,9 @@ class WebDriver:
             payload["runId"] = run_id
         await self._request("jobs", **payload)
 
+    async def run_started(self) -> str:
+        raise NotImplementedError("the date is formatted by the browser client")
+
     async def copy_experiment(
         self, experiment_id: str, *, folder: bool = False
     ) -> str | None:

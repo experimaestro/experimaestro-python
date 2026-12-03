@@ -49,8 +49,15 @@ CaptureLog {
 }
 
 #collapsed-experiment-info {
-    width: 100%;
+    width: 1fr;
     height: auto;
+}
+
+#collapsed-run-started {
+    width: auto;
+    height: auto;
+    padding: 0 1;
+    text-style: none;
 }
 
 #experiment-tabs {
