@@ -96,8 +96,11 @@ Then open `http://localhost:12345` in your browser.
 - **Services**: The services of the selected experiment (of all experiments by
   default) and run (the current one by default, or the one chosen with the
   run selector), also when the experiment is not running; start, stop and
-  open them (through `/services/<experiment>/<service>/`, with `?runId=<run>`
-  for a service of a given run), or view their logs
+  open them (through `/services/<experiment>/_runs/<run>/<service>/` for the
+  service of a given run, or `/services/<experiment>/<service>/` for the
+  current run — `?runId=<run>` is still understood there), or view their logs.
+  A service whose pages use relative URLs keeps working after the experiment
+  is launched again
 - **Active Services**: The services starting or running, of all the
   experiments, are listed under the navigation bar on every page (with their
   experiment), with links to open them, see their logs or stop them

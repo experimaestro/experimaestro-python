@@ -1,28 +1,73 @@
-"""Service proxy routes for WebUI"""
+"""Service proxy routes for WebUI
+
+A service is proxied at ``/services/<experiment>/_runs/<run>/<service>/`` (the
+service of a given run: the run is part of the path, so that the relative
+requests of the service's pages keep it), or at
+``/services/<experiment>/<service>/`` (the current run, or the run given by
+``?runId=<run>``; the relative requests of such a page get the run from their
+``Referer``).
+"""
 
 import asyncio
 import contextlib
 import logging
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import APIRouter, Request, Response, WebSocket
 from fastapi.responses import RedirectResponse
 
 from experimaestro.scheduler.service_operations import find_service
+from experimaestro.scheduler.state_provider import MockService
 
 logger = logging.getLogger("xpm.webui.proxy")
 
 router = APIRouter()
 
 
-def _run_id_from_headers(headers) -> str | None:
-    """Extract runId query parameter from the Referer header if present."""
+#: Path segment introducing the run of a service (a reserved service id)
+RUNS_SEGMENT = "_runs"
+
+
+def service_path(experiment_id: str, service_id: str, run_id: str | None) -> str:
+    """Path where a service is proxied (the current run's if ``run_id`` is None)"""
+    experiment, service = quote(experiment_id, safe=""), quote(service_id, safe="")
+    if run_id:
+        return (
+            f"/services/{experiment}/{RUNS_SEGMENT}/{quote(run_id, safe='')}/{service}/"
+        )
+    return f"/services/{experiment}/{service}/"
+
+
+def _run_id_from_referer(headers, experiment_id: str, service_id: str) -> str | None:
+    """Run of the page (of the same service) that made a request, if any
+
+    The relative requests of a page opened at
+    ``/services/<experiment>/<service>/?runId=<run>`` lose the query string.
+    """
     referer = headers.get("referer")
     if not referer:
         return None
-    params = parse_qs(urlparse(referer).query)
-    values = params.get("runId")
+    url = urlparse(referer)
+    if not url.path.startswith(service_path(experiment_id, service_id, None)):
+        return None
+    values = parse_qs(url.query).get("runId")
     return values[0] if values else None
+
+
+def _latest_running(server, experiment_id: str, service_id: str):
+    """The running service of the most recent run, among the started ones
+
+    Services read from storage are only proxied once started by this process.
+    """
+    running = [
+        service
+        for service in server.state_provider.get_started_services()
+        if service.experiment_id == experiment_id
+        and service.id == service_id
+        and service.state.name == "RUNNING"
+        and (not isinstance(service, MockService) or service.started_locally)
+    ]
+    return max(running, key=lambda service: service.run_id or "", default=None)
 
 
 def _service_url(server, experiment_id: str, service_id: str, run_id):
@@ -30,24 +75,13 @@ def _service_url(server, experiment_id: str, service_id: str, run_id):
     service = find_service(
         server.state_provider, experiment_id, service_id, run_id=run_id
     )
-    # When no run_id was specified (e.g. a service's relative sub-requests on
-    # the legacy URL after an experiment relaunched), fall back to a running
-    # service for the same (experiment_id, service_id)
+    # Without a run (the current one), a service started from a former run
+    # (pages opened before the experiment was launched again) is used when the
+    # current run's is not running
     if run_id is None and (
         service is None or service.to_service().state.name != "RUNNING"
     ):
-        started = next(
-            (
-                s
-                for s in server.state_provider.get_started_services()
-                if s.experiment_id == experiment_id
-                and s.id == service_id
-                and s.to_service().state.name == "RUNNING"
-            ),
-            None,
-        )
-        if started is not None:
-            service = started
+        service = _latest_running(server, experiment_id, service_id) or service
 
     if service is None:
         return None, (404, f"Service {service_id} not found")
@@ -73,7 +107,7 @@ async def _proxy_http(
     resolved_run_id = (
         run_id
         or request.query_params.get("runId")
-        or _run_id_from_headers(request.headers)
+        or _run_id_from_referer(request.headers, experiment_id, service_id)
     )
     base_url, error = _service_url(
         request.app.state.server,
@@ -140,17 +174,24 @@ async def _proxy_http(
         )
 
 
-@router.get("/services/{experiment_id}/runs/{run_id}/{service_id}")
-async def redirect_run_service(experiment_id: str, run_id: str, service_id: str):
-    """Redirect to run-scoped service with trailing slash"""
-    return RedirectResponse(
-        url=f"/services/{experiment_id}/runs/{run_id}/{service_id}/",
-        status_code=308,
-    )
+def _redirect(request: Request, path: str) -> RedirectResponse:
+    """Redirect to a service path (with a trailing slash), keeping the query"""
+    if request.url.query:
+        path = f"{path}?{request.url.query}"
+    # Permanent redirect, preserves the method
+    return RedirectResponse(url=path, status_code=308)
+
+
+@router.get("/services/{experiment_id}/" + RUNS_SEGMENT + "/{run_id}/{service_id}")
+async def redirect_run_service(
+    request: Request, experiment_id: str, run_id: str, service_id: str
+):
+    """Redirect to the service of a run with a trailing slash"""
+    return _redirect(request, service_path(experiment_id, service_id, run_id))
 
 
 @router.api_route(
-    "/services/{experiment_id}/runs/{run_id}/{service_id}/{path:path}",
+    "/services/{experiment_id}/" + RUNS_SEGMENT + "/{run_id}/{service_id}/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
 )
 async def proxy_run_service(
@@ -160,7 +201,7 @@ async def proxy_run_service(
     service_id: str,
     path: str = "",
 ):
-    """Proxy requests to a run-scoped service so relative sub-requests keep run_id"""
+    """Proxy requests to the service of a run (relative requests keep the run)"""
     return await _proxy_http(request, experiment_id, service_id, path, run_id)
 
 
@@ -179,12 +220,9 @@ async def proxy_service(
 
 
 @router.get("/services/{experiment_id}/{service_id}")
-async def redirect_service(experiment_id: str, service_id: str):
+async def redirect_service(request: Request, experiment_id: str, service_id: str):
     """Redirect to service with trailing slash"""
-    return RedirectResponse(
-        url=f"/services/{experiment_id}/{service_id}/",
-        status_code=308,  # Permanent redirect, preserves method
-    )
+    return _redirect(request, service_path(experiment_id, service_id, None))
 
 
 async def _proxy_websocket(
@@ -205,11 +243,9 @@ async def _proxy_websocket(
     resolved_run_id = (
         run_id
         or websocket.query_params.get("runId")
-        or _run_id_from_headers(websocket.headers)
+        or _run_id_from_referer(websocket.headers, experiment_id, service_id)
     )
-    base_url, error = _service_url(
-        server, experiment_id, service_id, resolved_run_id
-    )
+    base_url, error = _service_url(server, experiment_id, service_id, resolved_run_id)
     if base_url is None:
         await websocket.close(code=1011, reason=error[1])
         return
@@ -261,7 +297,9 @@ async def _proxy_websocket(
         await websocket.close()
 
 
-@router.websocket("/services/{experiment_id}/runs/{run_id}/{service_id}/{path:path}")
+@router.websocket(
+    "/services/{experiment_id}/" + RUNS_SEGMENT + "/{run_id}/{service_id}/{path:path}"
+)
 async def proxy_run_service_websocket(
     websocket: WebSocket,
     experiment_id: str,
@@ -269,7 +307,7 @@ async def proxy_run_service_websocket(
     service_id: str,
     path: str = "",
 ):
-    """Proxy a websocket to a run-scoped service"""
+    """Proxy a websocket to the service of a run"""
     await _proxy_websocket(websocket, experiment_id, service_id, path, run_id)
 
 
