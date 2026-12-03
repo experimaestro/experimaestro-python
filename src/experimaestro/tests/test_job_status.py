@@ -10,7 +10,11 @@ from experimaestro.scheduler.interfaces import (
     JobStateError,
 )
 from experimaestro.scheduler.job_status import display_state, status_rank
-from experimaestro.scheduler.state_provider import MockExperiment, MockJob
+from experimaestro.scheduler.state_provider import (
+    MockExperiment,
+    MockJob,
+    StateProvider,
+)
 
 
 def _job(state: str) -> MockJob:
@@ -65,6 +69,31 @@ def test_display_state_uses_experiment(tmp_path):
 
     experiment = MockExperiment(tmp_path, "run", job_states={"j1": JobState.RUNNING})
     assert display_state(job, experiment).name == "running"
+
+
+@pytest.mark.parametrize("state", ["done", "running", "error"])
+def test_resolved_state_job_deleted_then_rerun(tmp_path, state):
+    """A job deleted from a run, then submitted again by another run (e.g. of
+    another experiment), shows its own state in the first run"""
+    deleted = JobStateError(JobFailureStatus.DELETED)
+    experiment = MockExperiment(tmp_path, "run", job_states={"j1": deleted})
+
+    assert StateProvider.get_resolved_state(_job(state), experiment) == (
+        _job(state).state,
+        None,
+    )
+
+
+def test_resolved_state_job_deleted(tmp_path):
+    """A deleted job whose folder is still missing is shown as deleted"""
+    deleted = JobStateError(JobFailureStatus.DELETED)
+    experiment = MockExperiment(tmp_path, "run", job_states={"j1": deleted})
+
+    resolved, conflict = StateProvider.get_resolved_state(
+        _job("unscheduled"), experiment
+    )
+    assert resolved.failure_reason == JobFailureStatus.DELETED
+    assert conflict is None
 
 
 @pytest.mark.parametrize(

@@ -376,6 +376,15 @@ class StateProvider(ABC):
         if StateProvider._is_previous_result(job, experiment, exp_state):
             return exp_state, None
 
+        # The run deleted the job, but another run (possibly of another
+        # experiment) has submitted it again since: its folder is back
+        if (
+            exp_state.is_error()
+            and exp_state.failure_reason == JobFailureStatus.DELETED
+            and not exec_state.is_unscheduled()
+        ):
+            return exec_state, None
+
         resolved = exp_state.resolve(exec_state)
         if resolved is not None:
             return resolved, None
