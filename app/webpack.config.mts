@@ -36,7 +36,7 @@ import ReactRefresh from "@pmmmwh/react-refresh-webpack-plugin";
 /*********************************************************************************************************************/
 
 import type Webpack from "webpack";
-import type WebpackDev from "webpack-dev-server";
+import type { Configuration as DevServerConfiguration } from "webpack-dev-server";
 import MiniCssExtractPlugin from "mini-css-extract-plugin";
 import CSSMinimizerPlugin from "css-minimizer-webpack-plugin";
 import TerserPlugin from "terser-webpack-plugin";
@@ -224,7 +224,7 @@ const config: Configuration = {
  */
 export interface Configuration
   extends Webpack.Configuration,
-    WebpackDev.Configuration {}
+    DevServerConfiguration {}
 
 /*********************************************************************************************************************/
 /**********                                             Advanced                                            **********/
