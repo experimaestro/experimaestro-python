@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from experimaestro.scheduler.query_cache import MISSING, QueryCache
+from experimaestro.scheduler.services import ServiceState
 from experimaestro.scheduler.state_provider import MockExperiment, MockJob, MockService
 from experimaestro.scheduler.state_provider import OfflineStateProvider
 from experimaestro.scheduler.state_status import (
@@ -638,6 +639,23 @@ def _service(service_id: str, run_id: str) -> MockService:
     )
 
 
+class LiveService:
+    """Stands for the live service of a service started by this process"""
+
+    def __init__(self, url: str = "http://localhost:6006"):
+        self.state = ServiceState.RUNNING
+        self.url = url
+
+    def get_url(self) -> str:
+        return self.url
+
+
+def _start(service: MockService, url: str = "http://localhost:6006") -> LiveService:
+    """Marks a service read from storage as started by this process"""
+    service._live_service = LiveService(url)
+    return service._live_service
+
+
 def test_service_added_event_keeps_other_runs(provider):
     """A new service keeps the cached services of the other runs, and those
     that already list it (the same instances are returned)"""
@@ -771,7 +789,7 @@ def test_started_service_survives_experiment_cache_invalidation(provider):
 
     provider.services[("exp1", "run1")] = [_service("tensorboard", "run1")]
     (service,) = provider.get_services("exp1", run_id="run1")
-    service._state_name = "RUNNING"
+    live = _start(service)
 
     # Simulate storage returning a fresh STOPPED instance on re-read
     provider.services[("exp1", "run1")] = [_service("tensorboard", "run1")]
@@ -788,7 +806,7 @@ def test_started_service_survives_experiment_cache_invalidation(provider):
         assert fetched.state.name == "RUNNING"
 
     # Once stopped, get_started_services drops it and refresh replaces it
-    service._state_name = "STOPPED"
+    live.state = ServiceState.STOPPED
     assert provider.get_started_services() == []
     (fresh,) = provider.get_services("exp1", run_id="run1", refresh=True)
     assert fresh is not service
@@ -799,7 +817,7 @@ def test_started_service_survives_service_added_and_refresh(provider):
     """Adding another service to the same run or refreshing preserves running services"""
     provider.services[("exp1", "run1")] = [_service("s1", "run1")]
     (running_s1,) = provider.get_services("exp1", run_id="run1")
-    running_s1._state_name = "RUNNING"
+    _start(running_s1)
 
     # Storage now has a fresh STOPPED s1 and a newly added s2
     provider.services[("exp1", "run1")] = [
@@ -817,6 +835,34 @@ def test_started_service_survives_service_added_and_refresh(provider):
 
     refreshed = provider.get_services("exp1", run_id="run1", refresh=True)
     assert refreshed[0] is running_s1
+
+
+def test_service_read_running_follows_events(provider):
+    """A service read from storage is not kept once its cached lists are
+    dropped, and its state follows the events meanwhile"""
+    provider.services[("exp1", "run1")] = [_service("viewer", "run1")]
+    (service,) = provider.get_services("exp1", run_id="run1")
+    provider.apply_event(
+        ServiceStateChangedEvent(
+            experiment_id="exp1", run_id="run1", service_id="viewer", state="RUNNING"
+        )
+    )
+    assert provider.get_started_services() == [service]
+
+    # The services list is dropped (the run was updated), then the service stops
+    provider._query_cache.drop(("services", "exp1", "run1"))
+    provider.apply_event(
+        ServiceStateChangedEvent(
+            experiment_id="exp1", run_id="run1", service_id="viewer", state="STOPPED"
+        )
+    )
+    assert provider.get_started_services() == []
+
+    provider.services[("exp1", "run1")] = [_service("viewer", "run1")]
+    provider.apply_event(RunUpdatedEvent(experiment_id="exp1", run_id="run1"))
+    (fresh,) = provider.get_services("exp1", run_id="run1")
+    assert fresh is not service
+    assert provider._service_cache == {("exp1", "run1", "viewer"): fresh}
 
 
 def test_current_run_shares_cache_key_with_explicit_run_id(provider):
@@ -926,21 +972,21 @@ def test_proxy_service_url_falls_back_to_started_service_after_relaunch(provider
     from types import SimpleNamespace
     from experimaestro.webui.routes.proxy import _service_url
 
+    svc_run0 = _service("tensorboard", "run0")
     svc_run1 = _service("tensorboard", "run1")
-    svc_run1._state_name = "RUNNING"
-    svc_run1._url = "http://localhost:54819"
-    svc_run1.to_service = lambda: svc_run1
-    svc_run1.get_url = lambda: "http://localhost:54819"
-
     svc_run2 = _service("tensorboard", "run2")
-    svc_run2._state_name = "STOPPED"
+    # The service of run2 cannot be recreated (to_service() returns it)
     svc_run2.to_service = lambda: svc_run2
 
+    provider.services[("exp1", "run0")] = [svc_run0]
     provider.services[("exp1", "run1")] = [svc_run1]
     provider.services[("exp1", "run2")] = [svc_run2]
 
-    # Populate _service_cache with running run1 service
+    # The services of run0 and run1 were started (the latest is used)
     provider.get_services("exp1", run_id="run1")
+    provider.get_services("exp1", run_id="run0")
+    _start(svc_run0, "http://localhost:54818")
+    _start(svc_run1, "http://localhost:54819")
     # Switch current run to run2
     provider._fetch_current_run = lambda exp_id, *, refresh=False: "run2"
     provider.apply_event(RunUpdatedEvent(experiment_id="exp1", run_id="run2"))
