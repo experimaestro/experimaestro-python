@@ -139,7 +139,8 @@ export default function FilterInput({
         case "ArrowDown":
         case "ArrowUp": {
           const delta = event.key === "ArrowDown" ? 1 : -1;
-          setSelected((selected + delta + items.length) % items.length);
+          // (from the latest selection: keys pressed before a new render)
+          setSelected((current) => (current + delta + items.length) % items.length);
           event.preventDefault();
           return;
         }
@@ -222,7 +223,11 @@ export default function FilterInput({
                   e.preventDefault();
                   accept(item);
                 }}
-                onMouseEnter={() => setSelected(index)}
+                // When the mouse moves: not when the list appears or scrolls
+                // under a mouse left there (the keys select then)
+                onMouseMove={() => {
+                  if (index !== selected) setSelected(index);
+                }}
               >
                 <code className="completion-label">{item.label}</code>
                 {item.detail && (
