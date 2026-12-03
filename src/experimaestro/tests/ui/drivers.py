@@ -253,6 +253,14 @@ class UIDriver(Protocol):
         """Delete a job of the open experiment (confirming if asked)"""
         ...
 
+    async def copy_experiment(
+        self, experiment_id: str, *, folder: bool = False
+    ) -> str | None:
+        """Copy the identifier (or the folder) of an experiment of the list with
+        its keyboard shortcut (c, or f); returns what was copied to the
+        clipboard (None if nothing)"""
+        ...
+
     async def kill_experiment(self, experiment_id: str) -> Notification | None:
         """Kill the running jobs of an experiment (confirming if asked)"""
         ...

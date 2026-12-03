@@ -184,6 +184,11 @@ class WebDriver:
             payload["runId"] = run_id
         await self._request("jobs", **payload)
 
+    async def copy_experiment(
+        self, experiment_id: str, *, folder: bool = False
+    ) -> str | None:
+        raise NotImplementedError("copying is done by the browser client")
+
     async def kill_experiment(self, experiment_id: str) -> Notification:
         return await self._notification("experiment.kill", experimentId=experiment_id)
 

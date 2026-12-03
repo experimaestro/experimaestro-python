@@ -247,6 +247,23 @@ class TuiDriver:
         await self.settle()
         self._experiment = experiment_id
 
+    async def copy_experiment(
+        self, experiment_id: str, *, folder: bool = False
+    ) -> str | None:
+        from experimaestro.tui import clipboard
+
+        copied: list[str] = []
+        original = clipboard.copy
+        clipboard.copy = lambda text: copied.append(text) or True
+        try:
+            await self._show_experiments()
+            await self._select_row(self._table("#experiments-table"), experiment_id)
+            await self.pilot.press("f" if folder else "c")
+            await self.settle()
+        finally:
+            clipboard.copy = original
+        return copied[-1] if copied else None
+
     async def kill_experiment(self, experiment_id: str) -> Notification:
         await self._show_experiments()
         await self._select_row(self._table("#experiments-table"), experiment_id)

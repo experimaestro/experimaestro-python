@@ -1,4 +1,4 @@
-"""Copying job identifiers and paths from the job list"""
+"""Copying job and experiment identifiers and paths"""
 
 import pytest
 
@@ -28,22 +28,17 @@ async def test_copy_job_id_help(ui):
         assert f"({key})" in (await icon.get_attribute("title") or "")
 
 
-async def test_copy_experiment_actions_help(ui):
-    """The experiment copy icons expose their keyboard shortcuts in tooltips"""
+@pytest.mark.ui("tui", "browser")
+async def test_copy_experiment(ui, provider):
+    """The experiment list copies the id (c) and the folder (f) of an
+    experiment (the selected one, or the one under the mouse)"""
+    assert await ui.copy_experiment("baseline") == "baseline"
+    workdir = provider.get_experiment("baseline").workdir
+    assert await ui.copy_experiment("baseline", folder=True) == str(workdir)
+
+
+async def test_copy_experiment_help(ui):
+    """Hovering the experiment copy icons tells their keyboard shortcut"""
     for action, key in (("copy-id", "c"), ("copy-folder", "f")):
-        icon = ui.page.locator(
-            f'tr[data-experiment-id="baseline"] i[data-action="{action}"]'
-        )
+        icon = await ui._experiment_action_icon("baseline", action)
         assert f"({key})" in (await icon.get_attribute("title") or "")
-
-
-async def test_copy_experiment_shortcuts(ui, provider):
-    """Hovering an experiment row and pressing 'c' or 'f' copies id or folder"""
-    row = ui.page.locator('tr[data-experiment-id="baseline"]')
-    await row.hover()
-    await ui.page.keyboard.press("c")
-    assert await ui.page.evaluate("navigator.clipboard.readText()") == "baseline"
-
-    await ui.page.keyboard.press("f")
-    expected_workdir = str(provider.experiments["baseline"].workdir)
-    assert await ui.page.evaluate("navigator.clipboard.readText()") == expected_workdir

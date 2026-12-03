@@ -188,7 +188,6 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
   const [grouping, setGrouping] = useState<Grouping>(loadGrouping);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const searchInput = useRef<HTMLInputElement>(null);
-  const hoveredExp = useRef<Experiment | null>(null);
   const { info, success, warning, error } = useMessages();
 
   const copy = (what: string, content: string) =>
@@ -202,6 +201,14 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
       return;
     }
     copy("Experiment folder", exp.workdir);
+  };
+
+  // The experiment of the row under the mouse (rows filtered out or collapsed
+  // are not rendered, hence not hovered)
+  const hoveredExperiment = (): Experiment | undefined => {
+    const row = document.querySelector<HTMLElement>("tr[data-experiment-id]:hover");
+    const id = row?.dataset.experimentId;
+    return id === undefined ? undefined : experiments.byId[id];
   };
 
   function changeSort(next: Sort) {
@@ -243,15 +250,11 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
     g: () =>
       changeGrouping(GROUPINGS[(GROUPINGS.indexOf(grouping) + 1) % GROUPINGS.length]),
     c: () => {
-      const hovered = hoveredExp.current;
-      if (!hovered) return;
-      const exp = experiments.byId[hovered.experiment_id];
+      const exp = hoveredExperiment();
       if (exp) copy("Experiment id", exp.experiment_id);
     },
     f: () => {
-      const hovered = hoveredExp.current;
-      if (!hovered) return;
-      const exp = experiments.byId[hovered.experiment_id];
+      const exp = hoveredExperiment();
       if (exp) copyFolder(exp);
     },
   });
@@ -356,12 +359,6 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
         data-status={exp.statusCategory}
         style={{ cursor: "pointer" }}
         onClick={() => onOpen(id)}
-        onMouseEnter={() => {
-          hoveredExp.current = exp;
-        }}
-        onMouseLeave={() => {
-          if (hoveredExp.current?.experiment_id === id) hoveredExp.current = null;
-        }}
         title="Open jobs"
       >
         <td>

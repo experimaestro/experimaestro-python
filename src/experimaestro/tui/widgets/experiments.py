@@ -36,6 +36,7 @@ class ExperimentsList(Widget):
 
     BINDINGS = [
         Binding("d", "show_runs", "Runs"),
+        Binding("c", "copy_id", "Copy ID", show=False),
         Binding("f", "copy_path", "Copy Path", show=False),
         Binding("ctrl+d", "delete_experiment", "Delete", show=False),
         Binding("ctrl+k", "kill_experiment", "Kill", show=False),
@@ -161,6 +162,18 @@ class ExperimentsList(Widget):
         if row_key:
             return self.row_experiments.get(str(row_key.value))
         return None
+
+    def action_copy_id(self) -> None:
+        """Copy the experiment id to clipboard"""
+        from experimaestro.tui.clipboard import copy
+
+        exp_id = self._get_selected_experiment_id()
+        if not exp_id:
+            return
+        if copy(exp_id):
+            self.notify(f"Experiment id copied: {exp_id}", severity="information")
+        else:
+            self.notify("Failed to copy the experiment id", severity="error")
 
     def action_copy_path(self) -> None:
         """Copy the experiment path to clipboard"""

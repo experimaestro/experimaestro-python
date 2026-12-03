@@ -47,7 +47,9 @@ Then open `http://localhost:12345` in your browser.
   by ID or [tag](#experiment-tags) and sortable by status, name or start date
   (newest first by default), by clicking the column headers; *Group by* prefix
   or tag, with collapsible groups showing their number of experiments per
-  status and their [total CO₂](experiments/carbon.md)
+  status and their [total CO₂](experiments/carbon.md); the icons of a row (or,
+  on the hovered row, the keys `c` and `f`) copy the experiment ID and its
+  folder (for a workspace monitored over SSH, the remote folder)
 - **Job List**: View all jobs with their status (pending, running, done, error),
   sortable by status, task, submission date or job ID
 - **Keyboard Shortcuts**: The TUI keys, outside text fields: `/` to search the
@@ -202,6 +204,8 @@ Press `?` in the TUI to show the help screen with all shortcuts.
 |-----|--------|
 | `Enter` | Select experiment |
 | `d` | Show experiment runs |
+| `c` | Copy experiment ID |
+| `f` | Copy folder path |
 | `Ctrl+d` | Delete experiment |
 | `Ctrl+k` | Kill all running jobs |
 | `/` | Search (in the experiment IDs and tags; `Esc` clears it) |
