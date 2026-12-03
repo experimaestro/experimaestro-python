@@ -36,8 +36,11 @@ export default () => {
   const jobs = useAppSelector((state) => state.db.jobs);
   const currentExperiment = useAppSelector((state) => state.db.currentExperiment);
   const currentRun = useAppSelector((state) => state.db.currentRun);
+  // The current run, when shown (a relaunch changes it)
   const currentRunId = useAppSelector((state) =>
-    currentExperiment ? state.db.experiments.byId[currentExperiment]?.current_run_id : null,
+    currentExperiment && currentRun === null
+      ? state.db.experiments.byId[currentExperiment]?.current_run_id
+      : null,
   );
   const [params, setParams] = useState<ViewParams>({
     config: null,

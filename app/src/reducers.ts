@@ -264,8 +264,8 @@ const initialScope = isScoped(initialRoute.view) ? initialRoute : route("experim
 
 /**
  * Drops the jobs when the current run of the shown experiment changes (a
- * relaunch) while the current run is shown: they are requested again for the
- * new run (App.tsx)
+ * relaunch) while the current run is shown (or when all the experiments are
+ * shown): they are requested again for the new run (App.tsx)
  */
 function dropJobsOnRunChange(
   draft: Draft<State>,
@@ -273,15 +273,23 @@ function dropJobsOnRunChange(
   prevRunId: string | null | undefined,
   runId: string | null | undefined,
 ) {
-  if (
-    (draft.currentExperiment === experimentId ||
-      draft.currentExperiment === null) &&
-    draft.currentRun === null &&
-    runId &&
-    prevRunId &&
-    prevRunId !== runId
-  ) {
+  if (!runId || !prevRunId || prevRunId === runId || draft.currentRun !== null) {
+    return;
+  }
+  if (draft.currentExperiment === experimentId) {
     draft.jobs = { byId: {}, ids: [] };
+    draft.jobsRequested = [];
+  } else if (draft.currentExperiment === null) {
+    // All the experiments are shown: only the jobs of the relaunched one are
+    // dropped (the others are kept while all the jobs are requested again)
+    draft.jobs.ids = draft.jobs.ids.filter((jobId) => {
+      const xps = draft.jobs.byId[jobId].experimentIds || [];
+      if (xps.length === 1 && xps[0] === experimentId) {
+        delete draft.jobs.byId[jobId];
+        return false;
+      }
+      return true;
+    });
     draft.jobsRequested = [];
   }
 }
