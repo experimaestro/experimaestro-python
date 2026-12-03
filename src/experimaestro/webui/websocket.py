@@ -1128,7 +1128,9 @@ class WebSocketHandler:
         def serialize():
             runs = self.state_provider.get_experiment_runs(experiment_id) or []
             current = self.state_provider.get_current_run(experiment_id)
-            return [serialize_run(r, current, provider=self.state_provider) for r in runs]
+            return [
+                serialize_run(r, current, provider=self.state_provider) for r in runs
+            ]
 
         runs = await self._in_thread(serialize)
         await websocket.send_json(
