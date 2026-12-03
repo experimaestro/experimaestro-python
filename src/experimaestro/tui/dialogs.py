@@ -158,6 +158,8 @@ class HelpScreen(ModalScreen[None]):
 [bold cyan]Experiments[/bold cyan]
   Enter     Select experiment
   d         Show experiment runs
+  c         Copy experiment id
+  f         Copy folder path
   Ctrl+d    Delete experiment
   Ctrl+k    Kill all running jobs
   /         Search (in the IDs and tags)

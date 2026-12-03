@@ -47,7 +47,9 @@ Then open `http://localhost:12345` in your browser.
   by ID or [tag](#experiment-tags) and sortable by status, name or start date
   (newest first by default), by clicking the column headers; *Group by* prefix
   or tag, with collapsible groups showing their number of experiments per
-  status and their [total CO₂](experiments/carbon.md)
+  status and their [total CO₂](experiments/carbon.md); the icons of a row (or,
+  on the hovered row, the keys `c` and `f`) copy the experiment ID and its
+  folder (for a workspace monitored over SSH, the remote folder)
 - **Job List**: View all jobs with their status (pending, running, done, error),
   sortable by status, task, submission date or job ID
 - **Keyboard Shortcuts**: The TUI keys, outside text fields: `/` to search the
@@ -85,7 +87,12 @@ Then open `http://localhost:12345` in your browser.
   failure reason with what happened (see below) and its
   dependencies with their status (click a dependency to open its details,
   e.g. to find the job at the source of a failure)
-- **Experiment Filtering**: Filter jobs by experiment ID and run
+- **Experiment Filtering**: Filter jobs by experiment ID and run (the run
+  selector, below the experiment one, lists the runs with their start; the
+  current one is starred)
+- **Run start**: Below the selectors, when the run shown (the current one or
+  a past one) started, e.g. `Started 2026-12-03 09:42 (2 h ago)` — the full
+  date and time when hovering it
 - **Log Viewing**: View stdout/stderr logs directly in the browser (stderr
   first), once the job has started (the logs of a waiting or scheduled job
   are those of an earlier run, and are not shown). The end of a log is shown first and followed as it grows; earlier
@@ -96,8 +103,11 @@ Then open `http://localhost:12345` in your browser.
 - **Services**: The services of the selected experiment (of all experiments by
   default) and run (the current one by default, or the one chosen with the
   run selector), also when the experiment is not running; start, stop and
-  open them (through `/services/<experiment>/<service>/`, with `?runId=<run>`
-  for a service of a given run), or view their logs
+  open them (through `/services/<experiment>/_runs/<run>/<service>/` for the
+  service of a given run, or `/services/<experiment>/<service>/` for the
+  current run — `?runId=<run>` is still understood there), or view their logs.
+  A service whose pages use relative URLs keeps working after the experiment
+  is launched again
 - **Active Services**: The services starting or running, of all the
   experiments, are listed under the navigation bar on every page (with their
   experiment), with links to open them, see their logs or stop them
@@ -165,7 +175,9 @@ experimaestro --workdir /path/to/workspace monitor --console
 
 - **Experiments Table**: Lists experiments with ID (and [tags](#experiment-tags)),
   hostname, jobs count, status, and duration; grouped by prefix or tag with `g`
-  (`Enter` on a group collapses or expands it)
+  (`Enter` on a group collapses or expands it). Once an experiment is selected,
+  its header shows the run shown and when it started, as in the web UI
+  (`Started 2026-12-03 09:42 (2 h ago)`)
 - **Job Table**: Scrollable list of jobs with status indicators, filtered with
   [filter expressions](#job-filter-expressions) (`/`)
 - **Tree View**: Jobs grouped by status, task and/or tag (`t`)
@@ -199,6 +211,8 @@ Press `?` in the TUI to show the help screen with all shortcuts.
 |-----|--------|
 | `Enter` | Select experiment |
 | `d` | Show experiment runs |
+| `c` | Copy experiment ID |
+| `f` | Copy folder path |
 | `Ctrl+d` | Delete experiment |
 | `Ctrl+k` | Kill all running jobs |
 | `/` | Search (in the experiment IDs and tags; `Esc` clears it) |

@@ -130,7 +130,7 @@ class StateBridge:
         # Fetch experiment from state provider
         experiment = self.state_provider.get_experiment(event.experiment_id)
         if experiment:
-            payload = serialize_experiment(experiment)
+            payload = serialize_experiment(experiment, provider=self.state_provider)
             await self.ws_handler.send_event(event, "experiment.add", payload)
 
     async def _handle_job_state_changed(self, event: JobStateChangedEvent):
@@ -138,8 +138,11 @@ class StateBridge:
         await self._broadcast_job_update(event)
 
     async def _handle_experiment_job_state(self, event: ExperimentJobStateEvent):
-        """Handle scheduler lifecycle state change - broadcast job.update"""
-        await self._broadcast_job_update(event)
+        """Handle scheduler lifecycle state change - broadcast job.add or job.update"""
+        if event.scheduler_state == "submitted":
+            await self._handle_job_submitted(event)
+        else:
+            await self._broadcast_job_update(event)
 
     async def _handle_job_progress(self, event: JobProgressEvent):
         """Handle progress update - broadcast job.update"""
@@ -183,7 +186,9 @@ class StateBridge:
                 recipients,
             )
 
-    async def _handle_job_submitted(self, event: JobSubmittedEvent):
+    async def _handle_job_submitted(
+        self, event: JobSubmittedEvent | ExperimentJobStateEvent
+    ):
         """Handle job added to experiment - broadcast job.add"""
         from experimaestro.webui.websocket import serialize_job
 
@@ -274,7 +279,7 @@ class StateBridge:
         # Run updates affect experiment stats, so broadcast experiment update
         experiment = self.state_provider.get_experiment(event.experiment_id)
         if experiment:
-            payload = serialize_experiment(experiment)
+            payload = serialize_experiment(experiment, provider=self.state_provider)
             await self.ws_handler.send_event(event, "experiment.add", payload)
 
     async def _handle_connection_state(self, event: ConnectionStateEvent):

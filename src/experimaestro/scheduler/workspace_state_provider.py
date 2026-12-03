@@ -45,6 +45,7 @@ from experimaestro.scheduler.state_status import (
     ExperimentEventBase,
     ExperimentUpdatedEvent,
     RunUpdatedEvent,
+    ServiceEventBase,
     EventReader,
     WatchedDirectory,
     job_entity_id_extractor,
@@ -735,6 +736,11 @@ class WorkspaceStateProvider(OfflineStateProvider):
                 )
                 if events:
                     exp.apply_events(events)
+                    # A concurrent query between _get_or_load_experiment and
+                    # apply_events may have cached pre-event service lists
+                    for event in events:
+                        if isinstance(event, ServiceEventBase):
+                            self._update_cached_queries(event)
                     # (the events give back the run states of the jobs
                     # settled when loading it)
                     self._check_aborted(exp, run_dir)
@@ -1527,7 +1533,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
     ) -> MockExperiment | None:
         """Get a specific experiment by ID (v2 or v1 layout)"""
         # Try v2 layout first
-        experiment = self._load_experiment(experiment_id)
+        experiment = self._load_experiment(experiment_id, refresh=refresh)
         if experiment is not None:
             return experiment
 
@@ -1538,14 +1544,16 @@ class WorkspaceStateProvider(OfflineStateProvider):
 
         return None
 
-    def _load_experiment(self, experiment_id: str) -> MockExperiment | None:
+    def _load_experiment(
+        self, experiment_id: str, *, refresh: bool = False
+    ) -> MockExperiment | None:
         """Load experiment from filesystem"""
         exp_dir = self.workspace_path / "experiments" / experiment_id
         if not exp_dir.exists():
             return None
 
         # Find current run (latest by directory name or from symlink)
-        current_run_id = self.get_current_run(experiment_id)
+        current_run_id = self.get_current_run(experiment_id, refresh=refresh)
         if current_run_id is None:
             # No runs yet, return empty experiment
             return MockExperiment(
@@ -1781,7 +1789,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
             )
 
         if run_id is None:
-            run_id = self.get_current_run(experiment_id)
+            run_id = self.get_current_run(experiment_id, refresh=refresh)
 
         # Check for v1 experiment
         if run_id == "v1" or run_id is None:
@@ -1836,6 +1844,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
         """Get a job directly by task_id and job_id"""
         job_path = self.workspace_path / "jobs" / task_id / job_id
         if not job_path.exists():
+            # (a job just submitted is still found, see get_job)
             return None
 
         return self._get_or_load_job(job_id, task_id)
@@ -1920,7 +1929,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
     ) -> dict[str, dict[str, str]]:
         """Get tags map for jobs in an experiment/run"""
         if run_id is None:
-            run_id = self.get_current_run(experiment_id)
+            run_id = self.get_current_run(experiment_id, refresh=refresh)
             if run_id is None:
                 return {}
 
@@ -1938,7 +1947,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
     ) -> dict[str, list[str]]:
         """Get dependencies map for jobs in an experiment/run"""
         if run_id is None:
-            run_id = self.get_current_run(experiment_id)
+            run_id = self.get_current_run(experiment_id, refresh=refresh)
             if run_id is None:
                 return {}
 
@@ -1956,7 +1965,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
     ) -> dict[str, ExperimentJobInformation]:
         """Get experiment-level job info for jobs in an experiment/run"""
         if run_id is None:
-            run_id = self.get_current_run(experiment_id)
+            run_id = self.get_current_run(experiment_id, refresh=refresh)
             if run_id is None:
                 return {}
 

@@ -280,6 +280,12 @@ class BrowserDriver:
             await selector.select_option(run_id)
             await self.settle()
 
+    def _run_started(self) -> Locator:
+        return self.page.locator(".run-started")
+
+    async def run_started(self) -> str:
+        return (await self._run_started().inner_text()).strip()
+
     async def _experiment_action(
         self, experiment_id: str, title: str, confirm: str
     ) -> Notification | None:
@@ -292,6 +298,23 @@ class BrowserDriver:
         start = await self.page.locator(".toast").count()
         await action.click()
         return await self._expect_toast(start, confirm)
+
+    async def _experiment_action_icon(self, experiment_id: str, action: str) -> Locator:
+        """The icon of an experiment action"""
+        await self._show_experiments()
+        row = self._experiment_row(experiment_id)
+        await row.hover()
+        return row.locator(f"i[data-action='{action}']")
+
+    async def copy_experiment(
+        self, experiment_id: str, *, folder: bool = False
+    ) -> str | None:
+        await self._show_experiments()
+        await self._record_clipboard()
+        await self._experiment_row(experiment_id).hover()
+        await self.page.keyboard.press("f" if folder else "c")
+        await self.settle()
+        return await self.page.evaluate("() => window.__xpmCopied")
 
     async def kill_experiment(self, experiment_id: str) -> Notification | None:
         return await self._experiment_action(
@@ -588,9 +611,8 @@ class BrowserDriver:
         await self._close_modals()
         return text
 
-    async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
-        await self._close_modals()
-        # Records what is written to the clipboard
+    async def _record_clipboard(self) -> None:
+        """Records what is written to the clipboard (in ``window.__xpmCopied``)"""
         await self.page.evaluate(
             """() => {
                 window.__xpmCopied = null;
@@ -600,6 +622,10 @@ class BrowserDriver:
                 });
             }"""
         )
+
+    async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
+        await self._close_modals()
+        await self._record_clipboard()
         action = "copy-folder" if shift else "copy-id"
         await (await self._job_action_icon(job_id, action)).click()
         await self.settle()

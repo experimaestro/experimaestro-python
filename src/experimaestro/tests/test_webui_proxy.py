@@ -52,3 +52,55 @@ def test_websocket_proxy_requires_token(client):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/services/xp/viewer/websocket"):
             pass
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Runs of the services asked to the proxy (which answers 404)"""
+    runs: list = []
+
+    def service_url(server, experiment_id, service_id, run_id):
+        runs.append((experiment_id, service_id, run_id))
+        return None, (404, "not found")
+
+    monkeypatch.setattr(proxy, "_service_url", service_url)
+    app = FastAPI()
+    app.state.server = SimpleNamespace(token="secret")
+    app.include_router(proxy.router)
+    return TestClient(app), runs
+
+
+def test_run_in_path(asked):
+    """The run is part of the path of the service of a run (so that relative
+    requests keep it)"""
+    client, runs = asked
+    client.get("/services/xp/_runs/20260101_120000/viewer/data/plugins")
+    client.get("/services/xp/viewer/data?runId=20260101_120000")
+    client.get("/services/xp/viewer/data")
+    assert runs == [
+        ("xp", "viewer", "20260101_120000"),
+        ("xp", "viewer", "20260101_120000"),
+        ("xp", "viewer", None),
+    ]
+
+
+def test_run_from_referer(asked):
+    """The relative requests of a page opened with ``?runId=`` get the run
+    from their referer (only if it is a page of the same service)"""
+    client, runs = asked
+    page = "http://testserver/services/xp/viewer/?runId=r1"
+    other = "http://testserver/services/xp/other/?runId=r2"
+    client.get("/services/xp/viewer/data", headers={"Referer": page})
+    client.get("/services/xp/viewer/data", headers={"Referer": other})
+    assert runs == [("xp", "viewer", "r1"), ("xp", "viewer", None)]
+
+
+def test_redirects_encode_ids(asked):
+    """The redirections to the service root encode the ids and keep the query"""
+    client, _ = asked
+    response = client.get(
+        "/services/my%20xp/_runs/r%201/view%2Ber", follow_redirects=False
+    )
+    assert response.headers["location"] == "/services/my%20xp/_runs/r%201/view%2Ber/"
+    response = client.get("/services/xp/viewer?runId=r1", follow_redirects=False)
+    assert response.headers["location"] == "/services/xp/viewer/?runId=r1"

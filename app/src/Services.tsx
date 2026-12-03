@@ -5,6 +5,7 @@ import { useAppSelector } from "./store";
 import client from "./client";
 import LogViewer, { LogTarget } from "./LogViewer";
 import { DocLink } from "./ui/DocLink";
+import { serviceUrl } from "./routes";
 
 const STATE_COLOR: { [key: string]: string } = {
   STOPPED: "secondary",
@@ -88,11 +89,7 @@ const Services = () => {
                             size="sm"
                             variant="outline-primary"
                             className="me-1"
-                            href={`/services/${encodeURIComponent(
-                              experimentId,
-                            )}/${encodeURIComponent(id)}/${
-                              svc.runId ? `?runId=${encodeURIComponent(svc.runId)}` : ""
-                            }`}
+                            href={serviceUrl(experimentId, id, svc.runId)}
                             target="_blank"
                           >
                             Open

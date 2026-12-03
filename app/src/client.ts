@@ -200,7 +200,12 @@ class Client {
           store.dispatch(actions.updateService(payload));
           break;
         case "experiment.runs":
-          store.dispatch(actions.setRuns(payload?.runs || []));
+          store.dispatch(
+            actions.setRuns({
+              experimentId: payload?.experimentId,
+              runs: payload?.runs || [],
+            }),
+          );
           break;
         case "warning.add":
           store.dispatch(actions.addWarning(payload));

@@ -264,8 +264,8 @@ const initialScope = isScoped(initialRoute.view) ? initialRoute : route("experim
 
 /**
  * Drops the jobs when the current run of the shown experiment changes (a
- * relaunch) while the current run is shown: they are requested again for the
- * new run (App.tsx)
+ * relaunch) while the current run is shown (or when all the experiments are
+ * shown): they are requested again for the new run (App.tsx)
  */
 function dropJobsOnRunChange(
   draft: Draft<State>,
@@ -273,14 +273,23 @@ function dropJobsOnRunChange(
   prevRunId: string | null | undefined,
   runId: string | null | undefined,
 ) {
-  if (
-    draft.currentExperiment === experimentId &&
-    draft.currentRun === null &&
-    runId &&
-    prevRunId &&
-    prevRunId !== runId
-  ) {
+  if (!runId || !prevRunId || prevRunId === runId || draft.currentRun !== null) {
+    return;
+  }
+  if (draft.currentExperiment === experimentId) {
     draft.jobs = { byId: {}, ids: [] };
+    draft.jobsRequested = [];
+  } else if (draft.currentExperiment === null) {
+    // All the experiments are shown: only the jobs of the relaunched one are
+    // dropped (the others are kept while all the jobs are requested again)
+    draft.jobs.ids = draft.jobs.ids.filter((jobId) => {
+      const xps = draft.jobs.byId[jobId].experimentIds || [];
+      if (xps.length === 1 && xps[0] === experimentId) {
+        delete draft.jobs.byId[jobId];
+        return false;
+      }
+      return true;
+    });
     draft.jobsRequested = [];
   }
 }
@@ -445,6 +454,7 @@ export const slice = createSlice({
         // The server only sends the events of the experiment whose jobs were
         // last requested: the jobs of the others would go stale, and are
         // requested again when shown (App.tsx)
+        draft.jobs = { byId: {}, ids: [] };
         draft.jobsRequested = [];
       }
       if (payload.run !== draft.currentRun) {
@@ -456,8 +466,31 @@ export const slice = createSlice({
     },
 
 
-    setRuns(draft, action: PayloadAction<Run[]>) {
-      draft.runs = action.payload;
+    setRuns(
+      draft,
+      action: PayloadAction<{ experimentId?: string; runs: Run[] }>,
+    ) {
+      const { experimentId, runs } = action.payload;
+      if (
+        experimentId &&
+        draft.currentExperiment &&
+        experimentId !== draft.currentExperiment
+      ) {
+        return;
+      }
+      draft.runs = runs;
+      const targetExpId = experimentId || draft.currentExperiment;
+      if (targetExpId && draft.experiments.byId[targetExpId]) {
+        const current = runs.find((r) => r.isCurrent);
+        const currentRunId = current?.run_id || current?.current_run_id;
+        if (currentRunId) {
+          const prevRunId = draft.experiments.byId[targetExpId].current_run_id;
+          if (prevRunId !== currentRunId) {
+            draft.experiments.byId[targetExpId].current_run_id = currentRunId;
+            dropJobsOnRunChange(draft, targetExpId, prevRunId, currentRunId);
+          }
+        }
+      }
     },
 
 

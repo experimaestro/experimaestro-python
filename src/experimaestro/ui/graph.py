@@ -540,7 +540,11 @@ def load_serialized_graph(
                 inferred_name = p.name
             else:
                 parent_name = p.parent.name
-                if parent_name in ("experimaestro.json", "params.json", "objects.jsonl") or p.name in ("experimaestro.json", "params.json", "objects.jsonl"):
+                if parent_name in (
+                    "experimaestro.json",
+                    "params.json",
+                    "objects.jsonl",
+                ) or p.name in ("experimaestro.json", "params.json", "objects.jsonl"):
                     inferred_name = parent_name
                 else:
                     inferred_name = p.stem
@@ -564,9 +568,7 @@ def load_serialized_graph(
 
         text = target_file.read_text(encoding="utf-8")
         if target_file.suffix == ".jsonl" or target_file.name == "objects.jsonl":
-            raw_objs = [
-                json.loads(line) for line in text.splitlines() if line.strip()
-            ]
+            raw_objs = [json.loads(line) for line in text.splitlines() if line.strip()]
         else:
             payload = json.loads(text)
             if isinstance(payload, list):

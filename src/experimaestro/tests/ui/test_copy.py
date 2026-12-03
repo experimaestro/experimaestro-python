@@ -1,4 +1,4 @@
-"""Copying job identifiers and paths from the job list"""
+"""Copying job and experiment identifiers and paths"""
 
 import pytest
 
@@ -25,4 +25,20 @@ async def test_copy_job_id_help(ui):
     await ui.open_experiment("baseline")
     for action, key in (("copy-id", "c"), ("copy-folder", "f")):
         icon = await ui._job_action_icon(LEARN_DONE, action)
+        assert f"({key})" in (await icon.get_attribute("title") or "")
+
+
+@pytest.mark.ui("tui", "browser")
+async def test_copy_experiment(ui, provider):
+    """The experiment list copies the id (c) and the folder (f) of an
+    experiment (the selected one, or the one under the mouse)"""
+    assert await ui.copy_experiment("baseline") == "baseline"
+    workdir = provider.get_experiment("baseline").workdir
+    assert await ui.copy_experiment("baseline", folder=True) == str(workdir)
+
+
+async def test_copy_experiment_help(ui):
+    """Hovering the experiment copy icons tells their keyboard shortcut"""
+    for action, key in (("copy-id", "c"), ("copy-folder", "f")):
+        icon = await ui._experiment_action_icon("baseline", action)
         assert f"({key})" in (await icon.get_attribute("title") or "")

@@ -108,6 +108,21 @@ export function formatRoute(r: Route): string {
     : path;
 }
 
+/**
+ * URL of the proxy of a service (webui/routes/proxy.py): the run is part of
+ * the path, so that the relative requests of the service's pages keep it
+ */
+export function serviceUrl(
+  experimentId: string,
+  serviceId: string,
+  runId?: string | null,
+): string {
+  const segments = runId
+    ? [experimentId, "_runs", runId, serviceId]
+    : [experimentId, serviceId];
+  return `/services/${segments.map(encodeURIComponent).join("/")}/`;
+}
+
 export function currentLocationRoute(): Route {
   return parseRoute(window.location.pathname, window.location.search);
 }

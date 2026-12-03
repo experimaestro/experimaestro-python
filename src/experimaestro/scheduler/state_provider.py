@@ -1077,6 +1077,16 @@ class OfflineStateProvider(StateProvider):
             experiment_id=experiment_id,
         )
 
+    def _resolve_run_id(
+        self, experiment_id: str | None, run_id: str | None, *, refresh: bool = False
+    ) -> str | None:
+        """Resolve ``run_id=None`` to the experiment's current run ID so that
+        ``current`` queries share the exact same cache key as explicit run IDs
+        and never collide across relaunches."""
+        if experiment_id is not None and not run_id:
+            return self.get_current_run(experiment_id, refresh=refresh)
+        return run_id
+
     def get_jobs(
         self,
         experiment_id: str | None = None,
@@ -1088,6 +1098,7 @@ class OfflineStateProvider(StateProvider):
         *,
         refresh: bool = False,
     ) -> list[BaseJob]:
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("jobs", experiment_id, run_id, task_id, state, freeze(tags), since),
             lambda: self._fetch_jobs(
@@ -1101,9 +1112,19 @@ class OfflineStateProvider(StateProvider):
     def get_job(
         self, task_id: str, job_id: str, *, refresh: bool = False
     ) -> BaseJob | None:
+        from experimaestro.scheduler.state_status import task_id_hash
+
+        def _fetch() -> BaseJob | None:
+            job = self._fetch_job(task_id, job_id, refresh=refresh)
+            if job is None:
+                # A newly submitted job may not have its directory on disk yet,
+                # while _add_submitted_job already created a MockJob in _job_cache
+                job = self._get_cached_job(f"{task_id_hash(task_id)}:{job_id}")
+            return job
+
         return self._cached_query(
             ("job", task_id, job_id),
-            lambda: self._fetch_job(task_id, job_id, refresh=refresh),
+            _fetch,
             refresh=refresh,
         )
 
@@ -1129,6 +1150,7 @@ class OfflineStateProvider(StateProvider):
         *,
         refresh: bool = False,
     ) -> dict[str, dict[str, str]]:
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("tags_map", experiment_id, run_id),
             lambda: self._fetch_tags_map(experiment_id, run_id, refresh=refresh),
@@ -1144,6 +1166,7 @@ class OfflineStateProvider(StateProvider):
         *,
         refresh: bool = False,
     ) -> dict[str, list[str]]:
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("dependencies_map", experiment_id, run_id),
             lambda: self._fetch_dependencies_map(
@@ -1161,6 +1184,7 @@ class OfflineStateProvider(StateProvider):
         *,
         refresh: bool = False,
     ) -> dict[str, ExperimentJobInformation]:
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("experiment_job_info", experiment_id, run_id),
             lambda: self._fetch_experiment_job_info(
@@ -1178,6 +1202,7 @@ class OfflineStateProvider(StateProvider):
         *,
         refresh: bool = False,
     ) -> list[dict[str, Any]]:
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("run_objects", experiment_id, run_id),
             lambda: self._fetch_run_objects(experiment_id, run_id),
@@ -1371,12 +1396,32 @@ class OfflineStateProvider(StateProvider):
         """Initialize experiment cache - call from subclass __init__"""
         # Experiment cache: (experiment_id, run_id) -> MockExperiment
         self._experiment_cache: dict[tuple[str, str], "MockExperiment"] = {}
+        # Service entity cache: (experiment_id, run_id, service_id) -> service
+        # The services listed by the cached services queries are those of this
+        # cache: the services this process started (which own their live
+        # service, and manage their own state) outlive the cached queries
+        # (kill, relaunch, refresh), the others are dropped with them.
+        self._service_cache: dict[tuple[str, str, str], "BaseService"] = {}
+
+    @staticmethod
+    def _started_locally(service: "BaseService") -> bool:
+        return isinstance(service, MockService) and service.started_locally
+
+    def _prune_service_cache(self, experiment_id: str | None) -> None:
+        """Drop the cached services (of an experiment, or all) that this
+        process did not start — called with ``_cache_lock`` held"""
+        for key, service in list(self._service_cache.items()):
+            if (
+                experiment_id is None or key[0] == experiment_id
+            ) and not self._started_locally(service):
+                del self._service_cache[key]
 
     def _clear_experiment_cache_all(self) -> None:
         """Clear the entire experiment cache (and the queries built from it)"""
         self._query_cache.clear()
         with self._cache_lock:
             self._experiment_cache.clear()
+            self._prune_service_cache(None)
 
     def _clear_experiment_cache(self, experiment_id: str) -> None:
         """Clear cached experiments for a specific experiment ID
@@ -1392,6 +1437,7 @@ class OfflineStateProvider(StateProvider):
             ]
             for key in keys_to_remove:
                 del self._experiment_cache[key]
+            self._prune_service_cache(experiment_id)
 
     def _get_cached_experiment(
         self, experiment_id: str, run_id: str
@@ -1538,15 +1584,9 @@ class OfflineStateProvider(StateProvider):
         # of their services); a new service changes the membership of the
         # cached services lists of its run, which are dropped (and only them,
         # to keep the started service instances of the other runs)
-        elif isinstance(event, ServiceStateChangedEvent):
+        elif isinstance(event, (ServiceStateChangedEvent, ServiceAddedEvent)):
             self._apply_to_cached_experiments(event)
-            self._query_cache.touch()
-            self._update_cached_service_state(event)
-
-        elif isinstance(event, ServiceAddedEvent):
-            self._apply_to_cached_experiments(event)
-            self._query_cache.touch()
-            self._drop_cached_services(event)
+            self._update_cached_queries(event)
 
     def _cached_services_of(
         self, event: "ServiceEventBase"
@@ -1567,11 +1607,18 @@ class OfflineStateProvider(StateProvider):
         """Update the state of the cached (read-only) services in place
 
         Only the services read from storage follow the events: the services
-        started by this process manage their own state.
+        started by this process manage their own state. The cached services
+        lists hold the services of :attr:`_service_cache`, which is updated
+        (it may also hold services whose lists were dropped).
         """
-        for _, services in self._cached_services_of(event):
-            for service in services:
-                if service.id == event.service_id and isinstance(service, MockService):
+        with self._cache_lock:
+            for (exp_id, run_id, service_id), service in self._service_cache.items():
+                if (
+                    exp_id == event.experiment_id
+                    and (not event.run_id or run_id == event.run_id)
+                    and service_id == event.service_id
+                    and isinstance(service, MockService)
+                ):
                     service._state_name = event.state
 
     def _drop_cached_services(self, event: "ServiceAddedEvent") -> None:
@@ -1611,6 +1658,8 @@ class OfflineStateProvider(StateProvider):
             ActionAddedEvent,
             ExperimentJobStateEvent,
             JobSubmittedEvent,
+            ServiceAddedEvent,
+            ServiceStateChangedEvent,
         )
 
         match event:
@@ -1625,6 +1674,12 @@ class OfflineStateProvider(StateProvider):
             case ActionAddedEvent():
                 self._query_cache.touch()
                 self._drop_run_objects(event.experiment_id, event.run_id or None)
+            case ServiceStateChangedEvent():
+                self._query_cache.touch()
+                self._update_cached_service_state(event)
+            case ServiceAddedEvent():
+                self._query_cache.touch()
+                self._drop_cached_services(event)
 
     def _drop_run_objects(self, experiment_id: str, run_id: str | None) -> None:
         """Drop the cached objects of a run, which got new ones
@@ -1668,6 +1723,8 @@ class OfflineStateProvider(StateProvider):
                 )
                 self._job_cache[cache_key] = job
                 logger.debug("Added job %s to cache from event", cache_key)
+        # Drop any cached None for this job so get_job() sees the newly submitted job
+        self._query_cache.drop(("job", event.task_id, event.job_id))
 
         tags = {tag.key: tag.value for tag in getattr(event, "tags", [])}
         depends_on = list(getattr(event, "depends_on", []))
@@ -1810,9 +1867,25 @@ class OfflineStateProvider(StateProvider):
         if live_services is not None:
             return live_services
 
+        def _fetch() -> list["BaseService"]:
+            # The services started by this process are kept (they own their
+            # live service): the ones read again replace the others
+            fetched = self._fetch_services_from_storage(experiment_id, run_id)
+            with self._cache_lock:
+                result: list[BaseService] = []
+                for service in fetched:
+                    key = (experiment_id, run_id, service.id)
+                    existing = self._service_cache.get(key)
+                    if existing is not None and self._started_locally(existing):
+                        service = existing
+                    else:
+                        self._service_cache[key] = service
+                    result.append(service)
+                return result
+
         return self._cached_query(
             ("services", experiment_id, run_id),
-            lambda: self._fetch_services_from_storage(experiment_id, run_id),
+            _fetch,
             refresh=refresh,
             experiment_id=experiment_id,
             copy=list,
@@ -1826,13 +1899,12 @@ class OfflineStateProvider(StateProvider):
         """
         from experimaestro.scheduler.event_filter import STARTED_SERVICE_STATES
 
-        return [
-            service
-            for key, entry in self._query_cache.entries()
-            if key[0] == "services"
-            for service in entry.value
-            if service.state.name in STARTED_SERVICE_STATES
-        ]
+        with self._cache_lock:
+            return [
+                service
+                for service in self._service_cache.values()
+                if service.state.name in STARTED_SERVICE_STATES
+            ]
 
     def _get_live_services(
         self, experiment_id: str | None, run_id: str | None
@@ -2955,8 +3027,11 @@ class MockExperiment(BaseExperiment):
             self._update_job_state(event.job_id, job_state, merge_mode)
 
             # Populate job info from ExperimentJobStateEvent (supersedes
-            # JobSubmittedEvent) — only when tags/depends are present
-            if event.tags or event.depends_on:
+            # JobSubmittedEvent): always on submission (even without tags/deps)
+            # or whenever tags/depends are present
+            if (
+                event.scheduler_state == "submitted" or event.tags or event.depends_on
+            ) and event.task_id:
                 if not (merge_mode and event.job_id in self._job_infos):
                     self.add_job_info(
                         ExperimentJobInformation(
@@ -3038,6 +3113,17 @@ class MockService(BaseService):
         # Stored sub-services (Service.subservices_state), None if unknown
         self._subservices_data = subservices
         self._subservices: list[BaseService] | None = None
+
+    @property
+    def started_locally(self) -> bool:
+        """Whether this process started the service (its live service is
+        starting, running or stopping), rather than only read its state"""
+        from experimaestro.scheduler.event_filter import STARTED_SERVICE_STATES
+
+        return (
+            self._live_service is not None
+            and self._live_service.state.name in STARTED_SERVICE_STATES
+        )
 
     @property
     def experiment_id(self) -> str:

@@ -36,6 +36,12 @@ export default () => {
   const jobs = useAppSelector((state) => state.db.jobs);
   const currentExperiment = useAppSelector((state) => state.db.currentExperiment);
   const currentRun = useAppSelector((state) => state.db.currentRun);
+  // The current run, when shown (a relaunch changes it)
+  const currentRunId = useAppSelector((state) =>
+    currentExperiment && currentRun === null
+      ? state.db.experiments.byId[currentExperiment]?.current_run_id
+      : null,
+  );
   const [params, setParams] = useState<ViewParams>({
     config: null,
     tasksOnly: true,
@@ -89,7 +95,7 @@ export default () => {
   useEffect(() => {
     firstRequest.current = requestId.current + 1;
     request();
-  }, [currentExperiment, currentRun, params]);
+  }, [currentExperiment, currentRun, currentRunId, params]);
 
   // Jobs submitted: request once they stop arriving (they come in bursts)
   useEffect(() => {
@@ -98,8 +104,8 @@ export default () => {
     return () => window.clearTimeout(timer);
   }, [jobCount]);
 
-  // Start afresh when switching experiment
-  useEffect(() => setResult(null), [currentExperiment, currentRun]);
+  // Start afresh when switching experiment or current run
+  useEffect(() => setResult(null), [currentExperiment, currentRun, currentRunId]);
 
   if (currentExperiment === null) {
     return <p className="text-muted">Select an experiment to see its graph.</p>;

@@ -297,7 +297,9 @@ def asking_jobs(client) -> tuple[threading.Thread, list]:
     answers: list = []
     sent = len(client._stdin.getvalue())
     thread = threading.Thread(
-        target=lambda: answers.append(client.get_jobs("exp", refresh=True))
+        target=lambda: answers.append(
+            client.get_jobs("exp", run_id="run", refresh=True)
+        )
     )
     thread.start()
     deadline = time.monotonic() + 5
@@ -356,6 +358,44 @@ def test_event_received_before_the_answer(connected):
     answer(connected, [job_dict("done")])
     thread.join(5)
     assert job.state == JobState.DONE
+
+
+def test_jobs_of_the_current_run(connected):
+    """The jobs of the current run (no run given) are those of the run the
+    experiment tells, and share their cached answer"""
+    import json
+
+    def wait_request(count: int) -> dict:
+        deadline = time.monotonic() + 5
+        while True:
+            lines = connected._stdin.getvalue().decode().splitlines()
+            if len(lines) >= count:
+                return json.loads(lines[count - 1])
+            assert time.monotonic() < deadline, "request not sent"
+            time.sleep(0.001)
+
+    answers: list = []
+    thread = threading.Thread(
+        target=lambda: answers.append(connected.get_jobs("exp", refresh=True))
+    )
+    thread.start()
+
+    # The experiment is asked first (its current run)...
+    assert wait_request(1)["method"] == "get_experiment"
+    answer(
+        connected,
+        {"experiment_id": "exp", "run_id": "run", "status": "running"},
+    )
+    # ... then the jobs of that run
+    request = wait_request(2)
+    assert request["method"] == "get_jobs"
+    assert request["params"]["run_id"] == "run"
+    answer(connected, [job_dict("running")])
+    thread.join(5)
+
+    ((job,),) = answers
+    assert connected.get_jobs("exp", run_id="run") == [job]
+    assert len(connected._stdin.getvalue().decode().splitlines()) == 2
 
 
 def test_experiment_event_received_before_the_answer(connected):

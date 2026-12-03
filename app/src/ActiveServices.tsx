@@ -4,7 +4,7 @@ import { Badge, Button } from "react-bootstrap";
 import { useAppSelector, useNavigate } from "./store";
 import client from "./client";
 import LogViewer, { LogTarget } from "./LogViewer";
-import { linkProps, route } from "./routes";
+import { linkProps, route, serviceUrl } from "./routes";
 
 // States in which a service is shown on every page
 const ACTIVE_STATES: { [state: string]: string } = {
@@ -48,11 +48,7 @@ export const ActiveServices = () => {
             {" / "}
             {svc.state === "RUNNING" ? (
               <a
-                href={`/services/${encodeURIComponent(
-                  experimentId,
-                )}/${encodeURIComponent(id)}/${
-                  svc.runId ? `?runId=${encodeURIComponent(svc.runId)}` : ""
-                }`}
+                href={serviceUrl(experimentId, id, svc.runId)}
                 target="_blank"
                 rel="noreferrer"
                 title={svc.description || "Open the service"}

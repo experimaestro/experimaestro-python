@@ -155,6 +155,11 @@ class UIDriver(Protocol):
         """Show the jobs of an experiment (its current run by default)"""
         ...
 
+    async def run_started(self) -> str:
+        """When the run shown (by :meth:`open_experiment`) started, as shown
+        with the experiment: ``Started 2026-12-03 09:42 (2 h ago)``"""
+        ...
+
     async def visible_jobs(self) -> set[str]:
         """Identifiers of the jobs listed for the open experiment"""
         ...
@@ -251,6 +256,14 @@ class UIDriver(Protocol):
 
     async def delete_job(self, job_id: str) -> Notification | None:
         """Delete a job of the open experiment (confirming if asked)"""
+        ...
+
+    async def copy_experiment(
+        self, experiment_id: str, *, folder: bool = False
+    ) -> str | None:
+        """Copy the identifier (or the folder) of an experiment of the list with
+        its keyboard shortcut (c, or f); returns what was copied to the
+        clipboard (None if nothing)"""
         ...
 
     async def kill_experiment(self, experiment_id: str) -> Notification | None:
