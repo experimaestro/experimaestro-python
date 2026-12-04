@@ -666,7 +666,7 @@ experimaestro dag my_experiment --json -
 
 | Option | Description |
 |--------|-------------|
-| `TARGET` | Experiment identifier, path to `experimaestro.json` / `params.json` / `objects.jsonl`, exported model directory, or Hugging Face repository ID (e.g. `owner/model`). If omitted in a workspace, prompts for an experiment. |
+| `TARGET` | Experiment identifier, path to `experimaestro.json` / `params.json` / `objects.jsonl`, exported model directory, or Hugging Face repository ID (e.g. `owner/model`). Looked up in this order: local path, workspace job, Hugging Face Hub (with `huggingface_hub` if installed, otherwise directly over HTTPS, using `HF_TOKEN` or the saved Hugging Face token), workspace experiment. If omitted in a workspace, prompts for an experiment. |
 | `-r, --run TEXT` | Run ID (default: current run) |
 | `-w, --workspace TEXT` | Workspace ID or directory (default: `experimaestro -w`, or from the settings) |
 | `--html PATH` | Save the graph as a standalone, self-contained HTML page |

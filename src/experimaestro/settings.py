@@ -363,6 +363,10 @@ def get_workspace_by_path(path: Path) -> WorkspaceSettings | None:
     return None
 
 
+class NoWorkspaceError(RuntimeError):
+    """No workspace given, and none defined in the settings"""
+
+
 def find_workspace(
     *,
     workspace: str | None = None,
@@ -419,7 +423,10 @@ def find_workspace(
             ws_env = matched_workspace
         else:
             ws_env = get_workspace()
-            assert ws_env is not None, "No workdir or workspace defined, and no default"
+            if ws_env is None:
+                raise NoWorkspaceError(
+                    "No workdir or workspace defined, and no default"
+                )
             logging.info("Using default workspace %s", ws_env.id)
 
     return ws_env
