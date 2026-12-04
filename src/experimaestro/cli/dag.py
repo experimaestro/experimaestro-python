@@ -7,6 +7,8 @@ __lazy_modules__ = ["experimaestro.scheduler.state_provider"]  # PEP 810 (Python
 import json
 import logging
 import os
+import re
+import sys
 import tempfile
 import webbrowser
 from pathlib import Path
@@ -17,7 +19,7 @@ from termcolor import cprint
 
 from experimaestro.scheduler.state_provider import StateProvider
 
-logger = logging.getLogger("experimaestro")
+logger = logging.getLogger(__name__)
 
 
 def _open_provider(workspace: str | None, experiment_id: str | None) -> StateProvider:
@@ -43,53 +45,81 @@ def _open_provider(workspace: str | None, experiment_id: str | None) -> StatePro
     return WorkspaceStateProvider(ws.path, no_cleanup=True)
 
 
-def _fetch_hf_json_via_http(repo_id: str):
-    """Fetch experimaestro.json directly from Hugging Face Hub via HTTP."""
+# A Hugging Face repository ID (``owner/name``); a workspace job ID
+# (``task/hash``) has the same form, so jobs are looked up first
+_HF_REPO_ID = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
+
+
+def _hf_token() -> str | None:
+    """The Hugging Face token, read as huggingface_hub does"""
+    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        if token := os.environ.get(name):
+            return token
+    token_path = os.environ.get("HF_TOKEN_PATH")
+    if token_path is None:
+        hf_home = os.environ.get("HF_HOME") or os.path.join(
+            os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+            "huggingface",
+        )
+        token_path = os.path.join(hf_home, "token")
+    try:
+        return Path(token_path).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _fetch_hf_json_via_http(repo_id: str) -> list | dict:
+    """Fetch experimaestro.json from the Hugging Face Hub with httpx"""
     import httpx
 
     url = f"https://huggingface.co/{repo_id}/resolve/main/experimaestro.json"
     headers: dict[str, str] = {}
-    if token := os.environ.get("HF_TOKEN"):
+    if token := _hf_token():
         headers["Authorization"] = f"Bearer {token}"
 
-    resp = httpx.get(url, headers=headers, follow_redirects=True, timeout=30.0)
+    # Short connect timeout: hosts without internet access fail fast
+    resp = httpx.get(
+        url,
+        headers=headers,
+        follow_redirects=True,
+        timeout=httpx.Timeout(30.0, connect=5.0),
+    )
     resp.raise_for_status()
     return resp.json()
 
 
 def _load_hf_graph(repo_id: str):
-    """Try to resolve and load experimaestro.json from Hugging Face Hub.
+    """Load experimaestro.json from the Hugging Face Hub
 
     Returns ``(graph, None)`` on success, or ``(None, error_message)`` if the
-    repository/file could not be fetched. Raises ``click.exceptions.Exit(1)``
-    if the file was fetched but failed to parse as a serialized graph.
+    file could not be fetched. Exits if the file was fetched but could not be
+    read as a serialized graph.
     """
     from experimaestro.ui.graph import load_serialized_graph
 
+    # On stderr: the graph may be written on stdout (--mermaid -)
     cprint(
         f"Resolving experimaestro.json from Hugging Face Hub: {repo_id}...",
         "cyan",
+        file=sys.stderr,
     )
+    source: Path | list | dict
     try:
         try:
             from huggingface_hub import hf_hub_download
-
-            source: Path | object = Path(
-                hf_hub_download(repo_id=repo_id, filename="experimaestro.json")
-            )
         except ImportError:
             logger.debug(
-                "huggingface_hub is not installed; falling back to direct HTTP "
-                "download for %s",
+                "huggingface_hub is not installed: downloading %s with httpx",
                 repo_id,
             )
             source = _fetch_hf_json_via_http(repo_id)
+        else:
+            source = Path(
+                hf_hub_download(repo_id=repo_id, filename="experimaestro.json")
+            )
     except Exception as e:
-        logger.warning(
-            "Failed to fetch experimaestro.json from Hugging Face Hub (%s): %s",
-            repo_id,
-            e,
-        )
+        # Reported by the caller if the workspace does not match either
+        logger.debug("Could not fetch experimaestro.json of %s: %s", repo_id, e)
         return None, str(e)
 
     try:
@@ -98,6 +128,7 @@ def _load_hf_graph(repo_id: str):
         cprint(
             f"Error loading serialized graph from Hugging Face Hub ({repo_id}): {e}",
             "red",
+            file=sys.stderr,
         )
         raise click.exceptions.Exit(1) from e
 
@@ -107,8 +138,9 @@ def _load_graph(
     run_id: str | None,
     workspace: str | None,
 ):
-    """Resolve and load the graph from a file, HF repo, job or experiment"""
+    """Resolve and load the graph from a file, job, HF repo or experiment"""
     from experimaestro.cli.experiments import _select_experiment
+    from experimaestro.settings import NoWorkspaceError
     from experimaestro.ui.graph import (
         load_experiment_graph,
         load_serialized_graph,
@@ -128,27 +160,17 @@ def _load_graph(
                 cprint(f"Error loading serialized graph from {target}: {e}", "red")
                 raise click.exceptions.Exit(1)
 
-    hf_error: str | None = None
-    # 2. Hugging Face repository ID (e.g. VictorMorand/Mice-P-61m)
-    if target and "/" in target and ":" not in target:
-        graph, hf_error = _load_hf_graph(target)
-        if graph is not None:
-            statuses = {n.id: "done" for n in graph.nodes.values() if n.kind.is_job}
-            return graph, statuses, {}
-
-    # 3. Workspace (job or experiment)
+    is_hf_repo = target is not None and _HF_REPO_ID.match(target) is not None
     try:
         provider = _open_provider(workspace, target)
-    except (AssertionError, click.exceptions.Exit, SystemExit) as e:
-        if hf_error is not None:
-            cprint(
-                f"Hugging Face Hub resolution for '{target}' failed: {hf_error}",
-                "red",
-            )
-            raise click.exceptions.Exit(1) from e
-        raise
+    except NoWorkspaceError:
+        if not is_hf_repo:
+            raise
+        provider = None
+
     try:
-        if target and (":" in target or "/" in target):
+        # 2. Workspace job
+        if provider is not None and target and (":" in target or "/" in target):
             try:
                 from experimaestro.tools.inspect_params.discovery import (
                     find_job_params_file,
@@ -161,11 +183,27 @@ def _load_graph(
             except Exception as e:
                 logger.debug("Job params lookup failed for %s: %s", target, e)
 
+        # 3. Hugging Face repository ID (e.g. owner/model)
+        hf_error: str | None = None
+        if is_hf_repo:
+            graph, hf_error = _load_hf_graph(target)
+            if graph is not None:
+                statuses = {n.id: "done" for n in graph.nodes.values() if n.kind.is_job}
+                return graph, statuses, {}
+            if provider is None:
+                cprint(
+                    f"Hugging Face Hub resolution for '{target}' failed: {hf_error}",
+                    "red",
+                )
+                raise click.exceptions.Exit(1)
+
+        # 4. Workspace experiment
         exp = _select_experiment(provider, target)
         if exp is None:
             if hf_error is not None:
                 cprint(
-                    f"Hugging Face Hub resolution for '{target}' also failed: {hf_error}",
+                    f"Hugging Face Hub resolution for '{target}' also failed: "
+                    f"{hf_error}",
                     "yellow",
                 )
             raise click.exceptions.Exit(1)
@@ -178,7 +216,8 @@ def _load_graph(
         progress = run_progress(provider, exp.experiment_id, run_id)
         return graph, statuses, progress
     finally:
-        provider.close()
+        if provider is not None:
+            provider.close()
 
 
 def _parse_filter(spec: str) -> dict[str, object]:
