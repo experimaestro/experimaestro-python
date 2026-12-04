@@ -50,10 +50,29 @@ LOG_EXTENSIONS = {"stdout": ".out", "stderr": ".err"}
 
 
 def log_file(provider: "StateProvider", task_id: str, job_id: str, stream: str) -> Path:
-    """Log file of a job stream"""
+    """Log file of a job stream, where the job writes it (for a remote
+    provider, in the workspace of its server)"""
+    from experimaestro.scheduler.remote.client import RemoteStateProviderClient
+    from experimaestro.scheduler.remote.transport import PipeTransport
+
+    if isinstance(provider, RemoteStateProviderClient):
+        assert isinstance(provider.transport, PipeTransport)
+        provider = provider.transport.provider
     job = provider.get_job(task_id, job_id)
     assert job is not None and job.path is not None
     return job.path / f"{task_id.rsplit('.', 1)[-1]}{LOG_EXTENSIONS[stream]}"
+
+
+def server_path(provider: "StateProvider", path: Path) -> Path:
+    """Where a file shown by a provider is written: for a remote provider, the
+    file of its server's workspace (the path shown is in the local cache)"""
+    from experimaestro.scheduler.remote.client import RemoteStateProviderClient
+
+    if isinstance(provider, RemoteStateProviderClient):
+        assert provider.local_cache_dir is not None
+        relative = Path(path).relative_to(provider.local_cache_dir)
+        return Path(provider.transport.remote_workspace) / relative
+    return path
 
 
 def append(path: Path, text: str) -> None:

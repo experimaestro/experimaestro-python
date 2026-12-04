@@ -1,4 +1,4 @@
-"""Events received by the SSH state provider client
+"""Events received by the remote state provider client
 
 The client applies the events to its cache on reception, and notifies its
 listeners in batches (every ``_notify_interval`` seconds).
@@ -16,6 +16,7 @@ from experimaestro.scheduler.remote.client import (
     coalesce_events,
 )
 from experimaestro.scheduler.interfaces import JobState
+from experimaestro.scheduler.remote.remote_method import remote_methods
 from experimaestro.scheduler.remote.protocol import (
     NotificationMethod,
     RPCNotification,
@@ -40,7 +41,10 @@ pytestmark = [pytest.mark.state]
 
 @pytest.fixture
 def client():
-    return SSHStateProviderClient(host="host", remote_workspace="/workspace")
+    client = SSHStateProviderClient(host="host", remote_workspace="/workspace")
+    # As told by the server on connection
+    client._server_methods = frozenset(remote_methods())
+    return client
 
 
 def notify(client: SSHStateProviderClient, event: EventBase) -> None:
@@ -286,7 +290,7 @@ def job_dict(state: str) -> dict:
 def connected(client, tmp_path):
     """The client, sending its requests to a server that the test plays"""
     client.local_cache_dir = tmp_path
-    client._stdin = io.BytesIO()
+    client._writer = io.BytesIO()
     client._session_open = True
     return client
 
@@ -295,7 +299,7 @@ def asking_jobs(client) -> tuple[threading.Thread, list]:
     """Asks for the jobs of the experiment from another thread, as the UIs
     do: returns once the request is sent"""
     answers: list = []
-    sent = len(client._stdin.getvalue())
+    sent = len(client._writer.getvalue())
     thread = threading.Thread(
         target=lambda: answers.append(
             client.get_jobs("exp", run_id="run", refresh=True)
@@ -303,7 +307,7 @@ def asking_jobs(client) -> tuple[threading.Thread, list]:
     )
     thread.start()
     deadline = time.monotonic() + 5
-    while len(client._stdin.getvalue()) == sent:
+    while len(client._writer.getvalue()) == sent:
         assert time.monotonic() < deadline, "request not sent"
         time.sleep(0.001)
     return thread, answers
@@ -368,7 +372,7 @@ def test_jobs_of_the_current_run(connected):
     def wait_request(count: int) -> dict:
         deadline = time.monotonic() + 5
         while True:
-            lines = connected._stdin.getvalue().decode().splitlines()
+            lines = connected._writer.getvalue().decode().splitlines()
             if len(lines) >= count:
                 return json.loads(lines[count - 1])
             assert time.monotonic() < deadline, "request not sent"
@@ -395,7 +399,7 @@ def test_jobs_of_the_current_run(connected):
 
     ((job,),) = answers
     assert connected.get_jobs("exp", run_id="run") == [job]
-    assert len(connected._stdin.getvalue().decode().splitlines()) == 2
+    assert len(connected._writer.getvalue().decode().splitlines()) == 2
 
 
 def test_experiment_event_received_before_the_answer(connected):
@@ -406,7 +410,7 @@ def test_experiment_event_received_before_the_answer(connected):
     )
     thread.start()
     deadline = time.monotonic() + 5
-    while not connected._stdin.getvalue():
+    while not connected._writer.getvalue():
         assert time.monotonic() < deadline, "request not sent"
         time.sleep(0.001)
 

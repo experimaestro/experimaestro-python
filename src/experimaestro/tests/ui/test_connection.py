@@ -9,7 +9,12 @@ from experimaestro.scheduler.state_status import ConnectionState
 
 from .conftest import DRIVERS
 
-pytestmark = pytest.mark.anyio
+pytestmark = [
+    pytest.mark.anyio,
+    # The connection state is simulated on the provider; the remote provider
+    # has its own (see test_remote.py, which drops the connection)
+    pytest.mark.local_provider(reason="simulates the connection of the provider"),
+]
 
 
 async def shown(ui, expected: str | None, timeout: float = 5.0) -> str | None:

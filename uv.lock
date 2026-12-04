@@ -853,7 +853,7 @@ requires-dist = [
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=2.0" },
     { name = "paramiko", marker = "extra == 'ssh'", specifier = ">=3.3" },
     { name = "psutil", specifier = ">=7,<8" },
-    { name = "pydantic", specifier = ">=2.6" },
+    { name = "pydantic", specifier = ">=2.7" },
     { name = "pygments", marker = "extra == 'dev'", specifier = ">=2.15" },
     { name = "pyparsing", specifier = ">=3.1,<4" },
     { name = "pyperclip", specifier = ">=1.8,<2" },

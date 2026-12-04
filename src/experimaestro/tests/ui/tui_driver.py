@@ -45,6 +45,7 @@ from experimaestro.tui.widgets.stray_jobs import (
 )
 
 from .drivers import (
+    server_path,
     LOG_EXTENSIONS,
     SEVERITIES,
     ActionRun,
@@ -506,7 +507,7 @@ class TuiDriver:
         self, job_id: str, stream: Literal["stdout", "stderr"], chunks: list[str]
     ) -> list[str]:
         widget = await self._show_log(job_id, stream)
-        path = Path(widget.file_path)
+        path = server_path(self.provider, Path(widget.file_path))
         for chunk in chunks:
             before = self._log_lines(widget)
             append(path, chunk)

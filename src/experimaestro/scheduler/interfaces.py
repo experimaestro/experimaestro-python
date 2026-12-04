@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from experimaestro.locking import create_file_lock
 from experimaestro.utils.atomic import atomic_write_json
 
@@ -35,6 +35,10 @@ if TYPE_CHECKING:
     from experimaestro.carbon.base import CarbonAggregateData, CarbonImpactData
 
 logger = logging.getLogger("xpm.interfaces")
+
+
+#: Value of a tag (as given to ``Config.tag``)
+TagValue = str | int | float | bool
 
 
 @dataclass
@@ -628,6 +632,14 @@ class BaseJob:
         max_retries: Maximum number of retries (None if unknown)
         execution: Where the last run of the job runs or ran (None if unknown)
     """
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source, handler):
+        """Encoded by remote methods as the side of the connection decides
+        (see :mod:`~experimaestro.scheduler.remote.codec`)"""
+        from experimaestro.scheduler.remote.codec import Entity, entity_schema
+
+        return entity_schema(Entity.JOB)
 
     identifier: str
     task_id: str
@@ -1618,11 +1630,25 @@ class BaseExperiment:
         ended_at: End datetime (None if running)
     """
 
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source, handler):
+        """Encoded by remote methods as the side of the connection decides
+        (see :mod:`~experimaestro.scheduler.remote.codec`)"""
+        from experimaestro.scheduler.remote.codec import Entity, entity_schema
+
+        return entity_schema(Entity.EXPERIMENT)
+
     # Status file version
     STATUS_VERSION = 1
 
     workdir: Path
     run_id: str
+
+    @property
+    def job_infos(self) -> Mapping[str, ExperimentJobInformation]:
+        """Experiment-level information of the jobs of the run, by job
+        identifier (empty when not known, e.g. for a live experiment)"""
+        return {}
 
     @property
     def experiment_id(self) -> str:
@@ -2162,6 +2188,14 @@ class BaseService(ABC):
         run_id: Run ID (timestamp format YYYYMMDD_HHMMSS)
         state: Current service state (ServiceState enum or compatible)
     """
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source, handler):
+        """Encoded by remote methods as the side of the connection decides
+        (see :mod:`~experimaestro.scheduler.remote.codec`)"""
+        from experimaestro.scheduler.remote.codec import Entity, entity_schema
+
+        return entity_schema(Entity.SERVICE)
 
     id: str
 

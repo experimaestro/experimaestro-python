@@ -1,7 +1,16 @@
-"""SSH State Provider Client
+"""Remote state provider client
 
-Client that connects via SSH to a remote SSHStateProviderServer and implements
-the StateProvider-like interface for local TUI/web UI usage.
+A :class:`RemoteStateProviderClient` implements the state provider interface
+for a workspace read through a remote
+:class:`~experimaestro.scheduler.remote.server.StateProviderServer`, reached
+through a :class:`~experimaestro.scheduler.remote.transport.Transport` (SSH:
+:class:`SSHStateProviderClient`).
+
+Its remote methods (queries and actions) are generated from the declarations
+of the providers (see :mod:`~experimaestro.scheduler.remote.remote_method`);
+what is written here is the connection (reconnection included), the events
+sent by the server (applied to the cached answers), and the reading of the
+answers into the cached jobs and experiments.
 
 Usage:
     client = SSHStateProviderClient(host="server", remote_workspace="/path/to/workspace")
@@ -9,26 +18,20 @@ Usage:
     experiments = client.get_experiments()
 """
 
+import abc
 import atexit
 from collections import deque
 import logging
-import os
-import shlex
 import shutil
-import subprocess
-import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from datetime import datetime
 from importlib.metadata import version as get_package_version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 from collections.abc import Callable, Hashable
 
-from termcolor import colored
-
+from experimaestro.scheduler.provider_api import Derived
 from experimaestro.scheduler.state_provider import (
     OfflineStateProvider,
     StateListener,
@@ -50,46 +53,41 @@ from experimaestro.scheduler.state_status import (
     RunUpdatedEvent,
     ServiceStateChangedEvent,
 )
-from experimaestro.logs.source import (
-    LocalLogSource,
-    LogSource,
-    RemoteLogSource,
-    RsyncLogSource,
-    ServerLogSource,
-)
+from experimaestro.logs.source import LocalLogSource, LogSource, ServerLogSource
 from experimaestro.scheduler.remote.cache_dir import create_cache_dir
+from experimaestro.scheduler.remote.codec import CodecContext, Entity
 from experimaestro.scheduler.remote.reconnect import ReconnectPolicy
+from experimaestro.scheduler.remote.remote_method import (
+    RemoteMethodSpec,
+    remote_methods,
+)
+from experimaestro.scheduler.remote.transport import SSHTransport, Transport
 from experimaestro.settings import ReconnectSettings
 from experimaestro.scheduler.interfaces import (
-    BaseJob,
-    BaseExperiment,
     BaseService,
     ExperimentJobInformation,
 )
 from experimaestro.scheduler.remote.protocol import (
-    BASE_METHODS,
+    JobNotFoundError,
+    RemoteError,
     RemoteMethodNotSupported,
+    RPCError,
     RPCMethod,
     NotificationMethod,
     RPCResponse,
     RPCNotification,
     parse_message,
     create_request,
-    serialize_datetime,
     PROTOCOL_VERSION,
+    protocol_min_version,
     format_size,
     notification_kind,
     trace,
     trace_payload,
 )
 
-# Type for SSH output callback
-OutputCallback = Optional["Callable[[str], None]"]
-
 if TYPE_CHECKING:
-    from experimaestro.scheduler.remote.sync import RemoteFileSynchronizer
     from experimaestro.scheduler.remote.adaptive_sync import AdaptiveSynchronizer
-    from experimaestro.scheduler.state_status import WarningEvent
 
 
 logger = logging.getLogger("xpm.remote.client")
@@ -153,81 +151,6 @@ def coalesce_events(events: list[EventBase]) -> list[EventBase]:
     return kept
 
 
-def _strip_dev_version(version: str) -> str:
-    """Strip the .devN suffix from a version string.
-
-    Examples:
-        '2.0.0b3.dev8' -> '2.0.0b3'
-        '1.2.3.dev1' -> '1.2.3'
-        '1.2.3' -> '1.2.3' (unchanged)
-    """
-    import re
-
-    return re.sub(r"\.dev\d+$", "", version)
-
-
-def _version_minor_constraint(version: str) -> str:
-    """Return a >=major.minor.0 constraint from a full version string.
-
-    Examples:
-        '2.1.3' -> '>=2.1.0'
-        '2.0.0b3' -> '>=2.0.0'
-        '1.2.3' -> '>=1.2.0'
-    """
-    import re
-
-    m = re.match(r"(\d+\.\d+)\.", version)
-    if m:
-        return f">={m.group(1)}.0"
-    return f">={version}"
-
-
-def remote_xpm_command(
-    remote_xpm_path: str | None = None,
-    *,
-    uv_offline: bool = False,
-    remote_python: str | None = None,
-    force_version: bool = False,
-) -> list[str]:
-    """The command running experimaestro on the remote host
-
-    Either ``remote_xpm_path`` (which may contain arguments), or ``uv tool run``
-    with a version compatible with the local one.
-    """
-    if remote_xpm_path:
-        return shlex.split(remote_xpm_path)
-
-    try:
-        # Strip .devN suffix for release compatibility
-        xpm_version = _strip_dev_version(get_package_version("experimaestro"))
-    except Exception:
-        xpm_version = None
-
-    parts = ["uv", "tool", "run"]
-    if uv_offline:
-        parts.append("--offline")
-    if remote_python:
-        parts.extend(["--python", remote_python])
-    if xpm_version is None:
-        parts.append("experimaestro")
-    elif force_version:
-        parts.append(f"experimaestro=={xpm_version}")
-    else:
-        parts.append(f"experimaestro{_version_minor_constraint(xpm_version)}")
-    return parts
-
-
-def remote_shell_command(args: list[str], shell_init: str | None = None) -> str:
-    """The shell command line running ``args`` on the remote host
-
-    SSH joins its arguments with spaces and passes them to the remote shell,
-    so the command is given as a single string, run after ``shell_init`` (in
-    the same shell).
-    """
-    command = shlex.join(args)
-    return f"{shell_init}; {command}" if shell_init else command
-
-
 class SSHLocalService(BaseService):
     """Local service wrapper that manages sync lifecycle for SSH remote monitoring.
 
@@ -241,7 +164,7 @@ class SSHLocalService(BaseService):
     def __init__(
         self,
         inner_service: "BaseService",
-        state_provider: "SSHStateProviderClient",
+        state_provider: "RemoteStateProviderClient",
         remote_paths: list[str],
         on_status_change: Callable[[], None] | None = None,
     ):
@@ -513,7 +436,7 @@ class SSHMockService(MockService):
         service_id: str,
         description_text: str,
         state_dict_data: dict,
-        state_provider: "SSHStateProviderClient",
+        state_provider: "RemoteStateProviderClient",
         service_class: str | None = None,
         experiment_id: str | None = None,
         run_id: str | None = None,
@@ -632,84 +555,87 @@ class SSHMockService(MockService):
             return self
 
 
-class SSHStateProviderClient(OfflineStateProvider):
-    """Client that connects to SSHStateProviderServer via SSH
+class _ClientCodec(CodecContext):
+    """Encodes the requests of the client, and reads the answers into its
+    caches (see :mod:`~experimaestro.scheduler.remote.codec`)"""
 
-    This client implements the StateProvider interface for remote experiment
-    monitoring via SSH.
+    def __init__(self, client: "RemoteStateProviderClient"):
+        self.client = client
+        #: Jobs and experiments read from the answer (see _replay_events)
+        self.jobs: list[MockJob] = []
+        self.experiments: list[MockExperiment] = []
+
+    def encode_entity(self, kind: Entity, value: Any) -> Any:
+        if kind != Entity.JOB:
+            raise TypeError(f"A {kind.value} cannot be given to a remote method")
+        return {"task_id": value.task_id, "job_id": value.identifier}
+
+    def decode_entity(self, kind: Entity, raw: Any) -> Any:
+        match kind:
+            case Entity.JOB:
+                job = self.client._get_or_load_job(raw)
+                self.jobs.append(job)
+                return job
+            case Entity.EXPERIMENT:
+                exp = self.client._get_or_load_experiment(raw)
+                self.experiments.append(exp)
+                return exp
+            case Entity.SERVICE:
+                return self.client._dict_to_service(raw)
+
+    def encode_path(self, path: Path) -> str:
+        return self.client.remote_relative_path(path)
+
+    def decode_path(self, raw: str) -> Path:
+        return self.client.local_path(raw)
+
+
+class RemoteStateProviderClient(OfflineStateProvider):
+    """State provider reading a workspace through a remote
+    :class:`~experimaestro.scheduler.remote.server.StateProviderServer`
+
+    The requests are the remote methods of the providers (see
+    :mod:`~experimaestro.scheduler.remote.remote_method`): their methods are
+    generated (see :func:`_remote_proxy`). The answers are cached as with any
+    :class:`OfflineStateProvider`, and the events sent by the server update
+    the cached answers.
 
     Features:
-    - JSON-RPC over SSH stdin/stdout
-    - Async request/response handling with futures
-    - Server push notifications converted to EventBases
-    - On-demand rsync for specific paths (used by services like TensorboardService)
-    - Job caching with event-driven updates (similar to WorkspaceStateProvider)
+    - JSON-RPC over the streams of a :class:`Transport` (SSH: the standard
+      input and output of the remote server)
+    - Server push notifications converted to events, delivered by batches
+    - Reconnection when the connection drops (see :class:`ReconnectPolicy`)
+    - On-demand copy of remote files (used by services like TensorboardService)
     """
 
     def __init__(
         self,
-        host: str,
-        remote_workspace: str,
-        ssh_options: list[str] | None = None,
-        remote_xpm_path: str | None = None,
-        output_callback: Callable[[str], None] | None = None,
-        remote_shell_init: str | None = None,
-        uv_offline: bool = False,
-        remote_python: str | None = None,
-        force_version: bool = False,
+        transport: Transport,
         request_timeout: float = DEFAULT_TIMEOUT,
-        remote_log_levels: str | None = None,
         reconnect: ReconnectSettings | None = None,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT,
     ):
-        """Initialize the client
-
+        """
         Args:
-            host: SSH host (user@host or host)
-            remote_workspace: Path to workspace on the remote host
-            ssh_options: Additional SSH options (e.g., ["-p", "2222"])
-            remote_xpm_path: Path to experimaestro executable on remote host.
-                If None, uses 'uv tool run experimaestro==<version>'.
-            output_callback: Callback for SSH process output (stderr).
-                If None, a default callback prints with colored prefix.
-                Set to False (or a no-op lambda) to disable output display.
-            remote_shell_init: Shell commands to run before the remote
-                experimaestro command (e.g., 'source /etc/profile; module load python/3.10')
-            uv_offline: Pass --offline to uv tool run (use cached packages, no network)
-            remote_python: Python interpreter for uv tool run --python
-            force_version: Pin exact version (==X.Y.Z) instead of minor (>=X.Y.0)
-            remote_log_levels: Logging levels of the remote server, as the
-                ``--logging`` option (e.g. ``xpm.remote.trace=DEBUG``); its
-                logs are shown locally
+            transport: Streams to the server
+            request_timeout: Time (in seconds) to wait for an answer
             reconnect: Reconnection policy when the connection drops
                 (defaults to :class:`ReconnectSettings` defaults)
             connect_timeout: Time (in seconds) for the remote server to start
                 and answer, for the connection and each reconnection
         """
-        # Initialize base class (includes service cache)
         super().__init__()
 
-        self.host = host
-        self.remote_workspace = remote_workspace
-        self.ssh_options = ssh_options or []
-        self.remote_xpm_path = remote_xpm_path
-        self._output_callback = output_callback
-        self.remote_shell_init = remote_shell_init
-        self.uv_offline = uv_offline
-        self.remote_python = remote_python
-        self.force_version = force_version
+        self.transport = transport
+        self.remote_workspace = transport.remote_workspace
         self.request_timeout = request_timeout
-        self.remote_log_levels = remote_log_levels
 
         # Session-specific temporary cache directory (created on connect)
         self._temp_dir: str | None = None
         self.local_cache_dir: Path | None = None
         self.workspace_path: Path | None = None  # For compatibility
 
-        self._process: subprocess.Popen | None = None
-        self._stdin = None
-        self._stdout = None
-        self._stderr = None
+        self._writer = None
 
         self._listeners: set[StateListener] = set()
         self._listener_lock = threading.Lock()
@@ -720,18 +646,17 @@ class SSHStateProviderClient(OfflineStateProvider):
         #: the request was sent
         self._response_decoders: dict[int, tuple[Callable[[Any, int], Any], int]] = {}
         #: Method and start time of the pending requests (for the trace)
-        self._pending_calls: dict[int, tuple[RPCMethod, float]] = {}
+        self._pending_calls: dict[int, tuple[str, float]] = {}
         self._response_lock = threading.Lock()
         self._request_id = 0
 
         self._read_thread: threading.Thread | None = None
         self._notify_thread: threading.Thread | None = None
-        self._stderr_thread: threading.Thread | None = None
         #: Between connect() and disconnect()
         self._running = False
-        #: Whether the SSH process of the current session can be used
+        #: Whether the streams of the current session can be used
         self._session_open = False
-        #: Session number (incremented each time the SSH process is started)
+        #: Session number (incremented each time the transport is opened)
         self._session = 0
         self._connection_state = ConnectionState.DISCONNECTED
         self._state_lock = threading.Lock()
@@ -741,16 +666,13 @@ class SSHStateProviderClient(OfflineStateProvider):
         self._connect_timeout = connect_timeout
         self.reconnect_policy = ReconnectPolicy(reconnect)
 
-        #: Methods the server handles, and its experimaestro version (both
-        #: sent by the server on connection, except by older ones)
-        self._server_methods: frozenset[str] = BASE_METHODS
+        #: Methods the server handles, and its experimaestro version (sent by
+        #: the server on connection)
+        self._server_methods: frozenset[str] = frozenset()
         self.remote_version: str | None = None
 
-        self._synchronizer: "RemoteFileSynchronizer" | None = None
         #: Log sources, by local path (see log_source)
-        self._log_sources: dict[Path, LogSource] = {}
-        self._log_sources_lock = threading.Lock()
-        self._control_path: str | None = None
+        self._server_log_sources: dict[Path, LogSource] = {}
 
         # Throttled notification delivery to avoid flooding UI
         self._pending_events: list[EventBase] = []
@@ -764,14 +686,21 @@ class SSHStateProviderClient(OfflineStateProvider):
         self._recent_events_lock = threading.Lock()
         self._notify_interval = 2.0  # Seconds between notification batches
 
-        # Job and experiment caches are inherited from OfflineStateProvider
+    @property
+    def host(self) -> str:
+        """Where the server runs (for the messages)"""
+        return self.transport.description
 
     @property
     def connection_state(self) -> ConnectionState:
         return self._connection_state
 
+    # -------------------------------------------------------------------------
+    # Connection
+    # -------------------------------------------------------------------------
+
     def connect(self, timeout: float | None = None):
-        """Establish SSH connection and start remote server
+        """Start the remote server and check it answers
 
         When the connection drops afterwards, the client reconnects on its
         own (see :class:`ReconnectPolicy`).
@@ -794,10 +723,6 @@ class SSHStateProviderClient(OfflineStateProvider):
         # Register cleanup on exit (in case disconnect isn't called)
         atexit.register(self._cleanup_temp_dir)
 
-        # Set up SSH ControlMaster for connection multiplexing
-        # This allows rsync and other SSH commands to reuse the same connection
-        # Use a short temp path to stay under Unix socket path limit (104 bytes)
-        self._control_path = tempfile.mktemp(prefix="xpm-", dir="/tmp")
         if timeout is not None:
             self._connect_timeout = timeout
         self._closing.clear()
@@ -811,7 +736,7 @@ class SSHStateProviderClient(OfflineStateProvider):
 
         # Start notification thread for throttled event delivery
         self._notify_thread = threading.Thread(
-            target=self._notify_loop, daemon=True, name="SSHClient-Notify"
+            target=self._notify_loop, daemon=True, name="RemoteClient-Notify"
         )
         self._notify_thread.start()
 
@@ -823,121 +748,60 @@ class SSHStateProviderClient(OfflineStateProvider):
             self.disconnect()
             raise ConnectionError(f"Connection to {self.host} lost while connecting")
 
-    def _ssh_command(self) -> list[str]:
-        """The SSH command running the remote server"""
-        cmd = [
-            "ssh",
-            "-o",
-            "ControlMaster=auto",
-            "-o",
-            f"ControlPath={self._control_path}",
-            "-o",
-            "ControlPersist=yes",
-        ]
-        cmd.extend(self.ssh_options)
-        # Detect a dead connection (the first value of an option is used: the
-        # user's options take precedence)
-        cmd.extend(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-        cmd.append(self.host)
-
-        # Build remote command (workdir is passed to experiments group)
-        remote_cmd_parts = remote_xpm_command(
-            self.remote_xpm_path,
-            uv_offline=self.uv_offline,
-            remote_python=self.remote_python,
-            force_version=self.force_version,
-        )
-        if self.remote_log_levels:
-            remote_cmd_parts.extend(["--logging", self.remote_log_levels])
-        remote_cmd_parts.extend(
-            ["experiments", "--workdir", self.remote_workspace, "monitor-server"]
-        )
-        cmd.append(remote_shell_command(remote_cmd_parts, self.remote_shell_init))
-        return cmd
-
     def _open_session(self, timeout: float) -> None:
-        """Start the remote server (through SSH) and check it answers
+        """Open the transport and check the server answers
 
         The watched experiments are sent to the new server.
 
         Raises:
             ConnectionError: when the server cannot be started or reached
         """
-        cmd = self._ssh_command()
-        logger.info("Connecting to %s, workspace: %s", self.host, self.remote_workspace)
-        logger.debug("SSH command: %s", shlex.join(cmd))
-
-        try:
-            process = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=0,  # Unbuffered
-            )
-        except Exception as e:
-            logger.error("Failed to start SSH process: %s", e)
-            raise ConnectionError(f"Failed to connect to {self.host}: {e}")
+        reader, writer = self.transport.open()
 
         with self._state_lock:
             self._session += 1
             session = self._session
-            self._process = process
-            self._stdin = process.stdin
-            self._stdout = process.stdout
-            self._stderr = process.stderr
+            self._writer = writer
             self._session_open = True
 
-        # Read thread for responses and notifications
         self._read_thread = threading.Thread(
             target=self._read_loop,
-            args=(session, process.stdout),
+            args=(session, reader),
             daemon=True,
-            name="SSHClient-Read",
+            name="RemoteClient-Read",
         )
         self._read_thread.start()
 
-        # Stderr thread to display SSH output
-        self._stderr_thread = threading.Thread(
-            target=self._stderr_loop,
-            args=(process.stderr,),
-            daemon=True,
-            name="SSHClient-Stderr",
-        )
-        self._stderr_thread.start()
-
-        # Wait for connection to be established by sending a test request
         try:
-            sync_info = self._call_sync(RPCMethod.GET_SYNC_INFO, {}, timeout=timeout)
+            sync_info = self._call_sync(
+                RPCMethod.GET_SYNC_INFO.value, {}, timeout=timeout
+            )
         except Exception as e:
             self._close_session()
             raise ConnectionError(f"Failed to establish connection: {e}")
 
-        # Check protocol version compatibility
-        server_version = sync_info.get("protocol_version")
-        if server_version != PROTOCOL_VERSION:
+        server_version = str(sync_info.get("protocol_version"))
+        if server_version.split(".")[0] != PROTOCOL_VERSION.split(".")[0]:
             self._close_session()
             raise ConnectionError(
-                f"Protocol version mismatch: client={PROTOCOL_VERSION}, "
-                f"server={server_version}. Please ensure both client and server "
-                f"are running the same version of experimaestro."
+                protocol_mismatch_message(
+                    server_version, sync_info.get("version") or "unknown"
+                )
             )
 
-        # Update remote_workspace with the resolved path from the server
-        # (handles ~/path expansion, symlinks, etc.)
-        resolved_workspace = sync_info.get("workspace_path")
-        if resolved_workspace:
+        # The resolved path of the workspace (~/path, symbolic links)
+        if resolved_workspace := sync_info.get("workspace_path"):
             self.remote_workspace = resolved_workspace
+            # The files are synchronized from the paths the server sends
+            self.transport.resolved_workspace = resolved_workspace
 
-        self._server_methods = frozenset(sync_info.get("methods", BASE_METHODS))
+        self._server_methods = frozenset(sync_info.get("methods", ()))
         self.remote_version = sync_info.get("version")
-
         logger.info(
             "Connected to remote workspace: %s (protocol v%s, experimaestro %s)",
             self.remote_workspace,
             server_version,
-            # Servers that do not send their version also lack some methods
-            self.remote_version or "unknown: an older release, lacking features",
+            self.remote_version,
         )
 
         # What the UIs declared (before the connection, or before it dropped)
@@ -946,39 +810,26 @@ class SSHStateProviderClient(OfflineStateProvider):
             self._send_watch(watched)
 
     def _close_session(self) -> None:
-        """Stop the SSH process of the current session, failing the pending
+        """Close the transport of the current session, failing the pending
         requests"""
         with self._state_lock:
             self._session_open = False
-            process, stdin = self._process, self._stdin
-            self._process = self._stdin = self._stdout = self._stderr = None
+            writer, self._writer = self._writer, None
 
-        # Close stdin to signal EOF to remote server
-        if stdin:
+        if writer is not None:
             try:
-                stdin.close()
+                writer.close()
             except Exception:
                 pass
+        self.transport.close()
 
-        # Terminate the SSH process
-        if process:
-            try:
-                process.terminate()
-                process.wait(timeout=5.0)
-            except Exception:
-                try:
-                    process.kill()
-                except Exception:
-                    pass
-
-        # Wait for the threads reading the process to finish
-        for thread in (self._read_thread, self._stderr_thread):
-            if (
-                thread is not None
-                and thread.is_alive()
-                and thread is not threading.current_thread()
-            ):
-                thread.join(timeout=2.0)
+        thread = self._read_thread
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(timeout=2.0)
 
         self._fail_pending(ConnectionError("Disconnected"))
 
@@ -994,7 +845,7 @@ class SSHStateProviderClient(OfflineStateProvider):
                 future.set_exception(error)
 
     def _connection_lost(self, session: int, error: str) -> None:
-        """Called when the SSH process of a session ends
+        """Called when the messages of a session end
 
         Starts reconnecting when the connection was up (and not closed on
         purpose).
@@ -1018,7 +869,7 @@ class SSHStateProviderClient(OfflineStateProvider):
             target=self._reconnect_loop,
             args=(error,),
             daemon=True,
-            name="SSHClient-Reconnect",
+            name="RemoteClient-Reconnect",
         )
         self._reconnect_thread.start()
 
@@ -1079,8 +930,7 @@ class SSHStateProviderClient(OfflineStateProvider):
                 return
 
             start = time.monotonic()
-            # A dead connection may still be the master of the multiplexed ones
-            self._exit_control_master()
+            self.transport.reset()
             try:
                 self._open_session(self._connect_timeout)
             except Exception as e:
@@ -1133,43 +983,12 @@ class SSHStateProviderClient(OfflineStateProvider):
         if self._notify_thread and self._notify_thread.is_alive():
             self._notify_thread.join(timeout=2.0)
 
-        # Clear job and experiment caches (using inherited methods)
         self._clear_job_cache()
         self._clear_experiment_cache_all()
-
-        # Close SSH ControlMaster socket
-        self._exit_control_master()
-        self._control_path = None
-
-        # Clean up temporary cache directory
+        self.transport.shutdown()
         self._cleanup_temp_dir()
 
         logger.info("Disconnected from %s", self.host)
-
-    def _exit_control_master(self) -> None:
-        """Stop the SSH ControlMaster (if any)"""
-        if not self._control_path:
-            return
-        try:
-            subprocess.run(
-                [
-                    "ssh",
-                    "-o",
-                    f"ControlPath={self._control_path}",
-                    "-O",
-                    "exit",
-                    self.host,
-                ],
-                capture_output=True,
-                timeout=5.0,
-            )
-        except Exception:
-            pass
-        # Remove socket file if still present
-        try:
-            Path(self._control_path).unlink(missing_ok=True)
-        except Exception:
-            pass
 
     def _cleanup_temp_dir(self):
         """Clean up the temporary cache directory"""
@@ -1182,7 +1001,6 @@ class SSHStateProviderClient(OfflineStateProvider):
             finally:
                 self._temp_dir = None
                 self.local_cache_dir = None
-                # Unregister atexit handler if we cleaned up successfully
                 try:
                     atexit.unregister(self._cleanup_temp_dir)
                 except Exception:
@@ -1192,57 +1010,39 @@ class SSHStateProviderClient(OfflineStateProvider):
         """Alias for disconnect() for compatibility with WorkspaceStateProvider"""
         self.disconnect()
 
-    def _read_loop(self, session: int, stdout):
-        """Read responses and notifications from SSH stdout (of a session)"""
-        error = "the SSH connection was closed"
-        while True:
-            try:
-                line = stdout.readline()
-                if not line:
-                    # EOF - connection closed
-                    logger.debug("SSH stdout closed")
+    # -------------------------------------------------------------------------
+    # Messages
+    # -------------------------------------------------------------------------
+
+    def _read_loop(self, session: int, reader):
+        """Read the answers and notifications of the server (of a session)"""
+        error = f"the connection to {self.host} was closed"
+        try:
+            while True:
+                try:
+                    line = reader.readline()
+                    if not line:
+                        logger.debug("End of the server messages")
+                        break
+
+                    line_str = line.decode("utf-8").strip()
+                    if not line_str:
+                        continue
+
+                    self._process_message(line_str)
+
+                except Exception as e:
+                    if self._session_open and session == self._session:
+                        logger.exception("Error in read loop: %s", e)
+                    error = str(e)
                     break
-
-                line_str = line.decode("utf-8").strip()
-                if not line_str:
-                    continue
-
-                self._process_message(line_str)
-
-            except Exception as e:
-                if self._session_open and session == self._session:
-                    logger.exception("Error in read loop: %s", e)
-                error = str(e)
-                break
+        finally:
+            try:
+                reader.close()
+            except Exception:
+                pass
 
         self._connection_lost(session, error)
-
-    def _stderr_loop(self, stderr):
-        """Read and display SSH stderr output with colored prefix"""
-        while True:
-            try:
-                line = stderr.readline()
-                if not line:
-                    # EOF - stderr closed
-                    logger.debug("SSH stderr closed")
-                    break
-
-                line_str = line.decode("utf-8").rstrip("\n\r")
-                if not line_str:
-                    continue
-
-                # Call output callback or use default
-                if self._output_callback is not None:
-                    self._output_callback(line_str)
-                else:
-                    # Default: print with colored prefix (on stderr, to keep
-                    # the standard output of the command line clean)
-                    prefix = colored("[SSH] ", "cyan", attrs=["bold"])
-                    print(f"{prefix}{line_str}", file=sys.stderr)  # noqa: T201
-
-            except Exception as e:
-                logger.debug("Error reading stderr: %s", e)
-                break
 
     def _process_message(self, line: str):
         """Process a single message from the server"""
@@ -1276,7 +1076,7 @@ class SSHStateProviderClient(OfflineStateProvider):
             method, start = call
             trace.debug(
                 "%s #%s: %.3fs round trip%s",
-                method.value,
+                method,
                 response.id,
                 time.perf_counter() - start,
                 " (error)" if response.error else "",
@@ -1287,11 +1087,7 @@ class SSHStateProviderClient(OfflineStateProvider):
             return
 
         if response.error:
-            future.set_exception(
-                RuntimeError(
-                    f"RPC error {response.error.code}: {response.error.message}"
-                )
-            )
+            future.set_exception(_remote_exception(response.error))
         elif decoder is None:
             future.set_result(response.result)
         else:
@@ -1309,20 +1105,13 @@ class SSHStateProviderClient(OfflineStateProvider):
                 future.set_result(result)
 
     def _handle_notification(self, notification: RPCNotification):
-        """Handle a notification from the server
-
-        Queues events for throttled delivery to avoid flooding the UI.
-        Also applies events to cached jobs/experiments for state consistency.
-        """
+        """Apply the event of a notification to the cache, and queue it for
+        the listeners (delivered by batches, see _notify_loop)"""
         method = notification.method
         params = notification.params
 
-        logger.debug("Received notification: %s", method)
-
-        # Convert notification to EventBase and queue for throttled delivery
         event = self._notification_to_event(method, params)
         if event:
-            # Apply event to cached objects (like WorkspaceStateProvider does)
             with self._recent_events_lock:
                 self._events_received += 1
                 if isinstance(event, self._REPLAYED_EVENTS):
@@ -1333,25 +1122,18 @@ class SSHStateProviderClient(OfflineStateProvider):
             with self._pending_events_lock:
                 self._pending_events.append(event)
 
-        # Handle shutdown notification immediately
         if method == NotificationMethod.SHUTDOWN.value:
-            reason = params.get("reason", "unknown")
             # The connection is then closed (and the client reconnects)
-            logger.info("Server shutdown: %s", reason)
+            logger.info("Server shutdown: %s", params.get("reason", "unknown"))
 
     def _notify_loop(self):
-        """Background thread that delivers pending events to listeners periodically
-
-        This throttles notification delivery to avoid flooding the UI with
-        rapid state changes.
-        """
+        """Deliver the events to the listeners by batches, so that the UIs
+        are not flooded by rapid state changes"""
         while self._running:
             # Woken up at once by disconnect()
             self._closing.wait(self._notify_interval)
-
             if not self._running:
                 break
-
             self._deliver_pending_events()
 
     def _deliver_pending_events(self) -> None:
@@ -1361,7 +1143,6 @@ class SSHStateProviderClient(OfflineStateProvider):
         :func:`coalesce_events`): the events were already applied to the cache
         on reception, the listeners only need to know what to redraw.
         """
-        # Get and clear pending events atomically
         with self._pending_events_lock:
             if not self._pending_events:
                 return
@@ -1372,9 +1153,8 @@ class SSHStateProviderClient(OfflineStateProvider):
             self._notify_listeners(event)
 
     def _notification_to_event(self, method: str, params: dict) -> EventBase | None:
-        """Convert a notification to a EventBase"""
+        """Convert a notification to an event"""
         if method != NotificationMethod.STATE_EVENT.value:
-            # Don't warn for known control notifications (handled elsewhere)
             if method not in (
                 NotificationMethod.SHUTDOWN.value,
                 NotificationMethod.FILE_CHANGED.value,
@@ -1392,9 +1172,8 @@ class SSHStateProviderClient(OfflineStateProvider):
             logger.warning("Unknown event type: %s", event_type)
             return None
 
-        # Go through from_dict: the server serializes events with asdict(), so
-        # nested dataclasses (JobTag, ProgressLevel) arrive as plain dicts and
-        # must be rebuilt -- a bare event_class(**data) would leave them as dicts
+        # Through from_dict: nested dataclasses (JobTag, ProgressLevel) arrive
+        # as plain dicts and must be rebuilt
         try:
             return EventBase.from_dict({**data, "event_type": event_type})
         except Exception:
@@ -1414,15 +1193,15 @@ class SSHStateProviderClient(OfflineStateProvider):
 
     def _call(
         self,
-        method: RPCMethod,
+        method: str,
         params: dict,
         decode: Callable[[Any, int], Any] | None = None,
     ) -> Future:
-        """Send an RPC request and return a Future for the response
+        """Send a request and return a Future for its answer
 
         Args:
-            method: RPC method to call
-            params: Method parameters
+            method: Request name
+            params: Request parameters
             decode: Reads the answer into the cached jobs and experiments:
                 called with the answer and the number of events received
                 when the request was sent (see :meth:`_replay_events`), by
@@ -1431,17 +1210,17 @@ class SSHStateProviderClient(OfflineStateProvider):
                 received. It must not send requests.
 
         Returns:
-            Future that resolves to the response result (as returned by
-            `decode`, if given)
+            Future that resolves to the answer (as returned by `decode`, if
+            given)
         """
-        if not self.supports(method):
+        if method != RPCMethod.GET_SYNC_INFO.value and not self.supports(method):
             future = Future()
             future.set_exception(RemoteMethodNotSupported(method, self.remote_version))
             return future
 
         with self._state_lock:
-            stdin = self._stdin if self._session_open else None
-        if stdin is None:
+            writer = self._writer if self._session_open else None
+        if writer is None:
             future = Future()
             future.set_exception(
                 ConnectionError(
@@ -1461,8 +1240,8 @@ class SSHStateProviderClient(OfflineStateProvider):
 
         request_json = create_request(method, params, request_id)
         try:
-            stdin.write((request_json + "\n").encode("utf-8"))
-            stdin.flush()
+            writer.write((request_json + "\n").encode("utf-8"))
+            writer.flush()
         except Exception as e:
             with self._response_lock:
                 self._response_handlers.pop(request_id, None)
@@ -1471,6 +1250,35 @@ class SSHStateProviderClient(OfflineStateProvider):
             future.set_exception(e)
 
         return future
+
+    def _call_sync(
+        self,
+        method: str,
+        params: dict,
+        timeout: float | None = None,
+        decode: Callable[[Any, int], Any] | None = None,
+    ):
+        """Send a request and wait for its answer (see :meth:`_call`)
+
+        Raises:
+            TimeoutError: If the request times out
+            RemoteError: If the server could not answer
+        """
+        if timeout is None:
+            timeout = self.request_timeout
+        future = self._call(method, params, decode)
+        try:
+            return future.result(timeout=timeout)
+        except FutureTimeoutError:
+            raise TimeoutError(f"Request {method} timed out after {timeout}s")
+
+    def supports(self, method: str) -> bool:
+        """Whether the remote server handles a request"""
+        return method in self._server_methods
+
+    # -------------------------------------------------------------------------
+    # Watched experiments
+    # -------------------------------------------------------------------------
 
     def _watched_changed(
         self, before: frozenset[str] | None, after: frozenset[str] | None
@@ -1511,15 +1319,13 @@ class SSHStateProviderClient(OfflineStateProvider):
     )
 
     def _send_watch(self, experiments: frozenset[str] | None) -> None:
-        """Send the watched experiments to the server (if it can filter)
+        """Send the watched experiments to the server
 
         Not waited for: the server handles the requests in order, so the ones
         sent next are answered once the watch is applied.
         """
-        if not self.supports(RPCMethod.WATCH):
-            return
         future = self._call(
-            RPCMethod.WATCH,
+            RPCMethod.WATCH.value,
             {"experiments": None if experiments is None else sorted(experiments)},
         )
 
@@ -1529,42 +1335,8 @@ class SSHStateProviderClient(OfflineStateProvider):
 
         future.add_done_callback(done)
 
-    def supports(self, method: RPCMethod) -> bool:
-        """Whether the remote server handles a method (older ones lack some)"""
-        return method in self._server_methods
-
-    def _call_sync(
-        self,
-        method: RPCMethod,
-        params: dict,
-        timeout: float | None = None,
-        decode: Callable[[Any, int], Any] | None = None,
-    ):
-        """Send an RPC request and wait for the response
-
-        Args:
-            method: RPC method to call
-            params: Method parameters
-            timeout: Request timeout in seconds
-            decode: Reads the answer into the caches (see :meth:`_call`)
-
-        Returns:
-            Response result (as returned by `decode`, if given)
-
-        Raises:
-            TimeoutError: If the request times out
-            RuntimeError: If the RPC call returns an error
-        """
-        if timeout is None:
-            timeout = self.request_timeout
-        future = self._call(method, params, decode)
-        try:
-            return future.result(timeout=timeout)
-        except FutureTimeoutError:
-            raise TimeoutError(f"Request {method.value} timed out after {timeout}s")
-
     # -------------------------------------------------------------------------
-    # StateProvider-like Interface
+    # StateProvider interface (besides the generated remote methods)
     # -------------------------------------------------------------------------
 
     def add_listener(self, listener: StateListener):
@@ -1577,162 +1349,11 @@ class SSHStateProviderClient(OfflineStateProvider):
         with self._listener_lock:
             self._listeners.discard(listener)
 
-    def _fetch_experiments(
-        self, since: datetime | None = None, *, refresh: bool = False
-    ) -> list[BaseExperiment]:
-        """Get list of all experiments
-
-        Their summaries only: the job information of an experiment run is read
-        with the run (see _fetch_experiment_job_info). Older servers ignore
-        job_infos=False, and send it anyway.
-        """
-        params = {
-            "since": serialize_datetime(since),
-            "refresh": refresh,
-            "job_infos": False,
-        }
-        return self._call_sync(
-            RPCMethod.GET_EXPERIMENTS, params, decode=self._decode_experiments
-        )
-
-    def _fetch_experiment(
-        self, experiment_id: str, *, refresh: bool = False
-    ) -> BaseExperiment | None:
-        """Get a specific experiment by ID"""
-        params = {"experiment_id": experiment_id, "refresh": refresh}
-        return self._call_sync(
-            RPCMethod.GET_EXPERIMENT, params, decode=self._decode_experiment
-        )
-
-    def _fetch_experiment_runs(
-        self, experiment_id: str, *, refresh: bool = False
-    ) -> list[BaseExperiment]:
-        """Get all runs for an experiment"""
-        params = {"experiment_id": experiment_id, "refresh": refresh}
-        return self._call_sync(
-            RPCMethod.GET_EXPERIMENT_RUNS, params, decode=self._decode_experiments
-        )
-
     def _fetch_current_run(
         self, experiment_id: str, *, refresh: bool = False
     ) -> str | None:
-        """Get the current run ID for an experiment"""
-        exp = self.get_experiment(experiment_id, refresh=refresh)
-        if exp is None:
-            return None
-        return exp.run_id
-
-    def _fetch_jobs(
-        self,
-        experiment_id: str | None = None,
-        run_id: str | None = None,
-        task_id: str | None = None,
-        state: str | None = None,
-        tags: dict[str, str] | None = None,
-        since: datetime | None = None,
-        *,
-        refresh: bool = False,
-    ) -> list[BaseJob]:
-        """Query jobs with optional filters"""
-        params = {
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-            "task_id": task_id,
-            "state": state,
-            "tags": tags,
-            "since": serialize_datetime(since),
-            "refresh": refresh,
-        }
-        return self._call_sync(RPCMethod.GET_JOBS, params, decode=self._decode_jobs)
-
-    def _fetch_job(
-        self, task_id: str, job_id: str, *, refresh: bool = False
-    ) -> BaseJob | None:
-        """Get a specific job"""
-        params = {
-            "task_id": task_id,
-            "job_id": job_id,
-            "refresh": refresh,
-        }
-        return self._call_sync(RPCMethod.GET_JOB, params, decode=self._decode_job)
-
-    def _fetch_all_jobs(
-        self,
-        state: str | None = None,
-        tags: dict[str, str] | None = None,
-        since: datetime | None = None,
-        *,
-        refresh: bool = False,
-    ) -> list[BaseJob]:
-        """Get all jobs across all experiments"""
-        params = {
-            "state": state,
-            "tags": tags,
-            "since": serialize_datetime(since),
-            "refresh": refresh,
-        }
-        return self._call_sync(RPCMethod.GET_ALL_JOBS, params, decode=self._decode_jobs)
-
-    def _fetch_orphan_jobs(self, *, refresh: bool = False, **kwargs) -> list[BaseJob]:
-        """Get orphan jobs (not referenced by any experiment)"""
-        try:
-            return self._call_sync(
-                RPCMethod.GET_ORPHAN_JOBS,
-                {"refresh": refresh, **kwargs},
-                decode=self._decode_jobs,
-            )
-        except RuntimeError:
-            # Server may not support this method (old version)
-            return []
-
-    def _fetch_stray_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
-        """Get stray jobs (running jobs not in latest run)"""
-        try:
-            return self._call_sync(
-                RPCMethod.GET_STRAY_JOBS, {"refresh": refresh}, decode=self._decode_jobs
-            )
-        except RuntimeError:
-            # Server may not support this method (old version)
-            return []
-
-    def _fetch_tags_map(
-        self,
-        experiment_id: str,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> dict[str, dict[str, str]]:
-        """Get tags map for jobs in an experiment/run"""
-        params = {
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-            "refresh": refresh,
-        }
-        result = self._call_sync(RPCMethod.GET_TAGS_MAP, params)
-        return result or {}
-
-    def _fetch_dependencies_map(
-        self,
-        experiment_id: str,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> dict[str, list[str]]:
-        """Get dependencies map for jobs in an experiment/run"""
-        params = {
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-            "refresh": refresh,
-        }
-        result = self._call_sync(RPCMethod.GET_DEPENDENCIES_MAP, params)
-        return result or {}
-
-    def _fetch_run_objects(self, experiment_id: str, run_id: str | None) -> list[dict]:
-        result = self._call_sync(
-            RPCMethod.GET_RUN_OBJECTS,
-            {"experiment_id": experiment_id, "run_id": run_id},
-        )
-        return result or []
+        """The current run of an experiment (read with the experiment)"""
+        return Derived.get_current_run(self, experiment_id, refresh=refresh)
 
     def _fetch_experiment_job_info(
         self,
@@ -1741,218 +1362,28 @@ class SSHStateProviderClient(OfflineStateProvider):
         *,
         refresh: bool = False,
     ) -> dict[str, "ExperimentJobInformation"]:
-        """Get experiment-level job info for jobs in an experiment/run
+        """Experiment-level job information of an experiment run
 
         Read from the run (experiments are sent with their job_infos) — not from
         the list of all experiments, which is much larger.
         """
-        if run_id is None:
-            exp = self.get_experiment(experiment_id, refresh=refresh)
-        else:
-            runs = self.get_experiment_runs(experiment_id, refresh=refresh)
-            exp = next((run for run in runs if run.run_id == run_id), None)
-        # A copy: the cached answer is updated in place by the events
-        return dict(exp.job_infos) if exp is not None else {}
+        return Derived.get_experiment_job_info(
+            self, experiment_id, run_id, refresh=refresh
+        )
 
-    def _fetch_services_from_storage(
-        self, experiment_id: str | None, run_id: str | None
-    ) -> list[BaseService]:
-        """Fetch services from remote server.
-
-        Called by base class get_services when cache is empty.
-        """
-        params = {
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-        }
-        result = self._call_sync(RPCMethod.GET_SERVICES, params)
-
-        services = []
-        for d in result:
-            service = self._dict_to_service(d)
-            services.append(service)
-
-        return services
-
-    def kill_job(self, job: BaseJob, perform: bool = False) -> bool:
-        """Kill a running job.
-
-        Raises:
-            RuntimeError: If the job cannot be killed.
-        """
-        if not perform:
-            # Dry run - just check if job is running
-            return job.state.running()
-
-        params = {
-            "task_id": job.task_id,
-            "job_id": job.identifier,
-            "experiment_id": getattr(job, "experiment_id", ""),
-            "run_id": getattr(job, "run_id", ""),
-        }
-        result = self._call_sync(RPCMethod.KILL_JOB, params)
-        if not result.get("success", False):
-            error = result.get("error", "Unknown error")
-            raise RuntimeError(f"Failed to kill job: {error}")
+    @property
+    def read_only(self) -> bool:
+        """Client is always read-only"""
         return True
 
-    def clean_job(self, job: BaseJob, perform: bool = False) -> bool:
-        """Clean a finished job"""
-        if not perform:
-            # Dry run - just check if job is finished
-            return job.state.finished()
-
-        params = {
-            "task_id": job.task_id,
-            "job_id": job.identifier,
-            "experiment_id": getattr(job, "experiment_id", ""),
-            "run_id": getattr(job, "run_id", ""),
-        }
-        result = self._call_sync(RPCMethod.CLEAN_JOB, params)
-        return result.get("success", False)
-
-    def delete_job_safely(self, job: BaseJob, perform: bool = True) -> tuple[bool, str]:
-        """Safely delete a job and its data via remote server"""
-        if not perform:
-            # Dry run - check if job can be deleted (not running)
-            if job.state and job.state.running():
-                return False, f"Cannot delete running job {job.identifier}"
-            return True, f"Job {job.identifier} can be deleted"
-
-        params = {
-            "job_id": job.identifier,
-            "task_id": job.task_id,
-            "experiment_id": getattr(job, "experiment_id", ""),
-            "run_id": getattr(job, "run_id", ""),
-            "perform": True,
-        }
-        result = self._call_sync(RPCMethod.DELETE_JOB_SAFELY, params)
-        return result.get("success", False), result.get("message", "")
-
-    def delete_experiment(
-        self, experiment_id: str, delete_jobs: bool = False, perform: bool = True
-    ) -> tuple[bool, str]:
-        """Delete an experiment and optionally its job data via remote server"""
-        params = {
-            "experiment_id": experiment_id,
-            "delete_jobs": delete_jobs,
-            "perform": perform,
-        }
-        result = self._call_sync(RPCMethod.DELETE_EXPERIMENT, params)
-        return result.get("success", False), result.get("message", "")
-
-    def get_process_info(self, job: BaseJob):
-        """Get process information for a job
-
-        Returns None if the remote server doesn't support this method.
-        """
-        from experimaestro.scheduler.state_provider import ProcessInfo
-
-        params = {
-            "task_id": job.task_id,
-            "job_id": job.identifier,
-            "experiment_id": getattr(job, "experiment_id", ""),
-            "run_id": getattr(job, "run_id", ""),
-        }
-
-        try:
-            result = self._call_sync(RPCMethod.GET_PROCESS_INFO, params)
-        except RuntimeError:
-            # Server doesn't support this method (older version)
-            return None
-
-        if result is None:
-            return None
-
-        return ProcessInfo(
-            pid=result["pid"],
-            type=result["type"],
-            running=result.get("running", False),
-            cpu_percent=result.get("cpu_percent"),
-            memory_mb=result.get("memory_mb"),
-            num_threads=result.get("num_threads"),
-            detail=result.get("detail"),
-        )
-
-    def get_failure_details(self, job: BaseJob):
-        """Details of the failure of a job, read by the remote server
-
-        Returns None if the remote server is too old to send them.
-        """
-        from experimaestro.scheduler.interfaces import FailureDetails
-
-        if not self.supports(RPCMethod.GET_FAILURE_DETAILS):
-            return None
-        result = self._call_sync(
-            RPCMethod.GET_FAILURE_DETAILS,
-            {"task_id": job.task_id, "job_id": job.identifier},
-        )
-        return FailureDetails.from_state_dict(result) if result else None
-
-    def _fetch_carbon_totals(self, groups):
-        """Carbon totals, computed by the remote server (nothing with older
-        servers, which do not handle get_carbon_totals)"""
-        from experimaestro.carbon.base import CarbonAggregateData
-
-        if not self.supports(RPCMethod.GET_CARBON_TOTALS):
-            return {}
-        result = self._call_sync(RPCMethod.GET_CARBON_TOTALS, {"groups": groups})
-        return {
-            name: CarbonAggregateData.from_dict(total) for name, total in result.items()
-        }
-
-    def execute_warning_action(
-        self,
-        warning_key: str,
-        action_key: str,
-        experiment_id: str = "",
-        run_id: str = "",
-    ) -> None:
-        """Execute a warning action on the remote server
-
-        Args:
-            warning_key: The warning identifier
-            action_key: The action to execute
-            experiment_id: Experiment ID for error events
-            run_id: Run ID for error events
-
-        Raises:
-            RuntimeError: If the action execution fails on remote server
-        """
-        params = {
-            "warning_key": warning_key,
-            "action_key": action_key,
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-        }
-        self._call_sync(RPCMethod.EXECUTE_WARNING_ACTION, params)
-
-    def get_unresolved_warnings(self) -> list["WarningEvent"]:
-        """Get all unresolved warnings from the remote server
-
-        Returns:
-            List of WarningEvent objects with metadata for all pending warnings
-        """
-        from experimaestro.scheduler.state_status import WarningEvent
-
-        result = self._call_sync(RPCMethod.GET_UNRESOLVED_WARNINGS, {})
-        warnings = []
-        for w in result.get("warnings", []):
-            warnings.append(
-                WarningEvent(
-                    experiment_id=w.get("experiment_id", ""),
-                    run_id=w.get("run_id", ""),
-                    warning_key=w.get("warning_key", ""),
-                    description=w.get("description", ""),
-                    actions=w.get("actions", {}),
-                    context=w.get("context", {}),
-                    severity=w.get("severity", "warning"),
-                )
-            )
-        return warnings
+    @property
+    def is_remote(self) -> bool:
+        """This is a remote provider"""
+        return True
 
     # -------------------------------------------------------------------------
-    # Data Conversion
+    # Answers read into the caches (called by the thread reading the
+    # messages of the server, with the cache lock held)
     # -------------------------------------------------------------------------
 
     def _get_or_load_job(self, d: dict) -> MockJob:
@@ -1992,7 +1423,7 @@ class SSHStateProviderClient(OfflineStateProvider):
                 d["path"] = Path(remote_path)
 
     def _create_job_from_dict(self, d: dict) -> MockJob:
-        """Internal: create MockJob from dict with path translation"""
+        """Create a MockJob from a server dict (with path translation)"""
         self._translate_job_path(d)
         return MockJob.from_state_dict(d, self.local_cache_dir)
 
@@ -2017,38 +1448,9 @@ class SSHStateProviderClient(OfflineStateProvider):
 
         return super()._get_or_load_experiment(experiment_id, run_id, d=d)
 
-    # -------------------------------------------------------------------------
-    # Answers read into the caches (see _call: called by the thread reading
-    # the messages of the server, with the cache lock held)
-    # -------------------------------------------------------------------------
-
     #: Events applied again to the answers they may be missing from (see
     #: _replay_events): those updating the cached jobs and experiments
     _REPLAYED_EVENTS = (JobEventBase, ExperimentEventBase)
-
-    def _decode_jobs(self, result: list[dict], received: int) -> list[BaseJob]:
-        jobs = [self._get_or_load_job(d) for d in result]
-        self._replay_events(received, jobs=jobs)
-        return jobs
-
-    def _decode_job(self, result: dict | None, received: int) -> BaseJob | None:
-        if result is None:
-            return None
-        return self._decode_jobs([result], received)[0]
-
-    def _decode_experiments(
-        self, result: list[dict], received: int
-    ) -> list[BaseExperiment]:
-        experiments = [self._get_or_load_experiment(d) for d in result]
-        self._replay_events(received, experiments=experiments)
-        return experiments
-
-    def _decode_experiment(
-        self, result: dict | None, received: int
-    ) -> BaseExperiment | None:
-        if result is None:
-            return None
-        return self._decode_experiments([result], received)[0]
 
     def _replay_events(
         self,
@@ -2103,8 +1505,7 @@ class SSHStateProviderClient(OfflineStateProvider):
         self._update_experiment_from_dict(exp, d)
 
     def _create_experiment_from_dict(self, d: dict) -> MockExperiment:
-        """Internal: create MockExperiment from dict with path translation"""
-        # Translate remote workdir to local cache path
+        """Create a MockExperiment from a server dict (with path translation)"""
         if d.get("workdir"):
             remote_path = d["workdir"]
             if remote_path.startswith(self.remote_workspace):
@@ -2122,7 +1523,6 @@ class SSHStateProviderClient(OfflineStateProvider):
             deserialize_to_datetime,
         )
 
-        # Update status
         if d.get("status"):
             try:
                 exp._status = ExperimentStatus(d["status"])
@@ -2144,16 +1544,13 @@ class SSHStateProviderClient(OfflineStateProvider):
         if "total_jobs" in d:
             exp._total_jobs = d["total_jobs"]
 
-        # Update timestamps
         if d.get("started_at"):
             exp._started_at = deserialize_to_datetime(d["started_at"])
         if d.get("ended_at"):
             exp._ended_at = deserialize_to_datetime(d["ended_at"])
 
-        # Update job_infos (for tracking job states)
+        # Experiments sent in full (not summaries) have their job information
         if d.get("job_infos"):
-            from experimaestro.scheduler.interfaces import ExperimentJobInformation
-
             for job_id, info_dict in d["job_infos"].items():
                 exp.add_job_info(
                     ExperimentJobInformation(
@@ -2165,57 +1562,42 @@ class SSHStateProviderClient(OfflineStateProvider):
                     replace=False,
                 )
 
-    def _dict_to_service(self, d: dict) -> SSHMockService:
-        """Convert a dictionary to an SSHMockService
+    def _dict_to_service(self, d: dict) -> "SSHMockService":
+        """The service of a server dict
 
-        Returns SSHMockService which handles:
-        - Path translation via state provider's sync_path
-        - Sync lifecycle management when service starts/stops
-        - Lazy live service creation via to_service()
+        Its live service runs locally, on the files of the service copied
+        from the remote host (see :class:`SSHLocalService`).
         """
-        service_id = d.get("service_id", "")
         state_dict = d.get("state_dict", {})
-        service_class = d.get("class", "")
-
-        # Check for unserializable marker
         description = d.get("description", "")
         if state_dict.get("__unserializable__"):
             reason = state_dict.get("__reason__", "Service cannot be recreated")
             description = f"[{reason}]"
 
         return SSHMockService(
-            service_id=service_id,
+            service_id=d.get("service_id", ""),
             description_text=description,
             state_dict_data=state_dict,
             state_provider=self,
-            service_class=service_class,
+            service_class=d.get("class", ""),
             experiment_id=d.get("experiment_id"),
             run_id=d.get("run_id"),
             # The remote state and URL are ignored: the service runs locally
         )
 
-    def _parse_datetime_to_timestamp(self, value) -> float | None:
-        """Convert datetime value to Unix timestamp
-
-        Handles: None, ISO string, float timestamp, datetime object
-        """
-        if value is None:
-            return None
-        if isinstance(value, (int, float)):
-            return float(value)
-        if isinstance(value, str):
-            try:
-                dt = datetime.fromisoformat(value)
-                return dt.timestamp()
-            except ValueError:
-                return None
-        if isinstance(value, datetime):
-            return value.timestamp()
-        return None
-
     # -------------------------------------------------------------------------
-    # File Synchronization
+    # Paths and files
     # -------------------------------------------------------------------------
+
+    def remote_relative_path(self, path: Path) -> str:
+        """A path of the workspace as sent to the server: relative to the
+        workspace when in the local cache, otherwise as it is (a remote path,
+        which the server checks)"""
+        if self.local_cache_dir is not None and path.is_relative_to(
+            self.local_cache_dir
+        ):
+            return path.relative_to(self.local_cache_dir).as_posix()
+        return path.as_posix()
 
     def local_path(self, remote_path: str) -> Path:
         """Local cache path of a remote path"""
@@ -2224,27 +1606,41 @@ class SSHStateProviderClient(OfflineStateProvider):
             relative = remote_path[len(self.remote_workspace) :]
         return self.local_cache_dir / relative.lstrip("/")
 
-    def cancel_sync(self, remote_path: str) -> None:
-        """Kill the running sync of a remote path, if any"""
-        if self._synchronizer is not None:
-            self._synchronizer.cancel(remote_path)
+    def translate_path(self, path: Path) -> str:
+        """The remote path of a path in the local cache"""
+        if not path:
+            return ""
+
+        path_str = str(path)
+        local_cache_str = str(self.local_cache_dir)
+        if path_str.startswith(local_cache_str):
+            relative = path_str[len(local_cache_str) :].lstrip("/")
+            return f"{self.remote_workspace}/{relative}"
+        return path_str
+
+    def log_source(self, path: Path) -> LogSource:
+        """Source of a log file of the remote workspace (given by its path in
+        the local cache, or remote), rendered by the remote server"""
+        if self.local_cache_dir is None:
+            return LocalLogSource(path)
+        with self._log_sources_lock:
+            if (source := self._server_log_sources.get(path)) is None:
+                source = ServerLogSource(self, path)
+                self._server_log_sources[path] = source
+            return source
 
     def sync_path(self, path: str, include: list[str] | None = None) -> Path | None:
-        """Sync a specific path from remote on-demand
-
-        Used by services (e.g., TensorboardService) that need access to
-        specific remote directories.
+        """Copy a remote path to the local cache (on demand: used by the
+        services, e.g. TensorboardService)
 
         Args:
-            path: Can be:
-                - Remote absolute path (e.g., /remote/workspace/jobs/xxx)
-                - Local cache path (e.g., /tmp/xpm_remote_xxx/jobs/xxx)
-                - Relative path within workspace (e.g., jobs/xxx)
-            include: Optional list of filename patterns to include (e.g., ["*.out", "*.err"]).
-                    If provided, only files matching these patterns will be synced.
+            path: A remote path, a path in the local cache, or a path
+                relative to the workspace
+            include: Filename patterns to copy (e.g., ["*.out", "*.err"]),
+                everything by default
 
         Returns:
-            Local path where the files were synced to, or None if sync failed
+            Where the files were copied to, or None if the copy failed
         """
         if (
             self._connection_state != ConnectionState.CONNECTED
@@ -2253,155 +1649,153 @@ class SSHStateProviderClient(OfflineStateProvider):
             logger.warning("Cannot sync: not connected")
             return None
 
-        # Convert local cache path back to remote path if needed
         local_cache_str = str(self.local_cache_dir)
         if path.startswith(local_cache_str):
-            # Path is in local cache - extract relative path
             relative = path[len(local_cache_str) :].lstrip("/")
             remote_path = f"{self.remote_workspace}/{relative}"
         elif path.startswith(self.remote_workspace):
-            # Already a remote path
             remote_path = path
         else:
-            # Assume it's a relative path
             remote_path = f"{self.remote_workspace}/{path.lstrip('/')}"
 
-        from experimaestro.scheduler.remote.sync import (
-            RemoteFileSynchronizer,
-            SyncCancelled,
-        )
+        return self.transport.sync_path(remote_path, self.local_cache_dir, include)
 
-        # Create synchronizer lazily
-        if self._synchronizer is None:
-            # Build SSH options including ControlPath for connection reuse
-            sync_ssh_options = list(self.ssh_options)
-            if self._control_path:
-                sync_ssh_options.extend(
-                    [
-                        "-o",
-                        f"ControlPath={self._control_path}",
-                    ]
+    def cancel_sync(self, remote_path: str) -> None:
+        """Kill the running copy of a remote path, if any"""
+        self.transport.cancel_sync(remote_path)
+
+
+def _remote_exception(error: RPCError) -> Exception:
+    """The exception raised for an error answer (the same type as raised by
+    the server for the common ones, e.g. PermissionError)"""
+    remote_type = error.data.get("type") if isinstance(error.data, dict) else None
+    if (exception_class := _REMOTE_EXCEPTIONS.get(remote_type)) is not None:
+        return exception_class(error.message)
+    return RemoteError(error.message, remote_type)
+
+
+#: Exceptions raised by the server that the client raises as well
+_REMOTE_EXCEPTIONS: dict[str, type[Exception]] = {
+    "PermissionError": PermissionError,
+    "FileNotFoundError": FileNotFoundError,
+    "NotADirectoryError": NotADirectoryError,
+    "IsADirectoryError": IsADirectoryError,
+    "JobNotFoundError": JobNotFoundError,
+    "NotImplementedError": NotImplementedError,
+    "KeyError": KeyError,
+}
+
+
+def _remote_proxy(spec: RemoteMethodSpec) -> Callable:
+    """The method of the client sending the request of a remote method"""
+    signature = spec.signature
+
+    def proxy(self: RemoteStateProviderClient, *args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        params = spec.encode_arguments(bound.arguments, _ClientCodec(self))
+
+        if spec.returns_entities:
+
+            def decode(raw: Any, received: int) -> Any:
+                context = _ClientCodec(self)
+                value = spec.decode_answer(raw, context)
+                self._replay_events(
+                    received, jobs=context.jobs, experiments=context.experiments
                 )
-            bwlimit_str = os.environ.get("XPM_SYNC_BWLIMIT")
-            bwlimit = (
-                int(bwlimit_str) if bwlimit_str and bwlimit_str.isdigit() else None
-            )
-            self._synchronizer = RemoteFileSynchronizer(
-                host=self.host,
-                remote_workspace=Path(self.remote_workspace),
-                local_cache=self.local_cache_dir,
-                ssh_options=sync_ssh_options,
-                bwlimit=bwlimit,
-            )
+                return value
+
+            return self._call_sync(spec.name, params, decode=decode)
 
         try:
-            return self._synchronizer.sync_path(remote_path, include=include)
-        except SyncCancelled:
-            logger.info("Sync of %s cancelled", remote_path)
-            return None
-        except Exception as e:
-            logger.warning("Failed to sync path %s: %s", remote_path, e)
-            return None
+            return spec.decode_answer(
+                self._call_sync(spec.name, params), _ClientCodec(self)
+            )
+        finally:
+            if spec.mutates and bound.arguments.get("perform", True):
+                # As the local providers: the answers may have changed (the
+                # events, if any, update the cached objects)
+                self._query_cache.invalidate()
 
-    def read_file(
+    proxy.__name__ = spec.attr
+    proxy.__qualname__ = f"RemoteStateProviderClient.{spec.attr}"
+    proxy.__doc__ = spec.function.__doc__
+    # Tells the generated methods (see tests/test_provider_api.py)
+    setattr(proxy, "__remote_proxy__", spec)
+    return proxy
+
+
+def protocol_mismatch_message(server_protocol: str, server_version: str) -> str:
+    """Tells which experimaestro to upgrade (the remote or the local one),
+    and to which version"""
+    local = get_package_version("experimaestro")
+    mismatch = (
+        f"Protocol version mismatch: this experimaestro ({local}) speaks "
+        f"{PROTOCOL_VERSION}, the one of the remote host ({server_version}) "
+        f"speaks {server_protocol}."
+    )
+
+    def major(version: str) -> int:
+        try:
+            return int(version.split(".")[0])
+        except ValueError:
+            return 0
+
+    if major(server_protocol) < major(PROTOCOL_VERSION):
+        minimum = protocol_min_version(PROTOCOL_VERSION) or local
+        return f"{mismatch} Upgrade experimaestro on the remote host to >= {minimum}."
+    minimum = protocol_min_version(server_protocol) or server_version
+    return f"{mismatch} Upgrade the local experimaestro to >= {minimum}."
+
+
+def _add_remote_methods(cls: type) -> None:
+    """Give the client the methods sending the remote requests (those it does
+    not implement itself)"""
+    for spec in remote_methods().values():
+        if spec.attr not in vars(cls):
+            setattr(cls, spec.attr, _remote_proxy(spec))
+    abc.update_abstractmethods(cls)
+
+
+_add_remote_methods(RemoteStateProviderClient)
+
+
+class SSHStateProviderClient(RemoteStateProviderClient):
+    """Remote state provider of a workspace on a host reached by SSH (see
+    :class:`SSHTransport`)"""
+
+    def __init__(
         self,
-        path: str,
-        offset: int,
-        length: int,
-        fingerprint_length: int,
-        unless_size: int | None,
-    ) -> dict:
-        """Read a range of a file of the remote workspace (see the server's
-        ``read_file``)"""
-        return self._call_sync(
-            RPCMethod.READ_FILE,
-            {
-                "path": path,
-                "offset": offset,
-                "length": length,
-                "fingerprint_length": fingerprint_length,
-                "unless_size": unless_size,
-            },
+        host: str,
+        remote_workspace: str,
+        ssh_options: list[str] | None = None,
+        remote_xpm_path: str | None = None,
+        output_callback: Callable[[str], None] | None = None,
+        remote_shell_init: str | None = None,
+        uv_offline: bool = False,
+        remote_python: str | None = None,
+        force_version: bool = False,
+        request_timeout: float = DEFAULT_TIMEOUT,
+        remote_log_levels: str | None = None,
+        reconnect: ReconnectSettings | None = None,
+        connect_timeout: float = DEFAULT_CONNECT_TIMEOUT,
+    ):
+        """See :class:`SSHTransport` and :class:`RemoteStateProviderClient`
+        for the arguments"""
+        super().__init__(
+            SSHTransport(
+                host,
+                remote_workspace,
+                ssh_options=ssh_options,
+                remote_xpm_path=remote_xpm_path,
+                output_callback=output_callback,
+                remote_shell_init=remote_shell_init,
+                uv_offline=uv_offline,
+                remote_python=remote_python,
+                force_version=force_version,
+                remote_log_levels=remote_log_levels,
+            ),
+            request_timeout=request_timeout,
+            reconnect=reconnect,
+            connect_timeout=connect_timeout,
         )
-
-    def read_log(
-        self,
-        path: str,
-        offset: int | None,
-        before: int | None,
-        generation: int | None,
-    ) -> dict:
-        """Render a slice of a log of the remote workspace (see the server's
-        ``read_log``)"""
-        return self._call_sync(
-            RPCMethod.READ_LOG,
-            {
-                "path": path,
-                "offset": offset,
-                "before": before,
-                "generation": generation,
-            },
-        )
-
-    def log_source(self, path: Path) -> LogSource:
-        """Source of a log file of the remote workspace (given by its path in
-        the local cache, or remote): rendered by the remote server, or, by
-        older remote servers, read by blocks or copied with rsync"""
-        if self.local_cache_dir is None:
-            return LocalLogSource(path)
-        if path.is_relative_to(self.local_cache_dir):
-            remote_path = path.relative_to(self.local_cache_dir).as_posix()
-        else:
-            # A remote path the server reported outside of the workspace
-            # path given (e.g. the workspace through a symbolic link)
-            remote_path = path.as_posix()
-        with self._log_sources_lock:
-            if (source := self._log_sources.get(path)) is None:
-                if self.supports(RPCMethod.READ_LOG):
-                    source = ServerLogSource(self, remote_path)
-                elif self.supports(RPCMethod.READ_FILE):
-                    source = RemoteLogSource(
-                        self,
-                        remote_path,
-                        self.local_cache_dir / ".logs" / remote_path.lstrip("/"),
-                    )
-                else:
-                    source = RsyncLogSource(
-                        path,
-                        lambda: self.sync_path(str(path.parent), include=[path.name]),
-                    )
-                self._log_sources[path] = source
-            return source
-
-    @property
-    def read_only(self) -> bool:
-        """Client is always read-only"""
-        return True
-
-    @property
-    def is_remote(self) -> bool:
-        """This is a remote provider"""
-        return True
-
-    def translate_path(self, path: "Path") -> str:
-        """Translate the local cache path back to the remote path.
-
-        Args:
-            path: Local path to translate
-
-        Returns:
-            Remote path string
-        """
-        if not path:
-            return ""
-
-        path_str = str(path)
-        local_cache_str = str(self.local_cache_dir)
-
-        # If path is in local cache, translate back to remote path
-        if path_str.startswith(local_cache_str):
-            relative = path_str[len(local_cache_str) :].lstrip("/")
-            return f"{self.remote_workspace}/{relative}"
-
-        # If it's already a remote path or we can't translate, return as-is
-        return path_str

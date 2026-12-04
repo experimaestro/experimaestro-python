@@ -22,12 +22,11 @@ import pytest
 from experimaestro import Meta, Param, Task
 from experimaestro.connectors.local import LocalConnector
 from experimaestro.launchers.slurm import SlurmLauncher
-from experimaestro.scheduler.remote.client import SSHStateProviderClient
 from experimaestro.scheduler.state_provider import StateProvider
 from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
 from experimaestro.webui.websocket import serialize_job
 
-from .utils import TemporaryExperiment, wait_for
+from .utils import TemporaryExperiment, server_process_client, wait_for
 
 pytestmark = pytest.mark.tasks
 
@@ -85,21 +84,6 @@ with TemporaryExperiment(NAME, workdir=workdir, timeout_multiplier=20) as xp:
 """
 
 
-class LocalClient(SSHStateProviderClient):
-    """SSH client running the monitor server locally (no SSH)"""
-
-    def _ssh_command(self) -> list[str]:
-        return [
-            sys.executable,
-            "-m",
-            "experimaestro",
-            "experiments",
-            "--workdir",
-            self.remote_workspace,
-            "monitor-server",
-        ]
-
-
 def workspace_provider(workdir: Path) -> StateProvider:
     return WorkspaceStateProvider(workdir, no_cleanup=True)
 
@@ -107,9 +91,7 @@ def workspace_provider(workdir: Path) -> StateProvider:
 def ssh_provider(workdir: Path) -> StateProvider:
     # Marks the working directory (created by the first experiment otherwise)
     (workdir / ".__experimaestro__").touch()
-    client = LocalClient(host="localhost", remote_workspace=str(workdir))
-    client.connect()
-    return client
+    return server_process_client(workdir)
 
 
 def shown(provider: StateProvider) -> dict[str, str]:
@@ -121,7 +103,7 @@ def shown(provider: StateProvider) -> dict[str, str]:
     experiment = provider.get_experiment(NAME)
     tags = provider.get_tags_map(NAME)
     return {
-        tags.get(job.identifier, {}).get("name", job.identifier): serialize_job(
+        str(tags.get(job.identifier, {}).get("name", job.identifier)): serialize_job(
             job, experiment=experiment
         )["status"]
         for job in provider.get_jobs(NAME)

@@ -212,7 +212,7 @@ class RemoteWorkspace:
 
     def command(self, args: list[str], *, tty: bool = False) -> list[str]:
         """The SSH command running ``experimaestro --workdir PATH ARGS`` remotely"""
-        from experimaestro.scheduler.remote.client import (
+        from experimaestro.scheduler.remote.transport import (
             remote_shell_command,
             remote_xpm_command,
         )

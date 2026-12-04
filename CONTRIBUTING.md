@@ -124,6 +124,59 @@ uv run playwright install chromium
 XPM_TEST_BROWSER=1 uv run pytest src/experimaestro/tests/ui
 ```
 
+## Remote workspaces: the provider interface
+
+The UIs (TUI, web UI) read a workspace through a state provider. For a remote
+(SSH) workspace, it is `RemoteStateProviderClient`, which sends requests to a
+`StateProviderServer` running on the remote host. What the UIs may call is
+declared in `scheduler/provider_api.py`, in three layers that tell how each
+method works for a remote workspace:
+
+- `RemoteAPI`: answered by the server. An action is declared there with
+  `@remote` (`scheduler/remote/remote_method.py`) and type hints; a cached
+  query `get_X` is a request through its `_fetch_X` hook, declared `@remote`
+  in `OfflineStateProvider` (the client keeps its cache, the server answers
+  from its own);
+- `ClientSide`: runs where the UI is (listeners, connection, local paths, files
+  synchronized with `sync_path`);
+- `Derived`: computed from the two others only (mypy only lets it see what
+  they declare).
+
+```python
+class RemoteAPI(ABC):
+    @remote(missing_job=None)
+    @abstractmethod
+    def get_failure_details(self, job: BaseJob) -> FailureDetails | None: ...
+
+    @remote(mutates=True)  # the client then drops its cached answers
+    @abstractmethod
+    def delete_experiment(self, experiment_id: str, ...) -> tuple[bool, str]: ...
+```
+
+Nothing else is written for the remote workspaces: the server handles the
+request by calling the method on its own provider, and the client gets a
+method sending it. The values are encoded by pydantic: primitives,
+containers, dataclasses, jobs (sent as their identifiers, answered as objects
+of the client's cache), experiments, services, and `WorkspacePath` (a path
+checked to be in the workspace by the server).
+
+Checks:
+
+- `tests/test_provider_api.py`: every public method of `StateProvider` is in a
+  layer, and the remote client implements nothing but its client side;
+- `_sample_calls` in `tests/ui/test_remote.py`: add a sample call of each new
+  remote method; the local and remote providers must answer the same;
+- the UI feature tests (`tests/ui/`) run on a `local` and a `remote` provider;
+  on the remote one, reading the workspace files from the UI code fails the
+  test. Mark what does not work remotely yet with
+  `@pytest.mark.ui_gap("remote", reason=...)`.
+
+`PROTOCOL_VERSION` (`scheduler/remote/protocol.py`): adding a method is a minor
+change (older servers refuse it, asking to upgrade experimaestro on the remote
+host); changing the encoding of a method is a major one. On a major change,
+record in `PROTOCOL_MIN_VERSIONS` the first experimaestro version speaking it:
+the minor version following the last release (2.13 after 2.12.x).
+
 ## Pull requests
 
 - Keep each pull request focused on one change.

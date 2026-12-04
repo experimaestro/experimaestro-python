@@ -352,3 +352,22 @@ def is_posix():
         return True
     except ImportError:
         return False
+
+
+def server_process_client(workdir: Path, **kwargs):
+    """A connected remote client of a workspace, whose server runs in a
+    subprocess (as through SSH, but without SSH)"""
+    import sys
+
+    from experimaestro.scheduler.remote.client import RemoteStateProviderClient
+    from experimaestro.scheduler.remote.transport import ProcessTransport
+
+    # Marks the working directory (created by the first experiment otherwise)
+    (workdir / ".__experimaestro__").touch()
+    command = [sys.executable, "-m", "experimaestro"]
+    command += ["experiments", "--workdir", str(workdir), "monitor-server"]
+    client = RemoteStateProviderClient(
+        ProcessTransport(command, str(workdir)), **kwargs
+    )
+    client.connect()
+    return client

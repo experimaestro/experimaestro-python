@@ -22,12 +22,21 @@ async def test_actions_of_the_run_shown(ui):
     assert await ui.actions("sweep") == {}
 
 
+#: Executing an action loads it from the files of the run (load_xp_info)
+REMOTE_ACTIONS_GAP = pytest.mark.ui_gap(
+    "remote",
+    reason="actions are loaded from the run files: not for remote workspaces",
+)
+
+
+@REMOTE_ACTIONS_GAP
 async def test_run_action_of_current_run(ui, provider):
     run = await ui.run_action("baseline", "e2export")
     assert (run.warning, run.severity) == (None, "info")
     assert provider.executed_actions == [("baseline", CURRENT, "e2export")]
 
 
+@REMOTE_ACTIONS_GAP
 async def test_run_action_of_former_run_is_confirmed(ui, provider):
     warning = PAST_RUN_WARNING.format(run_id=FORMER)
 
