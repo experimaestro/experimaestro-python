@@ -1648,17 +1648,31 @@ class RemoteStateProviderClient(OfflineStateProvider):
         ):
             logger.warning("Cannot sync: not connected")
             return None
+        return self.transport.sync_path(
+            self._remote_path(path), self.local_cache_dir, include
+        )
 
+    def sync_file(self, path: Path) -> Path | None:
+        if (
+            self._connection_state != ConnectionState.CONNECTED
+            or not self.local_cache_dir
+        ):
+            return None
+        return self.transport.sync_file(
+            self._remote_path(str(path)), self.local_cache_dir
+        )
+
+    def _remote_path(self, path: str) -> str:
+        """The remote path of a remote path, of a path in the local cache, or
+        of a path relative to the workspace"""
+        assert self.local_cache_dir is not None
         local_cache_str = str(self.local_cache_dir)
         if path.startswith(local_cache_str):
             relative = path[len(local_cache_str) :].lstrip("/")
-            remote_path = f"{self.remote_workspace}/{relative}"
-        elif path.startswith(self.remote_workspace):
-            remote_path = path
-        else:
-            remote_path = f"{self.remote_workspace}/{path.lstrip('/')}"
-
-        return self.transport.sync_path(remote_path, self.local_cache_dir, include)
+            return f"{self.remote_workspace}/{relative}"
+        if path.startswith(self.remote_workspace):
+            return path
+        return f"{self.remote_workspace}/{path.lstrip('/')}"
 
     def cancel_sync(self, remote_path: str) -> None:
         """Kill the running copy of a remote path, if any"""

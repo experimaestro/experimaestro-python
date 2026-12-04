@@ -5,6 +5,8 @@
 //   /xps/<xp>/<view>[?run=<run>]          view of an experiment (run)
 //   /all/<view>                           view of all the experiments
 //   .../<view>/<task>/<job>[/logs]        job detail (details or logs tab)
+//   .../<view>/<task>/<job>/files[/<path>] files of the job folder (path of a
+//                                         folder or file within it)
 //
 // with <view> one of jobs, graph, services, actions. The route is kept in
 // the store (state.db.route): the components navigate by dispatching
@@ -25,7 +27,13 @@ export type View =
 // Views shown for an experiment (or all of them)
 export type ScopedView = "tasks" | "graph" | "services" | "actions";
 
-export type JobRoute = { taskId: string; jobId: string; tab: JobTab };
+export type JobRoute = {
+  taskId: string;
+  jobId: string;
+  tab: JobTab;
+  // Files tab: the folder or file shown, relative to the job folder
+  path?: string;
+};
 
 export type Route = {
   view: View;
@@ -81,14 +89,13 @@ export function parseRoute(pathname: string, search: string): Route {
   }
 
   const view = VIEWS[rest[0] ?? "jobs"] ?? "tasks";
-  const job =
-    (view === "tasks" || view === "graph") && rest.length >= 3
-      ? {
-          taskId: rest[1],
-          jobId: rest[2],
-          tab: (rest[3] === "logs" ? "logs" : "details") as JobTab,
-        }
-      : null;
+  let job: JobRoute | null = null;
+  if ((view === "tasks" || view === "graph") && rest.length >= 3) {
+    const tab: JobTab =
+      rest[3] === "logs" ? "logs" : rest[3] === "files" ? "files" : "details";
+    job = { taskId: rest[1], jobId: rest[2], tab };
+    if (tab === "files") job.path = rest.slice(4).join("/");
+  }
   return { view, experiment, run: experiment === null ? null : run, job };
 }
 
@@ -101,6 +108,11 @@ export function formatRoute(r: Route): string {
   if (r.job) {
     parts.push(r.job.taskId, r.job.jobId);
     if (r.job.tab === "logs") parts.push("logs");
+  }
+  if (r.job?.tab === "files") {
+    parts.push("files");
+    // The path keeps its "/"
+    parts.push(...(r.job.path ?? "").split("/").filter((p) => p !== ""));
   }
   const path = "/" + parts.map(encodeURIComponent).join("/");
   return r.run !== null && r.experiment !== null

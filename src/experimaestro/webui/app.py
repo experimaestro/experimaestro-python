@@ -16,7 +16,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from experimaestro.webui.websocket import WebSocketHandler
 from experimaestro.webui.state_bridge import StateBridge
-from experimaestro.webui.routes import auth, proxy, logs
+from experimaestro.webui.routes import auth, logs, proxy
+from experimaestro.webui.routes import files as files_routes
 
 if TYPE_CHECKING:
     from experimaestro.webui.server import WebUIServer
@@ -109,6 +110,7 @@ def create_app(server: "WebUIServer") -> FastAPI:
     app.include_router(auth.router)
     app.include_router(proxy.router)
     app.include_router(logs.router)
+    app.include_router(files_routes.router)
 
     # WebSocket endpoint
     @app.websocket("/ws")

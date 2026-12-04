@@ -98,6 +98,12 @@ Then open `http://localhost:12345` in your browser.
   are those of an earlier run, and are not shown). The end of a log is shown first and followed as it grows; earlier
   lines are loaded when scrolling to the top. Progress bars (tqdm, nested ones
   included) are shown as in a terminal, on one line
+- **Job Files**: The *Files* tab of a job browses its folder, once the job
+  has started. Selecting a file previews it according to its type, detected
+  from its content by the `file` command (or from its name when `file` is not
+  installed): images, JSON (as a tree), JSON lines, CSV/TSV (as a table, the
+  first 1000 rows) and text files; at most the first MiB of a file is shown,
+  and any file can be downloaded
 - **Orphan & Stray Jobs**: Jobs no experiment references, with their disk
   usage; kill or delete them one by one, or all at once (with confirmation)
 - **Services**: The services of the selected experiment (of all experiments by
@@ -124,6 +130,7 @@ Then open `http://localhost:12345` in your browser.
 | `/xps/<experiment>/services` | Services of an experiment |
 | `/xps/<experiment>/actions` | Actions of an experiment |
 | `/xps/<experiment>/jobs/<task>/<job>` | Details of a job (`.../logs` for its logs) |
+| `/xps/<experiment>/jobs/<task>/<job>/files/<path>` | A folder or file of a job (`<path>` relative to the job folder) |
 | `/all/jobs`, `/all/services`, ... | The same pages, for all the experiments |
 | `/orphans` | Orphan and stray jobs |
 
@@ -421,8 +428,11 @@ The SSH options (`--remote-xpm`, `-o`, …) are given before the command, see
    the lines before it are shown with the bar as last drawn. An open log is
    checked every second, less and less often (up to every 30 s) while it does
    not change. A log rewritten by a restarted job is detected and read again.
-   With an older remote experimaestro, logs are read by blocks into a local
-   copy that lasts as long as the monitor, or, older still, copied with rsync.
+   The files of the job folders (web UI *Files* tab) are listed and
+   previewed the same way: their type is detected on the remote host, and
+   only what is shown is sent. Files sent whole (downloads, images) are
+   copied with rsync into the local cache instead, so that a large file does
+   not hold up the connection.
 5. **File Sync**: When needed (e.g., for TensorBoard logs), files are synchronized
    on-demand using rsync over SSH
 6. **Real-time Updates**: The server sends notifications when job states change
@@ -520,13 +530,16 @@ experimaestro --ssh host:/workspace --remote-xpm experimaestro monitor --web
 ### Version Compatibility
 
 The local and remote experimaestro versions should be compatible. The protocol
-version is checked on connection, and the connection is refused if it differs.
-For best results, use the same version on both sides.
+version is checked on connection: when the major versions differ, the
+connection is refused with a message telling which side to upgrade, and to
+which version (experimaestro 2.13 or later speaks the current protocol). For
+best results, use the same version on both sides.
 
-A remote experimaestro older than the local one may lack some features (e.g.
-the dependency graph): the remote server lists what it handles when the
-connection starts, and the interfaces then report the missing features (*the
-remote experimaestro does not support …*) instead of failing. Update
+A remote experimaestro older than the local one, with the same major protocol
+version, may lack some features (e.g. the job file browser): the remote
+server lists what it handles when the connection starts, and the interfaces
+then report the missing features (*the experimaestro of the remote host is
+too old to handle …*) instead of failing. Update
 experimaestro on the remote host, or point `--remote-xpm` to a more recent one.
 
 ### SSH Output

@@ -79,6 +79,11 @@ class Transport(ABC):
         logger.warning("%s cannot copy files", self.description)
         return None
 
+    def sync_file(self, remote_path: str, local_cache: Path) -> Path | None:
+        """Copy a remote file to the local cache (None if the transport
+        cannot copy files)"""
+        return None
+
     def cancel_sync(self, remote_path: str) -> None:
         """Kill the running copy of a remote path, if any"""
 
@@ -364,13 +369,8 @@ class SSHTransport(ProcessTransport):
         except Exception:
             pass
 
-    def sync_path(
-        self, remote_path: str, local_cache: Path, include: list[str] | None
-    ) -> Path | None:
-        from experimaestro.scheduler.remote.sync import (
-            RemoteFileSynchronizer,
-            SyncCancelled,
-        )
+    def _get_synchronizer(self, local_cache: Path) -> "RemoteFileSynchronizer":
+        from experimaestro.scheduler.remote.sync import RemoteFileSynchronizer
 
         if self._synchronizer is None:
             # Through the connection of the server (ControlPath)
@@ -385,13 +385,33 @@ class SSHTransport(ProcessTransport):
                 ssh_options=ssh_options,
                 bwlimit=int(bwlimit) if bwlimit and bwlimit.isdigit() else None,
             )
+        return self._synchronizer
+
+    def sync_path(
+        self, remote_path: str, local_cache: Path, include: list[str] | None
+    ) -> Path | None:
+        from experimaestro.scheduler.remote.sync import SyncCancelled
+
+        synchronizer = self._get_synchronizer(local_cache)
         try:
-            return self._synchronizer.sync_path(remote_path, include=include)
+            return synchronizer.sync_path(remote_path, include=include)
         except SyncCancelled:
             logger.info("Sync of %s cancelled", remote_path)
             return None
         except Exception as e:
             logger.warning("Failed to sync path %s: %s", remote_path, e)
+            return None
+
+    def sync_file(self, remote_path: str, local_cache: Path) -> Path | None:
+        from experimaestro.scheduler.remote.sync import SyncCancelled
+
+        try:
+            return self._get_synchronizer(local_cache).sync_file(remote_path)
+        except SyncCancelled:
+            logger.info("Copy of %s cancelled", remote_path)
+            return None
+        except Exception as e:
+            logger.warning("Failed to copy the file %s: %s", remote_path, e)
             return None
 
     def cancel_sync(self, remote_path: str) -> None:

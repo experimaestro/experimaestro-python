@@ -52,6 +52,7 @@ from .drivers import (
     JobDetail,
     Notification,
     OrphanRow,
+    ShownFile,
     append,
 )
 
@@ -550,6 +551,12 @@ class TuiDriver:
 
     async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
         raise NotImplementedError("the job identifier is clicked in the web UI")
+
+    async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
+        raise NotImplementedError("the TUI has no file browser")
+
+    async def job_file(self, job_id: str, path: str) -> ShownFile:
+        raise NotImplementedError("the TUI has no file browser")
 
     async def kill_job(self, job_id: str) -> Notification:
         await self._show_jobs()

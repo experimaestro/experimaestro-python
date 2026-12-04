@@ -6,18 +6,23 @@ import { useAppSelector, useNavigate } from "./store";
 import client from "./client";
 import { TaskDetailBody } from "./TaskDetail";
 import { LogPanel } from "./LogViewer";
+import { FileBrowser } from "./FileBrowser";
 
-export type JobTab = "details" | "logs";
+export type JobTab = "details" | "logs" | "files";
 
 const JobModal = ({
   job,
   tab,
+  path,
   onTabChange,
+  onPathChange,
   onHide,
 }: {
   job: Job;
   tab: JobTab;
+  path: string;
   onTabChange: (tab: JobTab) => void;
+  onPathChange: (path: string) => void;
   onHide: () => void;
 }) => {
   return (
@@ -47,6 +52,26 @@ const JobModal = ({
               />
             )}
           </Tab>
+          <Tab
+            eventKey="files"
+            title={
+              job.started === false ? (
+                <span title="The job has not started yet: no files">Files</span>
+              ) : (
+                "Files"
+              )
+            }
+            disabled={job.started === false}
+          >
+            {tab === "files" && (
+              <FileBrowser
+                taskId={job.taskId}
+                jobId={job.jobId}
+                path={path}
+                onNavigate={onPathChange}
+              />
+            )}
+          </Tab>
         </Tabs>
       </Modal.Body>
       <Modal.Footer>
@@ -58,7 +83,7 @@ const JobModal = ({
   );
 };
 
-// The modal of the job named by the route (/.../<task>/<job>[/logs]), shown
+// The modal of the job named by the route (/.../<task>/<job>[/logs|/files/...]), shown
 // once the job is known
 export default () => {
   const navigate = useNavigate();
@@ -72,13 +97,17 @@ export default () => {
   }, [job?.jobId]);
 
   if (!route.job || !job) return null;
-  // A job that has not started has no logs: show its details
+  // A job that has not started has no logs nor files: show its details
   const tab = job.started === false ? "details" : route.job.tab;
   return (
     <JobModal
       job={job}
       tab={tab}
+      path={route.job.path ?? ""}
       onTabChange={(tab) => navigate({ ...route, job: { ...route.job!, tab } })}
+      onPathChange={(path) =>
+        navigate({ ...route, job: { ...route.job!, tab: "files", path } })
+      }
       onHide={() => navigate({ ...route, job: null })}
     />
   );

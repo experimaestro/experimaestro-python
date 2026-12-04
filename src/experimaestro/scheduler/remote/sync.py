@@ -13,6 +13,10 @@ from pathlib import Path
 logger = logging.getLogger("xpm.remote.sync")
 
 
+#: Seconds a copy of a file may take (a large file downloaded from the web UI)
+FILE_TIMEOUT = 3600
+
+
 class SyncCancelled(RuntimeError):
     """The sync was cancelled (see :meth:`RemoteFileSynchronizer.cancel`)"""
 
@@ -113,6 +117,33 @@ class RemoteFileSynchronizer:
 
         return local_path
 
+    def sync_file(self, remote_path: str) -> Path:
+        """Copy a file from the remote host (only the changes when it is
+        already in the local cache)
+
+        Args:
+            remote_path: Absolute path on remote or path relative to workspace
+
+        Returns:
+            Where the file was copied to
+        """
+        relative_path = self._relative_path(remote_path)
+        if not relative_path:
+            raise ValueError("Cannot sync empty path")
+        local_path = self.local_cache / relative_path
+        if local_path.is_dir():
+            raise ValueError(f"{relative_path} is a directory")
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        logger.info("Syncing file: %s", relative_path)
+        self._rsync(
+            f"{self.host}:{self.remote_workspace}/{relative_path}",
+            str(local_path),
+            compress=self.compress,
+            key=relative_path,
+            timeout=FILE_TIMEOUT,
+        )
+        return local_path
+
     def _rsync(
         self,
         source: str,
@@ -120,6 +151,7 @@ class RemoteFileSynchronizer:
         include: list[str] | None = None,
         compress: bool = False,
         key: str | None = None,
+        timeout: float = 300,
     ):
         """Execute rsync command
 
@@ -129,6 +161,7 @@ class RemoteFileSynchronizer:
             include: Optional list of filename patterns to include
             compress: Whether to enable gzip compression
             key: Name under which the running process can be cancelled
+            timeout: Seconds after which the copy is stopped
         """
         cmd = [
             "rsync",
@@ -174,7 +207,7 @@ class RemoteFileSynchronizer:
                 with self._lock:
                     self._processes[key] = process
             try:
-                _, stderr = process.communicate(timeout=300)  # 5 minute timeout
+                _, stderr = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()

@@ -40,6 +40,7 @@ from experimaestro.scheduler.interfaces import (
 from experimaestro.scheduler.remote.codec import WorkspacePath
 from experimaestro.scheduler.remote.remote_method import remote
 from experimaestro.scheduler.state_status import ConnectionState, EventBase
+from experimaestro.utils.files import MAX_RANGE, FileEntry, FileRange
 
 if TYPE_CHECKING:
     from experimaestro.carbon.base import CarbonAggregateData
@@ -328,6 +329,22 @@ class RemoteAPI(ABC):
         """Disk usage of a folder of the workspace, in bytes (0 when it does
         not exist)"""
 
+    @remote
+    @abstractmethod
+    def list_dir(self, path: WorkspacePath) -> list[FileEntry]:
+        """The files of a folder of the workspace, folders first, with their
+        type (detected from their content where they are: on the remote host
+        for a remote workspace)"""
+
+    @remote
+    @abstractmethod
+    def read_file_range(
+        self, path: WorkspacePath, offset: int = 0, length: int = MAX_RANGE
+    ) -> FileRange:
+        """Bytes of a file of the workspace (at most
+        :data:`~experimaestro.utils.files.MAX_RANGE` at once; the type of the
+        file is given when reading from its start)"""
+
 
 class ClientSide(RemoteAPI):
     """What runs where the UI is (also for a remote workspace)"""
@@ -424,6 +441,14 @@ class ClientSide(RemoteAPI):
         """Synchronize a path from the remote host (remote providers only)
 
         Returns None for local providers or if the synchronization fails.
+        """
+        return None
+
+    def sync_file(self, path: Path) -> Path | None:
+        """Copy a file from the remote host to the local cache (remote
+        providers whose transport copies files only), e.g. to send it whole
+
+        Returns None for local providers or if the copy fails.
         """
         return None
 

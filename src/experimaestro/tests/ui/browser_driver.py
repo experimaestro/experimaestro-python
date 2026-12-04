@@ -34,6 +34,7 @@ from .drivers import (
     JobDetail,
     Notification,
     OrphanRow,
+    ShownFile,
     append,
     log_file,
 )
@@ -597,6 +598,57 @@ class BrowserDriver:
                     shown = name
         await self._close_modals()
         return order, shown
+
+    async def _open_job_files(self, job_id: str, folder: str) -> Locator:
+        """Open the Files tab of a job, then the folders down to ``folder``"""
+        modal = await self._open_job_detail(job_id)
+        await modal.get_by_role("tab", name="Files", exact=True).click()
+        files = modal.get_by_test_id("file-list")
+        await files.wait_for()
+        for name in [part for part in folder.split("/") if part]:
+            await files.locator(f"[data-testid=file-entry][data-name='{name}']").click()
+            await self.page.wait_for_function(
+                "name => decodeURIComponent(window.location.pathname)"
+                ".endsWith('/' + name)",
+                arg=name,
+            )
+            await self.settle()
+        return modal
+
+    async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
+        modal = await self._open_job_files(job_id, folder)
+        files = {}
+        for entry in await modal.get_by_test_id("file-entry").all():
+            name = await entry.get_attribute("data-name")
+            kind = await entry.get_attribute("data-kind")
+            assert name is not None and kind is not None
+            files[name] = kind
+        await self._close_modals()
+        return files
+
+    async def job_file(self, job_id: str, path: str) -> ShownFile:
+        folder, _, name = path.rpartition("/")
+        modal = await self._open_job_files(job_id, folder)
+        await modal.locator(f"[data-testid=file-entry][data-name='{name}']").click()
+        preview = modal.get_by_test_id("file-preview")
+        await preview.wait_for()
+        kind = await preview.get_attribute("data-kind")
+        content = preview.get_by_test_id("file-content")
+        if kind in ("image", "none"):
+            text = None
+            if kind == "image":
+                await self.page.wait_for_function(
+                    "img => img.complete && img.naturalWidth > 0",
+                    arg=await content.locator("img").element_handle(),
+                )
+        else:
+            await preview.locator(
+                "[data-testid=file-content][data-loaded=true]"
+            ).wait_for()
+            text = await content.inner_text()
+        mime = await preview.get_attribute("data-mime")
+        await self._close_modals()
+        return ShownFile(mime or None, text, kind)
 
     async def job_path(self, job_id: str) -> str:
         await self._close_modals()

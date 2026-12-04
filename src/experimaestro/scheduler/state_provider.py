@@ -30,13 +30,13 @@ from collections.abc import Callable, Collection, Hashable, Mapping
 if TYPE_CHECKING:
     from experimaestro.carbon.base import CarbonAggregateData
     from experimaestro.logs.source import LocalLogSource
-    from experimaestro.scheduler.state_status import (
-        ExperimentEventBase,
-        ServiceAddedEvent,
-        ServiceEventBase,
-        ServiceStateChangedEvent,
-        WarningEvent,
-    )
+from experimaestro.scheduler.state_status import (
+    ExperimentEventBase,
+    ServiceAddedEvent,
+    ServiceEventBase,
+    ServiceStateChangedEvent,
+    WarningEvent,
+)
 
 from experimaestro.scheduler.interfaces import (
     TagValue,
@@ -67,6 +67,8 @@ from experimaestro.scheduler.provider_api import (  # noqa: F401 (re-exported)
     StateListener,
 )
 from experimaestro.scheduler.state_status import EventBase
+from experimaestro.utils import files
+from experimaestro.utils.files import FileEntry, FileRange
 
 logger = logging.getLogger("xpm.state")
 
@@ -477,6 +479,14 @@ class StateProvider(Derived):
         from experimaestro.utils.disk_usage import folder_size
 
         return folder_size(Path(path))
+
+    def list_dir(self, path: Path) -> list[FileEntry]:
+        return files.list_dir(Path(path))
+
+    def read_file_range(
+        self, path: Path, offset: int = 0, length: int = files.MAX_RANGE
+    ) -> FileRange:
+        return files.read_file_range(Path(path), offset, length)
 
     def get_carbon_totals(
         self, groups: Mapping[str, Collection[str]]

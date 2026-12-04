@@ -197,6 +197,44 @@ def test_ssh_sync_through_workspace_link(remote_workspace, fake_ssh, tmp_path):
         provider.disconnect()
 
 
+async def test_ssh_file_copied(ssh_provider, remote_workspace, monkeypatch):
+    """A whole file of a job is copied with rsync, not read through the
+    connection: it is sent whole, whatever its size"""
+    from experimaestro.webui.routes import files as files_routes
+
+    alice = remote_workspace.jobs["alice"]
+    job = ssh_provider.get_job(f"{Greet.__module__}.greet", alice)
+    remote_file = (
+        remote_workspace.path
+        / job.path.relative_to(ssh_provider.local_cache_dir)
+        / "weights.bin"
+    )
+    remote_file.write_bytes(bytes(range(256)) * 100)
+    read = []
+    read_file_range = ssh_provider.read_file_range
+    monkeypatch.setattr(
+        ssh_provider,
+        "read_file_range",
+        lambda *args: read.append(args) or read_file_range(*args),
+    )
+    monkeypatch.setattr(files_routes, "MAX_FILE_SIZE", 10)
+    try:
+        async with DRIVERS["web"](ssh_provider) as ui:
+            await ui.open_experiment("greetings")
+            response = ui.client.get(
+                f"/api/jobs/{job.task_id}/{alice}/file",
+                params={"path": "weights.bin", "download": 1},
+            )
+        assert response.status_code == 200
+        assert response.content == remote_file.read_bytes()
+        assert response.headers["x-file-size"] == str(25600)
+        assert (job.path / "weights.bin").read_bytes() == remote_file.read_bytes()
+        # Only its size and type were asked through the connection
+        assert [length for (_, _, length) in read] == [0]
+    finally:
+        remote_file.unlink()
+
+
 def pipe_client(workspace: Path, **kwargs) -> RemoteStateProviderClient:
     """A client of a server running in this process (no SSH)"""
     server_provider = WorkspaceStateProvider(workspace, no_cleanup=True)
@@ -723,6 +761,8 @@ def _sample_calls(provider: StateProvider) -> dict[str, tuple]:
         "delete_experiment": ("greetings", False, False),
         "cleanup_orphan_partials": (False,),
         "get_folder_size": (alice.path,),
+        "list_dir": (alice.path,),
+        "read_file_range": (alice.path / "greet.out", 2, 10),
     }
 
 

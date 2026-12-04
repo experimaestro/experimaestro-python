@@ -49,8 +49,8 @@ class Notification:
 LOG_EXTENSIONS = {"stdout": ".out", "stderr": ".err"}
 
 
-def log_file(provider: "StateProvider", task_id: str, job_id: str, stream: str) -> Path:
-    """Log file of a job stream, where the job writes it (for a remote
+def job_folder(provider: "StateProvider", task_id: str, job_id: str) -> Path:
+    """Folder of a job, where the job writes its files (for a remote
     provider, in the workspace of its server)"""
     from experimaestro.scheduler.remote.client import RemoteStateProviderClient
     from experimaestro.scheduler.remote.transport import PipeTransport
@@ -60,7 +60,16 @@ def log_file(provider: "StateProvider", task_id: str, job_id: str, stream: str) 
         provider = provider.transport.provider
     job = provider.get_job(task_id, job_id)
     assert job is not None and job.path is not None
-    return job.path / f"{task_id.rsplit('.', 1)[-1]}{LOG_EXTENSIONS[stream]}"
+    return Path(job.path)
+
+
+def log_file(provider: "StateProvider", task_id: str, job_id: str, stream: str) -> Path:
+    """Log file of a job stream, where the job writes it (for a remote
+    provider, in the workspace of its server)"""
+    scriptname = task_id.rsplit(".", 1)[-1]
+    return job_folder(provider, task_id, job_id) / (
+        f"{scriptname}{LOG_EXTENSIONS[stream]}"
+    )
 
 
 def server_path(provider: "StateProvider", path: Path) -> Path:
@@ -124,6 +133,20 @@ class ActionRun:
     warning: str | None
     #: Severity of the outcome notification (None: not run, as cancelled)
     severity: str | None
+
+
+@dataclass
+class ShownFile:
+    """A file of a job folder, as shown by its preview"""
+
+    #: Type of the file (None when unknown)
+    mime: str | None
+    #: Text shown (None when not shown as text, e.g. an image)
+    text: str | None
+    #: How the file is shown (``image``, ``json``, ``jsonl``, ``csv``,
+    #: ``tsv``, ``text``, ``none``); None when the interface does not render
+    #: it (the web protocol)
+    kind: str | None = None
 
 
 class UIDriver(Protocol):
@@ -262,6 +285,15 @@ class UIDriver(Protocol):
 
     async def job_path(self, job_id: str) -> str:
         """Folder of a job, as shown in its detail view"""
+        ...
+
+    async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
+        """Files of a folder of a job (relative to the job folder), in the
+        order they are shown: name -> ``dir`` or ``file``"""
+        ...
+
+    async def job_file(self, job_id: str, path: str) -> ShownFile:
+        """Preview of a file of a job (path relative to the job folder)"""
         ...
 
     async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
