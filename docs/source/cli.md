@@ -104,7 +104,11 @@ The general command to launch experiments is:
 
 ```bash
 experimaestro run [OPTIONS] YAML_FILE [ARGS]
+experimaestro run [OPTIONS] MODULE:NAME      # a definition of a plan module
+experimaestro run MODULE                     # lists the definitions of a plan module
 ```
+
+See [Patches and plans](experiments/patches.md) for plan modules.
 
 ### run Options
 
@@ -119,12 +123,14 @@ experimaestro run [OPTIONS] YAML_FILE [ARGS]
 | `--host HOST` | Server hostname (for remote job access) |
 | `--pre-yaml FILE` | Load YAML file before the main one (can be repeated) |
 | `--post-yaml FILE` | Load YAML file after the main one (can be repeated) |
-| `-c KEY=VALUE` | Override configuration values |
+| `-c KEY=VALUE` | Override configuration values (with a plan: a last patch, refused on a field the plan varies) |
 | `--file PATH` | Python file containing the `run` function |
 | `--module-name NAME` | Python module containing the `run` function |
 | `--env KEY VALUE` | Set environment variable (can be repeated) |
 | `--xpm-config-dir PATH` | Custom experimaestro config directory |
-| `--show` | Print merged configuration and exit |
+| `--show` | Print merged configuration and exit (with a plan: the shared fields, then each patch) |
+| `--list-patches` | Print the patches of the plan and their ids, and exit |
+| `--patch ID` | Run only this patch of the plan (can be repeated) |
 | `--debug` | Enable debug logging |
 
 ### Run Modes

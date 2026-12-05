@@ -101,6 +101,7 @@ experiments/config
 experiments/task
 experiments/plan
 experiments/grid_search
+experiments/patches
 experiments
 experiments/cli-runner
 experiments/actions

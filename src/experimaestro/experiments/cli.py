@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+import attr
 import click
 from rich_click import RichCommand
 import yaml
@@ -145,9 +146,217 @@ class SpecificationLoader:
                 self.python_path.add((yaml_file.parent / path).resolve())
 
 
+def run_pre_experiment(pre_experiment: str | None):
+    """Executes the pre-experiment script (a file path or a module name)"""
+    if pre_experiment:
+        pre_exp_path = Path(pre_experiment)
+        if pre_exp_path.exists():
+            # It's a file path
+            logger.info("Executing pre-experiment script: %s", pre_exp_path)
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "pre_experiment", str(pre_exp_path.absolute())
+                )
+                pre_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pre_mod)
+            except Exception as e:
+                raise click.ClickException(
+                    f"Failed to execute pre-experiment script '{pre_exp_path}': {e}"
+                )
+        else:
+            # Try to import as a module name
+            logger.info("Importing pre-experiment module: %s", pre_experiment)
+            try:
+                importlib.import_module(pre_experiment)
+            except ModuleNotFoundError as e:
+                raise click.ClickException(
+                    f"Pre-experiment '{pre_experiment}' not found as file or module: {e}"
+                )
+            except Exception as e:
+                raise click.ClickException(
+                    f"Failed to import pre-experiment module '{pre_experiment}': {e}"
+                )
+
+
+@attr.define(kw_only=True)
+class LoadedExperiment:
+    """An experiment loaded from a YAML file or a plan module"""
+
+    #: The run function (None for a definition not prepared yet)
+    helper: "ExperimentHelper | None" = None
+    #: The specification given to the run function
+    spec: Any = None
+    #: The experiment's metadata (id, tags, ...): the specification of a
+    #: YAML file, or built from the definition
+    metadata: ExperimentSpecification | None = None
+    #: A definition (plan modules, and YAML files of a study)
+    definition: Any = None
+    #: True if the definition comes from a YAML file
+    from_yaml: bool = True
+    python_path: list[Path] = attr.Factory(list)
+    module: Any = None
+    xp_file: Path | None = None
+
+
+def load_yaml_experiment(  # noqa: C901
+    yaml_file: str,
+    pre_yaml: list[str],
+    post_yaml: list[str],
+    extra_conf: list[str],
+    module_name: str | None,
+    xp_file: Path | None,
+    show: bool,
+) -> "LoadedExperiment":
+    """Loads an experiment from its YAML file(s)"""
+    # --- Loads the YAML
+    conf_loader = SpecificationLoader()
+    for y in pre_yaml:
+        conf_loader.load(Path(y))
+    conf_loader.load(Path(yaml_file))
+    for y in post_yaml:
+        conf_loader.load(Path(y))
+
+    # --- Merge the YAMLs
+    configuration = {}
+    for yaml_dict in conf_loader.yamls:
+        deep_merge(configuration, yaml_dict)
+
+    if extra_conf:
+        deep_merge(configuration, from_dotlist(extra_conf))
+
+    # --- Get the XP file
+    python_path = list(conf_loader.python_path)
+    if module_name is None:
+        module_name = configuration.get("module", None)
+
+    if xp_file is None:
+        xp_file = configuration.get("file", None)
+        if xp_file:
+            assert not module_name, (
+                "Module name and experiment file are mutually exclusive options"
+            )
+            xp_file = Path(xp_file)
+            if not python_path:
+                python_path.append(xp_file.parent.absolute())
+            logger.info("Using python path: %s", ", ".join(str(s) for s in python_path))
+
+    assert module_name or xp_file, (
+        "Either the module name or experiment file should be given"
+    )
+
+    # --- Set some options
+
+    # --- Finds the "run" function
+
+    # Modifies the Python path
+    for path in python_path:
+        sys.path.append(str(path))
+
+    # --- Execute pre-experiment script if specified (file path or module name)
+    run_pre_experiment(configuration.get("pre_experiment", None))
+
+    # --- Adds automatically the experiment module if not found
+    if module_name and conf_loader.yaml_module_file:
+        try:
+            importlib.import_module(module_name)
+        except ModuleNotFoundError:
+            # Try to setup a path
+            path = conf_loader.yaml_module_file.resolve()
+            for _ in range(len(module_name.split("."))):
+                path = path.parent
+
+            logger.info("Appending %s to python path", path)
+            sys.path.append(str(path))
+            python_path.append(path)
+
+    if xp_file:
+        if not xp_file.exists() and xp_file.suffix != ".py":
+            xp_file = xp_file.with_suffix(".py")
+        xp_file: Path = Path(yaml_file).parent / xp_file
+        module_name = xp_file.with_suffix("").name
+        spec = importlib.util.spec_from_file_location(
+            module_name, str(xp_file.absolute())
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    else:
+        # Module
+        try:
+            mod = importlib.import_module(module_name)
+        except ModuleNotFoundError as e:
+            logger.error("Module not found: %s with python path %s", e, sys.path)
+            raise
+
+    helper = getattr(mod, "run", None)
+
+    # --- ... and runs it
+    if helper is None:
+        raise click.ClickException(
+            f"Could not find run function in {xp_file if xp_file else module_name}"
+        )
+
+    from experimaestro.experiments.plan.definition import is_study
+
+    if is_study(helper):
+        # A study: the YAML file gives its plan
+        from experimaestro.experiments.plan.runner import yaml_definition
+
+        if show:
+            print(json.dumps(configuration))  # noqa: T201
+            sys.exit(0)
+        return LoadedExperiment(
+            definition=yaml_definition(helper, configuration),
+            python_path=python_path,
+            module=mod,
+            xp_file=xp_file,
+        )
+
+    if not isinstance(helper, ExperimentHelper):
+        helper = ExperimentHelper(helper)
+
+    parameters = inspect.signature(helper.callable).parameters
+    list_parameters = list(parameters.values())
+    if len(list_parameters) != 2:
+        raise click.ClickException(
+            f"run in {xp_file if xp_file else module_name} function should only "
+            f"have two arguments (got {len(list_parameters)}), "
+        )
+
+    schema = list_parameters[1].annotation
+    if isinstance(schema, str):
+        # Get the schema from the module
+        schema = getattr(mod.__dict__, schema, None)
+        assert schema is not None, (
+            f"Could not find schema {list_parameters[1].annotation} "
+            f"in module {module_name}"
+        )
+
+    if show:
+        print(json.dumps(configuration))  # noqa: T201
+        sys.exit(0)
+
+    # Move to an object container
+    try:
+        xp_spec: ExperimentSpecification = validate_attrs(schema, configuration)
+    except Exception as e:
+        cprint(f"Error in the experiment specification:\n\n{e}", "red", file=sys.stderr)
+        raise click.ClickException("Error in the experiment specification")
+
+    return LoadedExperiment(
+        helper=helper,
+        spec=xp_spec,
+        metadata=xp_spec,
+        python_path=python_path,
+        module=mod,
+        xp_file=xp_file,
+    )
+
+
 @click.option("--debug", is_flag=True, help="Print debug information")
 @click.option(
-    "--show", is_flag=True, help="Print the merged experiment specification and exit"
+    "--show",
+    is_flag=True,
+    help="Print the merged experiment specification (with a plan: the shared fields and the patches) and exit",
 )
 @click.option(
     "--watcher",
@@ -246,7 +455,26 @@ class SpecificationLoader:
     default=None,
     help="Working environment",
 )
-@click.option("--conf", "-c", "extra_conf", type=str, multiple=True)
+@click.option(
+    "--conf",
+    "-c",
+    "extra_conf",
+    type=str,
+    multiple=True,
+    help="Sets a field (path=value); with a plan, a last patch",
+)
+@click.option(
+    "--list-patches",
+    is_flag=True,
+    help="Prints the patches of the plan and their ids, without running",
+)
+@click.option(
+    "--patch",
+    "patch_ids",
+    type=str,
+    multiple=True,
+    help="Runs only this patch of the plan (an id given by --list-patches)",
+)
 @click.option(
     "--pre-yaml", type=str, multiple=True, help="Add YAML file after the main one"
 )
@@ -254,7 +482,7 @@ class SpecificationLoader:
     "--post-yaml", type=str, multiple=True, help="Add YAML file before the main one"
 )
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
-@click.argument("yaml_file", metavar="YAML file", type=str)
+@click.argument("yaml_file", metavar="YAML_FILE|MODULE[:NAME,...]", type=str)
 @click.command(cls=RichCommand)
 def experiments_cli(  # noqa: C901
     yaml_file: str,
@@ -278,6 +506,8 @@ def experiments_cli(  # noqa: C901
     module_name: str | None,
     args: list[str],
     show: bool,
+    list_patches: bool,
+    patch_ids: list[str],
     watcher: str,
     polling_interval: float,
     debug: bool,
@@ -313,162 +543,54 @@ def experiments_cli(  # noqa: C901
             stacklevel=2,
         )
 
-    # --- Loads the YAML
-    conf_loader = SpecificationLoader()
-    for y in pre_yaml:
-        conf_loader.load(Path(y))
-    conf_loader.load(Path(yaml_file))
-    for y in post_yaml:
-        conf_loader.load(Path(y))
-
-    # --- Merge the YAMLs
-    configuration = {}
-    for yaml_dict in conf_loader.yamls:
-        deep_merge(configuration, yaml_dict)
-
-    if extra_conf:
-        deep_merge(configuration, from_dotlist(extra_conf))
-
-    # --- Get the XP file
-    python_path = list(conf_loader.python_path)
-    if module_name is None:
-        module_name = configuration.get("module", None)
-
-    if xp_file is None:
-        xp_file = configuration.get("file", None)
-        if xp_file:
-            assert not module_name, (
-                "Module name and experiment file are mutually exclusive options"
-            )
-            xp_file = Path(xp_file)
-            if not python_path:
-                python_path.append(xp_file.parent.absolute())
-            logger.info("Using python path: %s", ", ".join(str(s) for s in python_path))
-
-    assert module_name or xp_file, (
-        "Either the module name or experiment file should be given"
-    )
-
-    # --- Set some options
-
     if xpm_config_dir is not None:
         assert xpm_config_dir.is_dir()
         LauncherRegistry.set_config_dir(xpm_config_dir)
 
-    # --- Finds the "run" function
+    # --- Loads the experiment: a plan module (module:name) or a YAML file
+    from experimaestro.experiments.plan.runner import PlanOptions, plan_target
 
-    # Modifies the Python path
-    for path in python_path:
-        sys.path.append(str(path))
+    plan_options = PlanOptions(
+        list_patches=list_patches,
+        patches=list(patch_ids),
+        show=show,
+        extra_conf=list(extra_conf),
+        argv=list(sys.argv),
+    )
+    if (target := plan_target(yaml_file)) is not None:
+        if pre_yaml or post_yaml or module_name or xp_file:
+            raise click.UsageError(
+                "--pre-yaml, --post-yaml, --module-name and --file are only"
+                " valid with a YAML file"
+            )
+        from experimaestro.experiments.plan.runner import load_definitions
 
-    # --- Execute pre-experiment script if specified (file path or module name)
-    pre_experiment = configuration.get("pre_experiment", None)
-    if pre_experiment:
-        pre_exp_path = Path(pre_experiment)
-        if pre_exp_path.exists():
-            # It's a file path
-            logger.info("Executing pre-experiment script: %s", pre_exp_path)
-            try:
-                spec = importlib.util.spec_from_file_location(
-                    "pre_experiment", str(pre_exp_path.absolute())
-                )
-                pre_mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(pre_mod)
-            except Exception as e:
-                raise click.ClickException(
-                    f"Failed to execute pre-experiment script '{pre_exp_path}': {e}"
-                )
-        else:
-            # Try to import as a module name
-            logger.info("Importing pre-experiment module: %s", pre_experiment)
-            try:
-                importlib.import_module(pre_experiment)
-            except ModuleNotFoundError as e:
-                raise click.ClickException(
-                    f"Pre-experiment '{pre_experiment}' not found as file or module: {e}"
-                )
-            except Exception as e:
-                raise click.ClickException(
-                    f"Failed to import pre-experiment module '{pre_experiment}': {e}"
-                )
-
-    # --- Adds automatically the experiment module if not found
-    if module_name and conf_loader.yaml_module_file:
-        try:
-            importlib.import_module(module_name)
-        except ModuleNotFoundError:
-            # Try to setup a path
-            path = conf_loader.yaml_module_file.resolve()
-            for _ in range(len(module_name.split("."))):
-                path = path.parent
-
-            logger.info("Appending %s to python path", path)
-            sys.path.append(str(path))
-            python_path.append(path)
-
-    if xp_file:
-        if not xp_file.exists() and xp_file.suffix != ".py":
-            xp_file = xp_file.with_suffix(".py")
-        xp_file: Path = Path(yaml_file).parent / xp_file
-        module_name = xp_file.with_suffix("").name
-        spec = importlib.util.spec_from_file_location(
-            module_name, str(xp_file.absolute())
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        loaded = load_definitions(target)
     else:
-        # Module
-        try:
-            mod = importlib.import_module(module_name)
-        except ModuleNotFoundError as e:
-            logger.error("Module not found: %s with python path %s", e, sys.path)
-            raise
-
-    helper = getattr(mod, "run", None)
-
-    # --- ... and runs it
-    if helper is None:
-        raise click.ClickException(
-            f"Could not find run function in {xp_file if xp_file else module_name}"
+        loaded = load_yaml_experiment(
+            yaml_file, pre_yaml, post_yaml, extra_conf, module_name, xp_file, show
         )
+        if loaded.definition is None and (list_patches or patch_ids):
+            raise click.UsageError(
+                "--list-patches and --patch need a plan: a plan module, or a"
+                " YAML file whose experiment is a Study"
+            )
+    if loaded.definition is not None:
+        from experimaestro.experiments.plan.runner import prepare_definition
 
-    if not isinstance(helper, ExperimentHelper):
-        helper = ExperimentHelper(helper)
-
-    parameters = inspect.signature(helper.callable).parameters
-    list_parameters = list(parameters.values())
-    if len(list_parameters) != 2:
-        raise click.ClickException(
-            f"run in {xp_file if xp_file else module_name} function should only "
-            f"have two arguments (got {len(list_parameters)}), "
-        )
-
-    schema = list_parameters[1].annotation
-    if isinstance(schema, str):
-        # Get the schema from the module
-        schema = getattr(mod.__dict__, schema, None)
-        assert schema is not None, (
-            f"Could not find schema {list_parameters[1].annotation} "
-            f"in module {module_name}"
-        )
-
-    if show:
-        print(json.dumps(configuration))  # noqa: T201
-        sys.exit(0)
-
-    # Move to an object container
-    try:
-        xp_spec: ExperimentSpecification = validate_attrs(schema, configuration)
-    except Exception as e:
-        cprint(f"Error in the experiment specification:\n\n{e}", "red", file=sys.stderr)
-        raise click.ClickException("Error in the experiment specification")
+        # YAML file: -c was merged in the configuration
+        if loaded.from_yaml:
+            plan_options.extra_conf = []
+        loaded = prepare_definition(loaded, plan_options)
+    helper, xp_spec, xp_meta = loaded.helper, loaded.spec, loaded.metadata
+    python_path, mod, xp_file = loaded.python_path, loaded.module, loaded.xp_file
 
     # --- Sets up the experiment ID
-    if xp_spec.add_timestamp:
+    if xp_meta.add_timestamp:
         timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
-        experiment_id = f"""{xp_spec.id}-{timestamp}"""
+        experiment_id = f"""{xp_meta.id}-{timestamp}"""
     else:
-        experiment_id = xp_spec.id
+        experiment_id = xp_meta.id
 
     # Define the workspace (may auto-select based on experiment_id triggers);
     # defaults to the one given to the root command (`experimaestro -w ID run`)
@@ -516,9 +638,9 @@ def experiments_cli(  # noqa: C901
                 run_mode=run_mode,
                 register_signals=register_signals,
                 project_paths=project_paths,
-                dirty_git=xp_spec.dirty_git,
+                dirty_git=xp_meta.dirty_git,
                 no_db=no_db,
-                tags=xp_spec.tags,
+                tags=xp_meta.tags,
             ) as xp:
                 if xp_holder is not None:
                     xp_holder["xp"] = xp
@@ -669,7 +791,7 @@ def experiments_cli(  # noqa: C901
                     run_mode=run_mode,
                     register_signals=False,  # TUI handles signals
                     project_paths=project_paths,
-                    dirty_git=xp_spec.dirty_git,
+                    dirty_git=xp_meta.dirty_git,
                     no_db=no_db,
                 ) as xp:
                     xp_holder["xp"] = xp

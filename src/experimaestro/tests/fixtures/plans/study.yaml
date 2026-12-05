@@ -1,0 +1,8 @@
+id: yaml-study
+module: plans_yaml_fixture
+model:
+  layers: [2, 4]
+grid_search:
+  config_dicts:
+    - {lr: 0.01}
+    - {lr: 0.001, decay: 0.1}
