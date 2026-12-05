@@ -109,8 +109,19 @@ grid_search:
     - {model: "bert-large-uncased",  batch_size: 16, lr: 1e-5 }
 ```
 
-> [!IMPORTANT]
-> All dictionaries in `config_dicts` must define the exact same set of keys. If any dictionary has missing or extra keys, an error will be raised.
+Dictionaries may set different keys: a key missing from a dictionary keeps the
+value of the base specification (and is tagged with it when another dictionary
+changes it). Only what changes from the base needs to be written:
+
+```yaml
+grid_search:
+  config_dicts:
+    - {lr: 2e-5}
+    - {lr: 1e-5, batch_size: 16}   # batch_size: the base value in the first one
+```
+
+For larger studies, see [Patches and plans](patches.md): plans written in
+Python, with typed paths and composable patches.
 
 You can also combine `config_dicts` with independent grid search parameters (defined inline or in `grid_search`). Experimaestro will compute the Cartesian product of the coupled parameter sets and the independent grid parameters:
 

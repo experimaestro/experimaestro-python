@@ -159,38 +159,33 @@ def test_config_dicts_basic():
     assert tags[1] == {"lr": 0.001, "batch_size": 64}
 
 
-def test_config_dicts_key_mismatch_error():
-    import pytest
+def test_config_dicts_different_keys():
 
     spec = MySpec(id="test", lr=0.1, batch_size=32)
     spec.lr = GenericParams.from_any(spec.lr)
     spec.batch_size = GenericParams.from_any(spec.batch_size)
 
-    # Missing key
+    # A key missing from an entry keeps the base value
     spec.grid_search = {
         "config_dicts": [
             {"lr": 0.01, "batch_size": 16},
             {"lr": 0.001},
         ]
     }
-    with pytest.raises(
-        ValueError,
-        match=r"All dictionaries in 'config_dicts' must have identical keys.*missing keys: \['batch_size'\]",
-    ):
-        generate_grid(spec)
+    specs, tags = generate_grid(spec)
+    assert [(s.lr, s.batch_size) for s in specs] == [(0.01, 16), (0.001, 32)]
+    assert tags == [{"lr": 0.01, "batch_size": 16}, {"lr": 0.001, "batch_size": 32}]
 
-    # Extra key
+    # A key set to the base value everywhere is not a tag
     spec.grid_search = {
         "config_dicts": [
             {"lr": 0.01},
-            {"lr": 0.001, "batch_size": 16},
+            {"lr": 0.001, "batch_size": 32},
         ]
     }
-    with pytest.raises(
-        ValueError,
-        match=r"All dictionaries in 'config_dicts' must have identical keys.*extra keys: \['batch_size'\]",
-    ):
-        generate_grid(spec)
+    specs, tags = generate_grid(spec)
+    assert [(s.lr, s.batch_size) for s in specs] == [(0.01, 32), (0.001, 32)]
+    assert tags == [{"lr": 0.01}, {"lr": 0.001}]
 
 
 def test_config_dicts_invalid_structure_error():
