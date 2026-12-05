@@ -41,6 +41,12 @@ EXTENSION_TYPES = {
     ".md": "text/markdown",
 }
 
+#: Other names of the types (given by some versions of the ``file`` command)
+TYPE_ALIASES = {
+    "application/x-ndjson": "application/jsonl",
+    "application/ndjson": "application/jsonl",
+}
+
 #: Types too generic to be kept when the name tells more (e.g. ``text/plain``
 #: for a CSV file)
 GENERIC_TYPES = {
@@ -100,7 +106,8 @@ def _run_file(folder: Path, names: list[str]) -> dict[str, str]:
         # universal binary) have no \0
         name, sep, rest = line.partition("\0")
         if sep:
-            detected[name] = rest.removeprefix(":").strip()
+            mime = rest.removeprefix(":").strip()
+            detected[name] = TYPE_ALIASES.get(mime, mime)
     return detected
 
 
