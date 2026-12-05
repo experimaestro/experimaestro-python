@@ -28,6 +28,7 @@ from .drivers import (
     JobDetail,
     Notification,
     OrphanRow,
+    ShownFile,
     append,
     log_file,
 )
@@ -389,6 +390,32 @@ class WebDriver:
     async def job_path(self, job_id: str) -> str:
         await self._request("job.details", jobId=job_id, taskId=self._task_id(job_id))
         return self.jobs[job_id]["locator"]
+
+    async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
+        response = self.client.get(
+            f"/api/jobs/{self._task_id(job_id)}/{job_id}/files",
+            params={"path": folder},
+        )
+        response.raise_for_status()
+        return {entry["name"]: entry["kind"] for entry in response.json()}
+
+    async def job_file(self, job_id: str, path: str) -> ShownFile:
+        response = self.file_response(job_id, path)
+        response.raise_for_status()
+        mime = response.headers["content-type"].split(";")[0].strip()
+        try:
+            text = response.content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        return ShownFile(None if mime == "application/octet-stream" else mime, text)
+
+    def file_response(self, job_id: str, path: str, **params):
+        """Answer of the server to the request of a file of a job (as the
+        React client sends it to preview the file)"""
+        return self.client.get(
+            f"/api/jobs/{self._task_id(job_id)}/{job_id}/file",
+            params={"path": path, "length": 1024 * 1024, **params},
+        )
 
     async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
         raise NotImplementedError("copying is done by the browser client")

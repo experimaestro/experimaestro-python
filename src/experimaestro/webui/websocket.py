@@ -36,7 +36,6 @@ from experimaestro.scheduler.state_status import ConnectionStateEvent, EventBase
 from experimaestro.scheduler.base import Scheduler, Job
 from experimaestro.scheduler.jobs import JobDependency
 from experimaestro.scheduler.interfaces import BaseJob, BaseExperiment, BaseService
-from experimaestro.utils.disk_usage import folder_size
 
 logger = logging.getLogger("xpm.webui.websocket")
 
@@ -403,12 +402,13 @@ def serialize_run(
 
 
 def serialize_orphan_job(
-    job: BaseJob, is_stray: bool, provider: StateProvider | None = None
+    job: BaseJob, is_stray: bool, provider: StateProvider
 ) -> dict[str, Any]:
-    """Serialize an orphan/stray job with its on-disk size."""
+    """Serialize an orphan/stray job with its on-disk size (computed where
+    the workspace is)."""
     payload = serialize_job(job, provider=provider)
     payload["isStray"] = is_stray
-    payload["sizeBytes"] = folder_size(job.path) if job.path else 0
+    payload["sizeBytes"] = provider.get_folder_size(job.path) if job.path else 0
     return payload
 
 

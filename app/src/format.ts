@@ -67,3 +67,15 @@ export function formatCO2(kg?: number | null): string {
   if (kg < 1) return `${(kg * 1000).toFixed(1)} g`;
   return `${kg.toFixed(2)} kg`;
 }
+
+export function formatBytes(n: number): string {
+  if (!n) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}

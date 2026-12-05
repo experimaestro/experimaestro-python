@@ -15,7 +15,7 @@ from textual.binding import Binding
 from experimaestro.scheduler.state_provider import StateProvider
 from experimaestro.scheduler import job_operations
 from experimaestro.tui.utils import get_status_icon, notify_outcome
-from experimaestro.utils.disk_usage import folder_size, format_size
+from experimaestro.utils.disk_usage import format_size
 from experimaestro.tui.dialogs import DeleteConfirmScreen, KillConfirmScreen
 from experimaestro.tui.messages import SizeCalculated
 
@@ -170,7 +170,7 @@ class _JobListPanel(Vertical):
         )
 
     def _calc_size_worker(self, job_id: str, path) -> None:
-        size_bytes = folder_size(path)
+        size_bytes = self.state_provider.get_folder_size(path)
         size_str = format_size(size_bytes)
         self._size_cache[job_id] = size_str
         self._size_bytes_cache[job_id] = size_bytes

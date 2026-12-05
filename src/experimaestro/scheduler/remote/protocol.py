@@ -1,8 +1,8 @@
-"""JSON-RPC 2.0 protocol utilities for SSH-based remote monitoring
+"""JSON-RPC 2.0 protocol utilities for remote monitoring
 
 This module provides JSON-RPC message types, serialization utilities,
-and protocol constants for communication between SSHStateProviderServer
-and SSHStateProviderClient.
+and protocol constants for communication between StateProviderServer
+and RemoteStateProviderClient.
 
 Message format: Newline-delimited JSON (one JSON object per line)
 """
@@ -41,18 +41,28 @@ JSONRPC_VERSION = "2.0"
 
 # Remote monitoring protocol version
 # Increment this when making incompatible changes to the RPC protocol
-# Format: MAJOR.MINOR (e.g., "1.0", "1.1", "2.0")
+# Format: MAJOR.MINOR (e.g., "1.0", "1.1", "3.0"); the client and the server
+# must have the same major version.
 #
 # Adding a method is not an incompatible change: the server lists the methods it
 # handles (``methods`` in the ``get_sync_info`` answer), and the client refuses
 # to call the others (see RemoteMethodNotSupported)
-PROTOCOL_VERSION = "2.0"
+#
+# 3.0: the requests are the remote methods of the state providers (see
+# remote_method.py), encoded from their type hints
+PROTOCOL_VERSION = "3.0"
 
-#: Largest range of a file sent by ``read_file``
-READ_FILE_MAX_SIZE = 1024 * 1024
-#: Size of the start of a file whose hash ``read_file`` sends (to tell a file
-#: rewritten in place)
-READ_FILE_HEAD_SIZE = 4096
+#: The first experimaestro version speaking each major protocol version. When
+#: the major version changes, add the next minor version after the last
+#: release (e.g. 2.13 after 2.12.x): it tells which version to upgrade to.
+PROTOCOL_MIN_VERSIONS = {"3": "2.13"}
+
+
+def protocol_min_version(protocol_version: str) -> str | None:
+    """The first experimaestro version speaking a protocol version (None
+    when not recorded)"""
+    return PROTOCOL_MIN_VERSIONS.get(protocol_version.split(".")[0])
+
 
 # Standard JSON-RPC error codes
 PARSE_ERROR = -32700
@@ -81,72 +91,41 @@ class NotificationMethod(str, Enum):
 
 
 class RPCMethod(str, Enum):
-    """Client-to-server RPC methods"""
+    """Client-to-server requests handled by the server itself (the others are
+    the remote methods of the state providers, see
+    :mod:`~experimaestro.scheduler.remote.remote_method`)"""
 
-    GET_EXPERIMENTS = "get_experiments"
-    GET_EXPERIMENT = "get_experiment"
-    GET_EXPERIMENT_RUNS = "get_experiment_runs"
-    GET_JOBS = "get_jobs"
-    GET_JOB = "get_job"
-    GET_ALL_JOBS = "get_all_jobs"
-    GET_SERVICES = "get_services"
-    GET_TAGS_MAP = "get_tags_map"
-    GET_DEPENDENCIES_MAP = "get_dependencies_map"
-    GET_RUN_OBJECTS = "get_run_objects"
-    KILL_JOB = "kill_job"
-    CLEAN_JOB = "clean_job"
-    DELETE_JOB_SAFELY = "delete_job_safely"
-    DELETE_EXPERIMENT = "delete_experiment"
+    #: The protocol version, the methods handled and the workspace path
+    #: (sent first by the client); kept since protocol 1.0, so that clients
+    #: and servers of different versions tell the user
     GET_SYNC_INFO = "get_sync_info"
-    GET_PROCESS_INFO = "get_process_info"
-    EXECUTE_WARNING_ACTION = "execute_warning_action"
-    GET_UNRESOLVED_WARNINGS = "get_unresolved_warnings"
-    GET_ORPHAN_JOBS = "get_orphan_jobs"
-    GET_STRAY_JOBS = "get_stray_jobs"
+    #: The experiments whose events the client needs
     WATCH = "watch"
-    READ_FILE = "read_file"
-    READ_LOG = "read_log"
-    GET_FAILURE_DETAILS = "get_failure_details"
-    GET_CARBON_TOTALS = "get_carbon_totals"
-
-
-#: Methods handled by the servers that do not list theirs (experimaestro 2.7.0)
-BASE_METHODS = frozenset(
-    {
-        RPCMethod.GET_EXPERIMENTS,
-        RPCMethod.GET_EXPERIMENT,
-        RPCMethod.GET_EXPERIMENT_RUNS,
-        RPCMethod.GET_JOBS,
-        RPCMethod.GET_JOB,
-        RPCMethod.GET_ALL_JOBS,
-        RPCMethod.GET_SERVICES,
-        RPCMethod.GET_TAGS_MAP,
-        RPCMethod.GET_DEPENDENCIES_MAP,
-        RPCMethod.KILL_JOB,
-        RPCMethod.CLEAN_JOB,
-        RPCMethod.DELETE_JOB_SAFELY,
-        RPCMethod.DELETE_EXPERIMENT,
-        RPCMethod.GET_SYNC_INFO,
-        RPCMethod.GET_PROCESS_INFO,
-        RPCMethod.EXECUTE_WARNING_ACTION,
-        RPCMethod.GET_UNRESOLVED_WARNINGS,
-        RPCMethod.GET_ORPHAN_JOBS,
-        RPCMethod.GET_STRAY_JOBS,
-    }
-)
 
 
 class RemoteMethodNotSupported(RuntimeError):
     """The remote experimaestro is too old to handle a method"""
 
-    def __init__(self, method: "RPCMethod", remote_version: str | None):
+    def __init__(self, method: str, remote_version: str | None):
         version = f" ({remote_version})" if remote_version else ""
         super().__init__(
-            f"the remote experimaestro{version} does not support {method.value}:"
-            " update experimaestro on the remote host (or point --remote-xpm to a"
-            " more recent one)"
+            f"The experimaestro of the remote host{version} is too old to handle "
+            f"{method}: upgrade it to the local version"
         )
         self.method = method
+
+
+class RemoteError(RuntimeError):
+    """An error raised by the remote server while handling a request"""
+
+    def __init__(self, message: str, remote_type: str | None = None):
+        super().__init__(message)
+        #: Name of the class of the exception raised on the server
+        self.remote_type = remote_type
+
+
+class JobNotFoundError(LookupError):
+    """A job given to a remote method does not exist on the server"""
 
 
 @dataclass
@@ -320,7 +299,7 @@ def create_notification(method: str | NotificationMethod, params: dict) -> str:
     return notification.to_json()
 
 
-def create_request(method: str | RPCMethod, params: dict, id: int) -> str:
+def create_request(method: str, params: dict, id: int) -> str:
     """Create a JSON-RPC request
 
     Args:
@@ -331,8 +310,6 @@ def create_request(method: str | RPCMethod, params: dict, id: int) -> str:
     Returns:
         JSON string
     """
-    if isinstance(method, RPCMethod):
-        method = method.value
     request = RPCRequest(method=method, params=params, id=id)
     return request.to_json()
 

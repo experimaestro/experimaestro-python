@@ -18,7 +18,6 @@ import pytest
 from experimaestro.tests.utils import wait_for
 from experimaestro.scheduler.remote.protocol import (
     JSONRPC_VERSION,
-    RPCMethod,
     NotificationMethod,
     RPCRequest,
     RPCResponse,
@@ -54,7 +53,7 @@ class TestProtocolMessages:
 
     def test_request_creation(self):
         """Test creating a JSON-RPC request"""
-        req_json = create_request(RPCMethod.GET_EXPERIMENTS, {"since": None}, 1)
+        req_json = create_request("get_experiments", {"since": None}, 1)
         data = json.loads(req_json)
 
         assert data["jsonrpc"] == JSONRPC_VERSION
@@ -525,412 +524,6 @@ class TestServiceStateNotStored:
 # =============================================================================
 
 
-class TestServerRequestHandling:
-    """Test server request handling with mocked state provider"""
-
-    @pytest.fixture
-    def mock_state_provider(self):
-        """Create a mock state provider"""
-        provider = MagicMock()
-        provider.workspace_path = Path("/tmp/workspace")
-        provider.get_experiments.return_value = []
-        provider.get_experiment.return_value = None
-        provider.get_experiment_runs.return_value = []
-        provider.get_jobs.return_value = []
-        provider.get_job.return_value = None
-        provider.get_all_jobs.return_value = []
-        provider.get_services.return_value = []
-        provider.get_last_sync_time.return_value = None
-        return provider
-
-    @pytest.fixture
-    def server_with_mock(self, mock_state_provider, tmp_path):
-        """Create a server with mocked state provider"""
-        from experimaestro.scheduler.remote.server import SSHStateProviderServer
-
-        # Create workspace directory
-        workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        (workspace / ".experimaestro").mkdir()
-
-        server = SSHStateProviderServer(workspace)
-        server._state_provider = mock_state_provider
-        return server
-
-    def test_handle_get_experiments(self, server_with_mock, mock_state_provider):
-        """Test handling get_experiments request"""
-        from experimaestro.scheduler.interfaces import ExperimentStatus
-
-        # New layout: experiments/{exp-id}/{run-id}
-        mock_exp = MockExperiment(
-            workdir=Path("/tmp/experiments/exp1/run1"),
-            run_id="run1",
-            status=ExperimentStatus.RUNNING,
-        )
-        mock_state_provider.get_experiments.return_value = [mock_exp]
-
-        result = server_with_mock._handle_get_experiments({"since": None})
-
-        assert len(result) == 1
-        assert result[0]["experiment_id"] == "exp1"
-        mock_state_provider.get_experiments.assert_called_once_with(
-            since=None, refresh=False
-        )
-
-    def test_handle_get_experiments_summaries(
-        self, server_with_mock, mock_state_provider
-    ):
-        """Without job_infos, experiments are sent with their number of jobs"""
-        from experimaestro.scheduler.interfaces import (
-            ExperimentJobInformation,
-            ExperimentStatus,
-        )
-
-        infos = {
-            job_id: ExperimentJobInformation(job_id=job_id, task_id="pkg.Task")
-            for job_id in ("job1", "job2")
-        }
-        mock_state_provider.get_experiments.return_value = [
-            MockExperiment(
-                workdir=Path("/tmp/experiments/exp1/run1"),
-                run_id="run1",
-                status=ExperimentStatus.DONE,
-                job_infos=infos,
-            )
-        ]
-
-        (full,) = server_with_mock._handle_get_experiments({"since": None})
-        (summary,) = server_with_mock._handle_get_experiments(
-            {"since": None, "job_infos": False}
-        )
-
-        assert set(full["job_infos"]) == {"job1", "job2"}
-        assert "job_infos" not in summary
-        assert summary["total_jobs"] == 2
-
-    def test_handle_get_experiment(self, server_with_mock, mock_state_provider):
-        """Test handling get_experiment request"""
-        from experimaestro.scheduler.interfaces import ExperimentStatus
-
-        # New layout: experiments/{exp-id}/{run-id}
-        mock_exp = MockExperiment(
-            workdir=Path("/tmp/experiments/exp1/run1"),
-            run_id="run1",
-            status=ExperimentStatus.RUNNING,
-        )
-        mock_state_provider.get_experiment.return_value = mock_exp
-
-        result = server_with_mock._handle_get_experiment({"experiment_id": "exp1"})
-
-        assert result["experiment_id"] == "exp1"
-        assert result["run_id"] == "run1"
-        mock_state_provider.get_experiment.assert_called_once_with(
-            "exp1", refresh=False
-        )
-
-    def test_handle_get_experiment_not_found(
-        self, server_with_mock, mock_state_provider
-    ):
-        """Test handling get_experiment when experiment not found"""
-        mock_state_provider.get_experiment.return_value = None
-
-        result = server_with_mock._handle_get_experiment(
-            {"experiment_id": "nonexistent"}
-        )
-
-        assert result is None
-
-    def test_handle_get_experiment_runs(self, server_with_mock, mock_state_provider):
-        """Test handling get_experiment_runs request"""
-        from experimaestro.scheduler.interfaces import ExperimentStatus
-
-        mock_run = MockExperiment(
-            workdir=Path("/tmp/experiments/exp1/run1"),
-            run_id="run1",
-            status=ExperimentStatus.DONE,
-            hostname="server1",
-            started_at=1704067200.0,
-            ended_at=1704070800.0,
-        )
-        mock_state_provider.get_experiment_runs.return_value = [mock_run]
-
-        result = server_with_mock._handle_get_experiment_runs({"experiment_id": "exp1"})
-
-        assert len(result) == 1
-        assert result[0]["run_id"] == "run1"
-        assert result[0]["status"] == "done"
-
-    def test_handle_get_jobs(self, server_with_mock, mock_state_provider):
-        """Test handling get_jobs request"""
-        mock_job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="done",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_state_provider.get_jobs.return_value = [mock_job]
-
-        result = server_with_mock._handle_get_jobs(
-            {
-                "experiment_id": "exp1",
-                "run_id": "run1",
-            }
-        )
-
-        assert len(result) == 1
-        assert result[0]["job_id"] == "job1"
-
-    def test_handle_get_job(self, server_with_mock, mock_state_provider):
-        """Test handling get_job request"""
-        mock_job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="running",
-            starttime=1704067300.0,
-            endtime=None,
-            progress=[],
-            updated_at="2024-01-01T00:00:00",
-        )
-        mock_state_provider.get_job.return_value = mock_job
-
-        result = server_with_mock._handle_get_job(
-            {"task_id": "task.Test", "job_id": "job1"}
-        )
-
-        assert result["job_id"] == "job1"
-        assert result["task_id"] == "task.Test"
-
-    def test_handle_get_job_not_found(self, server_with_mock, mock_state_provider):
-        """Test handling get_job when job not found"""
-        mock_state_provider.get_job.return_value = None
-
-        result = server_with_mock._handle_get_job(
-            {"task_id": "task.Test", "job_id": "nonexistent"}
-        )
-
-        assert result is None
-
-    def test_handle_get_all_jobs(self, server_with_mock, mock_state_provider):
-        """Test handling get_all_jobs request"""
-        mock_job1 = MockJob(
-            identifier="job1",
-            task_id="task.Test1",
-            path=Path("/tmp/jobs/job1"),
-            state="done",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_job2 = MockJob(
-            identifier="job2",
-            task_id="task.Test2",
-            path=Path("/tmp/jobs/job2"),
-            state="running",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_state_provider.get_all_jobs.return_value = [mock_job1, mock_job2]
-
-        result = server_with_mock._handle_get_all_jobs({"state": None, "tags": None})
-
-        assert len(result) == 2
-        assert result[0]["job_id"] == "job1"
-        assert result[1]["job_id"] == "job2"
-
-    def test_handle_get_services(self, server_with_mock, mock_state_provider):
-        """Test handling get_services request"""
-        mock_service = MockService(
-            service_id="svc1",
-            description_text="Test service",
-            state_dict_data={"port": 8080},
-            service_class="mymodule.MyService",
-            experiment_id="exp1",
-            run_id="run1",
-            url="http://localhost:8080",
-        )
-        mock_state_provider.get_services.return_value = [mock_service]
-
-        result = server_with_mock._handle_get_services(
-            {"experiment_id": "exp1", "run_id": "run1"}
-        )
-
-        assert len(result) == 1
-        assert result[0]["service_id"] == "svc1"
-        assert result[0]["description"] == "Test service"
-
-    def test_handle_get_tags_map(self, server_with_mock, mock_state_provider):
-        """Test handling get_tags_map request"""
-        mock_state_provider.get_tags_map.return_value = {
-            "job1": {"model": "bert", "dataset": "squad"},
-            "job2": {"model": "gpt"},
-        }
-
-        result = server_with_mock._handle_get_tags_map(
-            {"experiment_id": "exp1", "run_id": "run1"}
-        )
-
-        assert result["job1"]["model"] == "bert"
-        assert result["job2"]["model"] == "gpt"
-
-    def test_handle_get_tags_map_missing_experiment(self, server_with_mock):
-        """Test get_tags_map raises TypeError when experiment_id missing"""
-        with pytest.raises(TypeError, match="experiment_id is required"):
-            server_with_mock._handle_get_tags_map({"run_id": "run1"})
-
-    def test_handle_get_dependencies_map(self, server_with_mock, mock_state_provider):
-        """Test handling get_dependencies_map request"""
-        mock_state_provider.get_dependencies_map.return_value = {
-            "job2": ["job1"],
-            "job3": ["job1", "job2"],
-        }
-
-        result = server_with_mock._handle_get_dependencies_map(
-            {"experiment_id": "exp1", "run_id": "run1"}
-        )
-
-        assert result["job2"] == ["job1"]
-        assert result["job3"] == ["job1", "job2"]
-
-    def test_handle_get_dependencies_map_missing_experiment(self, server_with_mock):
-        """Test get_dependencies_map raises TypeError when experiment_id missing"""
-        with pytest.raises(TypeError, match="experiment_id is required"):
-            server_with_mock._handle_get_dependencies_map({"run_id": "run1"})
-
-    def test_handle_kill_job(self, server_with_mock, mock_state_provider):
-        """Test handling kill_job request"""
-        mock_job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="running",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_state_provider.get_job.return_value = mock_job
-        mock_state_provider.kill_job.return_value = True
-
-        result = server_with_mock._handle_kill_job(
-            {"task_id": "task.Test", "job_id": "job1"}
-        )
-
-        assert result["success"] is True
-
-    def test_handle_kill_job_not_found(self, server_with_mock, mock_state_provider):
-        """Test handling kill_job when job not found"""
-        mock_state_provider.get_job.return_value = None
-
-        result = server_with_mock._handle_kill_job(
-            {"task_id": "task.Test", "job_id": "nonexistent"}
-        )
-
-        assert result["success"] is False
-        assert "error" in result
-
-    def test_handle_clean_job(self, server_with_mock, mock_state_provider):
-        """Test handling clean_job request"""
-        mock_job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="done",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_state_provider.get_job.return_value = mock_job
-        mock_state_provider.clean_job.return_value = True
-
-        result = server_with_mock._handle_clean_job(
-            {"task_id": "task.Test", "job_id": "job1"}
-        )
-
-        assert result["success"] is True
-
-    def test_handle_clean_job_not_found(self, server_with_mock, mock_state_provider):
-        """Test handling clean_job when job not found"""
-        mock_state_provider.get_job.return_value = None
-
-        result = server_with_mock._handle_clean_job(
-            {"task_id": "task.Test", "job_id": "nonexistent"}
-        )
-
-        assert result["success"] is False
-        assert "error" in result
-
-    def test_handle_get_process_info_returns_metrics(
-        self, server_with_mock, mock_state_provider
-    ):
-        """get_process_info response includes cpu/memory/threads metrics"""
-        from experimaestro.scheduler.state_provider import ProcessInfo
-
-        mock_job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="running",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        mock_state_provider.get_job.return_value = mock_job
-        mock_state_provider.get_process_info.return_value = ProcessInfo(
-            pid=42,
-            type="local",
-            running=True,
-            cpu_percent=12.5,
-            memory_mb=128.0,
-            num_threads=4,
-            detail="running in pilot SLURM job 12",
-        )
-
-        result = server_with_mock._handle_get_process_info(
-            {"task_id": "task.Test", "job_id": "job1"}
-        )
-
-        assert result == {
-            "pid": 42,
-            "type": "local",
-            "running": True,
-            "cpu_percent": 12.5,
-            "memory_mb": 128.0,
-            "num_threads": 4,
-            "detail": "running in pilot SLURM job 12",
-        }
-
-    def test_handle_get_process_info_missing_task_id(self, server_with_mock):
-        """get_process_info raises TypeError when task_id is missing"""
-        with pytest.raises(TypeError, match="task_id and job_id are required"):
-            server_with_mock._handle_get_process_info({"job_id": "job1"})
-
-    def test_handle_get_sync_info(self, server_with_mock):
-        """Test handling get_sync_info request"""
-        result = server_with_mock._handle_get_sync_info({})
-
-        assert "workspace_path" in result
-        assert "last_sync_time" in result
-
-    def test_handle_unknown_method(self, server_with_mock):
-        """Test that unknown methods are not in handlers"""
-        assert "unknown_method" not in server_with_mock._handlers
-
-
-# =============================================================================
-# Client-Server Integration Tests (using pipes)
-# =============================================================================
-
-
 class TestClientServerIntegration:
     """Integration tests using pipes instead of SSH"""
 
@@ -952,7 +545,7 @@ class TestClientServerIntegration:
     def test_request_response_cycle(self):
         """Test a complete request-response cycle"""
         # Simulate server response
-        request = create_request(RPCMethod.GET_EXPERIMENTS, {"since": None}, 1)
+        request = create_request("get_experiments", {"since": None}, 1)
         response = create_success_response(1, [])
 
         # Parse request
@@ -1213,119 +806,6 @@ class TestClientDataConversion:
         assert job.path == Path("/other/path/job123")
 
 
-class TestClientRPCParams:
-    """Verify the client serializes the parameters expected by the server"""
-
-    @pytest.fixture
-    def client(self, tmp_path):
-        from experimaestro.scheduler.remote.client import SSHStateProviderClient
-
-        client = SSHStateProviderClient(
-            host="testhost",
-            remote_workspace="/remote/workspace",
-        )
-        client._temp_dir = str(tmp_path)
-        client.local_cache_dir = tmp_path
-        client.workspace_path = tmp_path
-        return client
-
-    @pytest.fixture
-    def running_job(self):
-        job = MockJob(
-            identifier="job1",
-            task_id="task.Test",
-            path=Path("/tmp/jobs/job1"),
-            state="running",
-            starttime=None,
-            endtime=None,
-            progress=[],
-            updated_at="",
-        )
-        return job
-
-    def test_kill_job_includes_task_id(self, client, running_job):
-        """Client must send task_id alongside job_id (issue #219)"""
-        captured = {}
-
-        def fake_call_sync(method, params, timeout=None):
-            captured["method"] = method
-            captured["params"] = params
-            return {"success": True}
-
-        client._call_sync = fake_call_sync
-
-        assert client.kill_job(running_job, perform=True) is True
-        assert captured["method"] == RPCMethod.KILL_JOB
-        assert captured["params"]["task_id"] == "task.Test"
-        assert captured["params"]["job_id"] == "job1"
-
-    def test_clean_job_includes_task_id(self, client, running_job):
-        """Client must send task_id alongside job_id for clean_job (issue #219)"""
-        captured = {}
-
-        def fake_call_sync(method, params, timeout=None):
-            captured["method"] = method
-            captured["params"] = params
-            return {"success": True}
-
-        client._call_sync = fake_call_sync
-
-        assert client.clean_job(running_job, perform=True) is True
-        assert captured["method"] == RPCMethod.CLEAN_JOB
-        assert captured["params"]["task_id"] == "task.Test"
-        assert captured["params"]["job_id"] == "job1"
-
-    def test_get_process_info_includes_task_id_and_metrics(self, client, running_job):
-        """get_process_info sends task_id and surfaces metric fields (issue #219)"""
-        captured = {}
-
-        def fake_call_sync(method, params, timeout=None):
-            captured["method"] = method
-            captured["params"] = params
-            return {
-                "pid": 42,
-                "type": "local",
-                "running": True,
-                "cpu_percent": 12.5,
-                "memory_mb": 128.0,
-                "num_threads": 4,
-            }
-
-        client._call_sync = fake_call_sync
-
-        pinfo = client.get_process_info(running_job)
-        assert captured["method"] == RPCMethod.GET_PROCESS_INFO
-        assert captured["params"]["task_id"] == "task.Test"
-        assert captured["params"]["job_id"] == "job1"
-        assert pinfo is not None
-        assert pinfo.pid == 42
-        assert pinfo.type == "local"
-        assert pinfo.running is True
-        assert pinfo.cpu_percent == 12.5
-        assert pinfo.memory_mb == 128.0
-        assert pinfo.num_threads == 4
-
-    def test_get_process_info_old_server_response(self, client, running_job):
-        """An old server omitting metric fields still yields a valid ProcessInfo"""
-
-        def fake_call_sync(method, params, timeout=None):
-            return {"pid": 42, "type": "slurm", "running": False}
-
-        client._call_sync = fake_call_sync
-
-        pinfo = client.get_process_info(running_job)
-        assert pinfo is not None
-        assert pinfo.pid == 42
-        assert pinfo.cpu_percent is None
-        assert pinfo.memory_mb is None
-        assert pinfo.num_threads is None
-
-
-# =============================================================================
-# Synchronizer Tests
-# =============================================================================
-
-
 class TestRemoteFileSynchronizer:
     """Test file synchronization logic"""
 
@@ -1415,7 +895,7 @@ class TestVersionStripping:
 
     def test_strip_dev_version(self):
         """Test stripping .devN suffix from versions"""
-        from experimaestro.scheduler.remote.client import _strip_dev_version
+        from experimaestro.scheduler.remote.transport import _strip_dev_version
 
         assert _strip_dev_version("2.0.0b3.dev8") == "2.0.0b3"
         assert _strip_dev_version("1.2.3.dev1") == "1.2.3"
@@ -1425,7 +905,7 @@ class TestVersionStripping:
 
     def test_strip_dev_preserves_prerelease(self):
         """Test that pre-release tags are preserved"""
-        from experimaestro.scheduler.remote.client import _strip_dev_version
+        from experimaestro.scheduler.remote.transport import _strip_dev_version
 
         assert _strip_dev_version("1.0.0a1.dev5") == "1.0.0a1"
         assert _strip_dev_version("1.0.0b2.dev3") == "1.0.0b2"
@@ -1727,7 +1207,7 @@ class TestServerEventNotification:
         self, mock_state_provider, tmp_path
     ):
         """Test server converts JobStateChangedEvent to notification"""
-        from experimaestro.scheduler.remote.server import SSHStateProviderServer
+        from experimaestro.scheduler.remote.server import StateProviderServer
         from experimaestro.scheduler.state_status import JobStateChangedEvent
         import io
 
@@ -1737,8 +1217,9 @@ class TestServerEventNotification:
         workspace.mkdir()
         (workspace / ".experimaestro").mkdir()
 
-        server = SSHStateProviderServer(workspace, stdout=stdout)
-        server._state_provider = mock_state_provider
+        server = StateProviderServer(
+            workspace, stdout=stdout, provider=mock_state_provider
+        )
 
         # Create event
         event = JobStateChangedEvent(
@@ -1762,7 +1243,7 @@ class TestServerEventNotification:
 
     def test_server_on_state_event_job_progress(self, mock_state_provider, tmp_path):
         """Test server converts JobProgressEvent to notification"""
-        from experimaestro.scheduler.remote.server import SSHStateProviderServer
+        from experimaestro.scheduler.remote.server import StateProviderServer
         from experimaestro.scheduler.state_status import JobProgressEvent
         import io
 
@@ -1771,8 +1252,9 @@ class TestServerEventNotification:
         workspace.mkdir()
         (workspace / ".experimaestro").mkdir()
 
-        server = SSHStateProviderServer(workspace, stdout=stdout)
-        server._state_provider = mock_state_provider
+        server = StateProviderServer(
+            workspace, stdout=stdout, provider=mock_state_provider
+        )
 
         event = JobProgressEvent(
             job_id="job123",

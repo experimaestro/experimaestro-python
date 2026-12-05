@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from experimaestro.locking import LOCK_MODE_INHERIT, register_workspace_lock_mode
 from experimaestro.utils.atomic import atomic_write_json
 from experimaestro.scheduler.interfaces import (
+    TagValue,
     BaseExperiment,
     BaseJob,
     BaseService,
@@ -1777,7 +1778,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
         run_id: str | None = None,
         task_id: str | None = None,
         state: str | None = None,
-        tags: dict[str, str] | None = None,
+        tags: dict[str, TagValue] | None = None,
         since: datetime | None = None,
         *,
         refresh: bool = False,
@@ -1852,7 +1853,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
     def _fetch_all_jobs(
         self,
         state: str | None = None,
-        tags: dict[str, str] | None = None,
+        tags: dict[str, TagValue] | None = None,
         since: datetime | None = None,
         *,
         refresh: bool = False,

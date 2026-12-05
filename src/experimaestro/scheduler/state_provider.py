@@ -2,7 +2,8 @@
 
 This module provides the abstract StateProvider interface and related data classes.
 The concrete implementations are in workspace_state_provider.py (WorkspaceStateProvider)
-and remote/client.py (SSHStateProviderClient).
+and remote/client.py (RemoteStateProviderClient, whose requests are the
+methods declared with ``@remote``).
 
 Key features:
 - StateProvider ABC: Abstract base class for all state providers
@@ -16,28 +17,29 @@ Note: Event classes are defined in state_status.py (EventBase and subclasses).
 import json
 import logging
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from types import MappingProxyType
 from typing import Any, Optional, TYPE_CHECKING
 from collections.abc import Callable, Collection, Hashable, Mapping
 
 if TYPE_CHECKING:
     from experimaestro.carbon.base import CarbonAggregateData
-    from experimaestro.core.serialization import ExperimentInfo
-    from experimaestro.logs.source import LogSource
-    from experimaestro.scheduler.state_status import (
-        ExperimentEventBase,
-        ServiceAddedEvent,
-        ServiceEventBase,
-        ServiceStateChangedEvent,
-        WarningEvent,
-    )
+    from experimaestro.logs.source import LocalLogSource
+from experimaestro.scheduler.state_status import (
+    ExperimentEventBase,
+    ServiceAddedEvent,
+    ServiceEventBase,
+    ServiceStateChangedEvent,
+    WarningEvent,
+)
 
 from experimaestro.scheduler.interfaces import (
+    TagValue,
     BaseAction,
     BaseJob,
     BaseExperiment,
@@ -57,44 +59,18 @@ from experimaestro.notifications import (
 )
 from experimaestro.scheduler.execution import ExecutionInfo
 from experimaestro.scheduler.query_cache import MISSING, QueryCache, freeze
-from experimaestro.scheduler.state_status import ConnectionState, EventBase
+from experimaestro.scheduler.remote.codec import WorkspacePath
+from experimaestro.scheduler.remote.remote_method import remote
+from experimaestro.scheduler.provider_api import (  # noqa: F401 (re-exported)
+    Derived,
+    ProcessInfo,
+    StateListener,
+)
+from experimaestro.scheduler.state_status import EventBase
+from experimaestro.utils import files
+from experimaestro.utils.files import FileEntry, FileRange
 
 logger = logging.getLogger("xpm.state")
-
-
-# =============================================================================
-# Process Information
-# =============================================================================
-
-
-@dataclass
-class ProcessInfo:
-    """Information about a running or completed process"""
-
-    pid: int
-    """Process ID"""
-
-    type: str
-    """Process type (e.g., 'local', 'slurm')"""
-
-    running: bool = False
-    """Whether the process is currently running"""
-
-    cpu_percent: float | None = None
-    """CPU usage percentage (if available)"""
-
-    memory_mb: float | None = None
-    """Memory usage in MB (if available)"""
-
-    num_threads: int | None = None
-    """Number of threads (if available)"""
-
-    detail: str | None = None
-    """Details given by the process type (e.g. the pilot running a job)"""
-
-
-# Type alias for listener callbacks (uses EventBase from state_status)
-StateListener = Callable[[EventBase], None]
 
 
 # =============================================================================
@@ -102,24 +78,22 @@ StateListener = Callable[[EventBase], None]
 # =============================================================================
 
 
-class StateProvider(ABC):
-    """Abstract base class for state providers
+class StateProvider(Derived):
+    """Base class of the state providers (see
+    :mod:`~experimaestro.scheduler.provider_api` for their interface)
 
-    Defines the interface that all state providers must implement.
-    This enables both local (WorkspaceStateProvider), remote (SSHStateProviderClient),
-    and live (Scheduler) providers to be used interchangeably.
+    Implements the listeners, the watched experiments, the warning actions and
+    the requests that local providers answer the same way.
 
     Concrete implementations:
 
     - Scheduler: Live in-memory state from running experiments
     - OfflineStateProvider: Base for cached/persistent state (WorkspaceStateProvider,
-      SSHStateProviderClient)
-
-    State listener management is provided by the base class with default implementations.
+      RemoteStateProviderClient)
     """
 
-    #: Whether this provider is connected to a live scheduler
-    is_live: bool = False
+    #: Log sources kept by :meth:`read_log`
+    MAX_LOG_SOURCES = 256
 
     def __init__(self) -> None:
         """Initialize state listener management and warning action cache"""
@@ -133,6 +107,9 @@ class StateProvider(ABC):
         # What each UI watches (see watch); None watches every experiment
         self._watchers: dict[Any, frozenset[str] | None] = {}
         self._watchers_lock = threading.Lock()
+        # Sources of the logs read (see read_log), the last read last
+        self._log_sources: OrderedDict[Path, "LocalLogSource"] = OrderedDict()
+        self._log_sources_lock = threading.Lock()
 
     def watch(self, owner: Any, experiments: set[str] | None) -> None:
         """Declare the experiments whose job events a UI needs
@@ -355,74 +332,6 @@ class StateProvider(ABC):
         with self._warning_actions_lock:
             return list(self._warning_metadata.values())
 
-    @staticmethod
-    def get_resolved_state(
-        job: BaseJob, experiment: BaseExperiment | None
-    ) -> tuple[JobState, JobState | None]:
-        """Resolve display state from experiment and execution states.
-
-        Returns (resolved_state, scheduler_state_or_none).
-        - When there's no conflict: (resolved_state, None)
-        - When there's a conflict: (exec_state, exp_state) — caller shows both icons
-
-        Uses JobState.resolve() for dispatch to subclass-specific logic.
-        """
-        exec_state = job.state
-        exp_state = experiment.get_job_state(job.identifier) if experiment else None
-
-        if exp_state is None:
-            return exec_state, None
-
-        if StateProvider._is_previous_result(job, experiment, exp_state):
-            return exp_state, None
-
-        # The run deleted the job, but another run (possibly of another
-        # experiment) has submitted it again since: its folder is back
-        if (
-            exp_state.is_error()
-            and exp_state.failure_reason == JobFailureStatus.DELETED
-            and not exec_state.is_unscheduled()
-        ):
-            return exec_state, None
-
-        resolved = exp_state.resolve(exec_state)
-        if resolved is not None:
-            return resolved, None
-
-        # Conflict: resolve() returned None
-        return exec_state, exp_state
-
-    @staticmethod
-    def _is_previous_result(
-        job: BaseJob, experiment: BaseExperiment, exp_state: JobState
-    ) -> bool:
-        """Whether the final state of a job comes from before its run
-
-        A job that the run starts again (e.g. after a failure) is waiting,
-        ready or scheduled there, while the outcome of its previous execution
-        (markers, status) is only reset when it starts: the run state is then
-        the one to show. The same goes for a job that the run did not start
-        because a dependency failed. A final state reached after the run
-        submitted the job is not stale (the run state may only lag behind).
-        """
-        not_run = (
-            exp_state.is_error()
-            and exp_state.failure_reason == JobFailureStatus.DEPENDENCY
-        )
-        if not not_run and exp_state not in (
-            JobState.WAITING,
-            JobState.READY,
-            JobState.SCHEDULED,
-        ):
-            return False
-        if not job.state.finished() or job.endtime is None:
-            return False
-        job_infos = getattr(experiment, "job_infos", None) or {}
-        info = job_infos.get(job.identifier)
-        if info is None or info.timestamp is None:
-            return False
-        return job.endtime.timestamp() < info.timestamp
-
     def get_run_objects(
         self,
         experiment_id: str,
@@ -447,290 +356,31 @@ class StateProvider(ABC):
             f"{type(self).__name__} does not support get_run_objects"
         )
 
-    def load_xp_info(
-        self, experiment_id: str, run_id: str | None = None
-    ) -> "ExperimentInfo":
-        """Load all serialized objects from a past experiment run.
-
-        Returns an ExperimentInfo with .jobs and .actions dictionaries.
-
-        Args:
-            experiment_id: Experiment identifier
-            run_id: Run identifier (None = current/latest run)
-
-        Returns:
-            ExperimentInfo with jobs and actions
-
-        Raises:
-            FileNotFoundError: If objects.jsonl/configs.json doesn't exist
-            NotImplementedError: If the provider doesn't support this
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support load_xp_info"
-        )
-
-    def load_configs(
-        self, experiment_id: str, run_id: str | None = None
+    def read_log(
+        self,
+        path: WorkspacePath,
+        offset: int | None = None,
+        before: int | None = None,
+        generation: int | None = None,
     ) -> dict[str, Any]:
-        """Load all job configs from a past experiment run.
+        """A slice of a log file of the workspace, rendered as a terminal
+        would show it (see :func:`~experimaestro.logs.reader.read_log_slice`)
 
-        .. deprecated::
-            Use :meth:`load_xp_info` instead.
+        The sources of the logs read last are kept: they tell when a file was
+        replaced (their generation). Remote workspaces render their logs on
+        the server, so that only the lines shown cross the network.
         """
-        import warnings
-
-        warnings.warn(
-            "load_configs() is deprecated, use load_xp_info() instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.load_xp_info(experiment_id, run_id).jobs
-
-    # -------------------------------------------------------------------------
-    # Read queries
-    #
-    # Providers may cache the answers to these (see OfflineStateProvider);
-    # ``refresh=True`` asks for a full re-read, bypassing any cache.
-    # -------------------------------------------------------------------------
-
-    @abstractmethod
-    def get_experiments(
-        self, since: datetime | None = None, *, refresh: bool = False
-    ) -> list[BaseExperiment]:
-        """Get list of all experiments"""
-        ...
-
-    @abstractmethod
-    def get_experiment(
-        self, experiment_id: str, *, refresh: bool = False
-    ) -> BaseExperiment | None:
-        """Get a specific experiment by ID"""
-        ...
-
-    @abstractmethod
-    def get_experiment_runs(
-        self, experiment_id: str, *, refresh: bool = False
-    ) -> list[BaseExperiment]:
-        """Get all runs for an experiment
-
-        Returns:
-            List of BaseExperiment instances (MockExperiment for past runs,
-            or live experiment for the current run in Scheduler)
-        """
-        ...
-
-    @abstractmethod
-    def get_current_run(
-        self, experiment_id: str, *, refresh: bool = False
-    ) -> str | None:
-        """Get the current run ID for an experiment"""
-        ...
-
-    @abstractmethod
-    def get_jobs(
-        self,
-        experiment_id: str | None = None,
-        run_id: str | None = None,
-        task_id: str | None = None,
-        state: str | None = None,
-        tags: dict[str, str] | None = None,
-        since: datetime | None = None,
-        *,
-        refresh: bool = False,
-    ) -> list[BaseJob]:
-        """Query jobs with optional filters"""
-        ...
-
-    @abstractmethod
-    def get_job(
-        self, task_id: str, job_id: str, *, refresh: bool = False
-    ) -> BaseJob | None:
-        """Get a job directly by task_id and job_id
-
-        Jobs are stored independently in workspace/jobs/task_id/job_id/,
-        so they can be retrieved without knowing which experiment they belong to.
-
-        Args:
-            task_id: The task identifier
-            job_id: The job identifier (hash)
-            refresh: Bypass the cache and re-read the job
-
-        Returns:
-            The job if found, None otherwise
-        """
-        ...
-
-    @abstractmethod
-    def get_all_jobs(
-        self,
-        state: str | None = None,
-        tags: dict[str, str] | None = None,
-        since: datetime | None = None,
-        *,
-        refresh: bool = False,
-    ) -> list[BaseJob]:
-        """Get all jobs across all experiments"""
-        ...
-
-    @abstractmethod
-    def get_tags_map(
-        self,
-        experiment_id: str,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> dict[str, dict[str, str]]:
-        """Get tags map for jobs in an experiment/run
-
-        Tags are stored per (job_id, experiment_id, run_id) in JobTagModel.
-        This method returns a map from job_id to {tag_key: tag_value}.
-
-        Args:
-            experiment_id: Experiment identifier
-            run_id: Run identifier (None = current run)
-
-        Returns:
-            Dictionary mapping job identifiers to their tags dict
-        """
-        ...
-
-    @abstractmethod
-    def get_dependencies_map(
-        self,
-        experiment_id: str,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> dict[str, list[str]]:
-        """Get dependencies map for jobs in an experiment/run
-
-        Dependencies are stored per (job_id, experiment_id, run_id) in JobDependenciesModel.
-        This method returns a map from job_id to list of job_ids it depends on.
-
-        Args:
-            experiment_id: Experiment identifier
-            run_id: Run identifier (None = current run)
-
-        Returns:
-            Dictionary mapping job identifiers to list of job IDs they depend on
-        """
-        ...
-
-    @abstractmethod
-    def get_experiment_job_info(
-        self,
-        experiment_id: str,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> dict[str, ExperimentJobInformation]:
-        """Get experiment-level job info (submittime, transient) for jobs
-
-        Returns:
-            Dictionary mapping job_id to ExperimentJobInformation
-        """
-        ...
-
-    @abstractmethod
-    def get_services(
-        self,
-        experiment_id: str | None = None,
-        run_id: str | None = None,
-        *,
-        refresh: bool = False,
-    ) -> list[BaseService]:
-        """Get services for an experiment"""
-        ...
-
-    def get_started_services(self) -> list[BaseService]:
-        """The started services (starting, running or stopping), of all the
-        experiments — shown by the UIs on every page"""
-        from experimaestro.scheduler.event_filter import STARTED_SERVICE_STATES
-
-        return [
-            service
-            for service in self.get_services()
-            if service.state.name in STARTED_SERVICE_STATES
-        ]
-
-    # add_listener and remove_listener are implemented in base class
-
-    @abstractmethod
-    def kill_job(self, job: BaseJob, perform: bool = False) -> bool:
-        """Kill a running job"""
-        ...
-
-    @abstractmethod
-    def clean_job(self, job: BaseJob, perform: bool = False) -> bool:
-        """Clean a finished job"""
-        ...
-
-    @abstractmethod
-    def close(self) -> None:
-        """Close the state provider and release resources"""
-        ...
-
-    # Optional methods with default implementations
-
-    def get_scheduler_log_path(self) -> Path | None:
-        """Return the path to the experimaestro scheduler log, if available.
-
-        Returns None when the provider cannot locate a scheduler log.
-        """
-        return None
-
-    def log_source(self, path: Path) -> "LogSource":
-        """Source of a log file (see :mod:`~experimaestro.logs.source`),
-        given by its local path (in the local cache for remote workspaces)"""
+        from experimaestro.logs.reader import read_log_slice
         from experimaestro.logs.source import LocalLogSource
 
-        return LocalLogSource(path)
-
-    def sync_path(self, path: str, include: list[str] | None = None) -> Path | None:
-        """Sync a specific path from remote (remote providers only)
-
-        Returns None for local providers or if sync fails.
-        """
-        return None
-
-    def has_job_params(self, job: BaseJob) -> bool:
-        """Check if parameter definitions exist for a job."""
-        if not job or not job.path:
-            return False
-        if self.is_remote:
-            return True
-        return (job.path / "params.json").is_file() or (
-            job.path / "experimaestro.json"
-        ).is_file()
-
-    def get_job_params_file(self, job: BaseJob) -> Path | None:
-        """Get the local path to a job's parameters file (params.json or experimaestro.json).
-
-        Checks the job directory on disk first (for remote providers, the job
-        path is in the local cache). Otherwise, remote providers synchronize
-        params.json or experimaestro.json to the local cache directory using
-        sync_path and return the local Path.
-        """
-        if not job or not job.path:
-            return None
-
-        # Local job, or remote job already in the local cache (the parameters
-        # of a job never change, so the cached copy does not go stale)
-        for filename in ("params.json", "experimaestro.json"):
-            cand = job.path / filename
-            if cand.is_file():
-                return cand
-
-        if self.is_remote:
-            local_dir = self.sync_path(
-                str(job.path), include=["params.json", "experimaestro.json"]
-            )
-            if local_dir:
-                for filename in ("params.json", "experimaestro.json"):
-                    cand = local_dir / filename
-                    if cand.is_file():
-                        return cand
-        return None
+        path = Path(path)
+        with self._log_sources_lock:
+            if (source := self._log_sources.pop(path, None)) is None:
+                source = LocalLogSource(path)
+            self._log_sources[path] = source
+            while len(self._log_sources) > self.MAX_LOG_SOURCES:
+                self._log_sources.popitem(last=False)
+        return read_log_slice(source, offset, before=before, generation=generation)
 
     def get_orphan_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
         """Get orphan jobs (jobs not associated with any experiment run)"""
@@ -753,6 +403,7 @@ class StateProvider(ABC):
             if j.state and j.state.running()
         ]
 
+    @remote(missing_job=(False, "Job not found"))
     def delete_job_safely(self, job: BaseJob, perform: bool = True) -> tuple[bool, str]:
         """Safely delete a job and its data
 
@@ -804,30 +455,6 @@ class StateProvider(ABC):
         """
         return False, "Not implemented"
 
-    # Experiment-level queries (see also scheduler/job_operations.py)
-
-    def is_experiment_running(self, experiment_id: str) -> bool:
-        """Whether the current run of an experiment is still running"""
-        exp = self.get_experiment(experiment_id)
-        if exp is None:
-            return False
-        try:
-            return exp.status == ExperimentStatus.RUNNING
-        except (NotImplementedError, AttributeError):
-            return False
-
-    def get_running_jobs(self, experiment_id: str) -> list[BaseJob]:
-        """Jobs of an experiment that are currently running"""
-        return [
-            job
-            for job in self.get_jobs(experiment_id)
-            if job.state and job.state.running()
-        ]
-
-    def cleanup_orphan_partials(self, perform: bool = False) -> list[str]:
-        """Clean up orphan partial directories"""
-        return []
-
     def get_process_info(self, job: BaseJob) -> ProcessInfo | None:
         """Get process information for a job
 
@@ -845,6 +472,22 @@ class StateProvider(ABC):
             return None
         return FailureDetails.from_path(Path(job.path), job.scriptname)
 
+    def cleanup_orphan_partials(self, perform: bool = False) -> list[str]:
+        return []
+
+    def get_folder_size(self, path: Path) -> int:
+        from experimaestro.utils.disk_usage import folder_size
+
+        return folder_size(Path(path))
+
+    def list_dir(self, path: Path) -> list[FileEntry]:
+        return files.list_dir(Path(path))
+
+    def read_file_range(
+        self, path: Path, offset: int = 0, length: int = files.MAX_RANGE
+    ) -> FileRange:
+        return files.read_file_range(Path(path), offset, length)
+
     def get_carbon_totals(
         self, groups: Mapping[str, Collection[str]]
     ) -> dict[str, "CarbonAggregateData"]:
@@ -860,59 +503,6 @@ class StateProvider(ABC):
         """
         return {}
 
-    def get_last_sync_time(self) -> datetime | None:
-        """Get the last sync time (for incremental updates)"""
-        return None
-
-    @property
-    def read_only(self) -> bool:
-        """Whether this provider is read-only"""
-        return True
-
-    @property
-    def connection_state(self) -> ConnectionState:
-        """State of the connection to the source of the state
-
-        Local providers are always connected. A remote one (SSH) reconnects
-        when its connection drops; its changes are notified to the listeners
-        with a :class:`~experimaestro.scheduler.state_status.ConnectionStateEvent`.
-        """
-        return ConnectionState.CONNECTED
-
-    @property
-    def is_remote(self) -> bool:
-        """Whether this is a remote provider (e.g., SSH)
-
-        Remote providers use periodic refresh instead of push notifications
-        and support sync_path for on-demand file synchronization.
-        """
-        return False
-
-    def translate_path(self, path: Path) -> str:
-        """Translate a local path to a display path (e.g. remote path)
-
-        Args:
-            path: Local path to translate
-
-        Returns:
-            Path string suitable for display and copying
-        """
-        return str(path)
-
-    def get_display_path(self, job: BaseJob) -> str:
-        """Get the path to display/copy for a job
-
-        For local providers, returns the local path.
-        For remote providers, returns the remote path.
-
-        Args:
-            job: Job to get display path for
-
-        Returns:
-            Path string suitable for display and copying
-        """
-        return self.translate_path(job.path) if job.path else ""
-
 
 # =============================================================================
 # Offline State Provider (with service caching)
@@ -923,7 +513,7 @@ class OfflineStateProvider(StateProvider):
     """State provider for offline/cached state access
 
     Provides state listener management, job/experiment/service caching shared by
-    WorkspaceStateProvider and SSHStateProviderClient.
+    WorkspaceStateProvider and RemoteStateProviderClient.
 
     This is an intermediate class between StateProvider (the ABC) and concrete
     implementations that need state listener support and caching.
@@ -1049,6 +639,7 @@ class OfflineStateProvider(StateProvider):
             copy=dict,
         )
 
+    @remote
     def _fetch_carbon_totals(
         self, groups: Mapping[str, list[str]]
     ) -> dict[str, "CarbonAggregateData"]:
@@ -1102,7 +693,7 @@ class OfflineStateProvider(StateProvider):
         run_id: str | None = None,
         task_id: str | None = None,
         state: str | None = None,
-        tags: dict[str, str] | None = None,
+        tags: dict[str, TagValue] | None = None,
         since: datetime | None = None,
         *,
         refresh: bool = False,
@@ -1140,7 +731,7 @@ class OfflineStateProvider(StateProvider):
     def get_all_jobs(
         self,
         state: str | None = None,
-        tags: dict[str, str] | None = None,
+        tags: dict[str, TagValue] | None = None,
         since: datetime | None = None,
         *,
         refresh: bool = False,
@@ -1158,7 +749,7 @@ class OfflineStateProvider(StateProvider):
         run_id: str | None = None,
         *,
         refresh: bool = False,
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, dict[str, TagValue]]:
         run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
             ("tags_map", experiment_id, run_id),
@@ -1228,6 +819,7 @@ class OfflineStateProvider(StateProvider):
             copy=list,
         )
 
+    @remote(experiments="summary")
     @abstractmethod
     def _fetch_experiments(
         self, since: datetime | None, *, refresh: bool = False
@@ -1235,6 +827,7 @@ class OfflineStateProvider(StateProvider):
         """Read the experiment list from storage (filesystem or remote)"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_experiment(
         self, experiment_id: str, *, refresh: bool = False
@@ -1242,6 +835,7 @@ class OfflineStateProvider(StateProvider):
         """Read one experiment from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_experiment_runs(
         self, experiment_id: str, *, refresh: bool = False
@@ -1256,6 +850,7 @@ class OfflineStateProvider(StateProvider):
         """Read the current run identifier from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_jobs(
         self,
@@ -1263,7 +858,7 @@ class OfflineStateProvider(StateProvider):
         run_id: str | None,
         task_id: str | None,
         state: str | None,
-        tags: dict[str, str] | None,
+        tags: dict[str, TagValue] | None,
         since: datetime | None,
         *,
         refresh: bool = False,
@@ -1271,6 +866,7 @@ class OfflineStateProvider(StateProvider):
         """Read the jobs of an experiment from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_job(
         self, task_id: str, job_id: str, *, refresh: bool = False
@@ -1278,11 +874,12 @@ class OfflineStateProvider(StateProvider):
         """Read one job from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_all_jobs(
         self,
         state: str | None,
-        tags: dict[str, str] | None,
+        tags: dict[str, TagValue] | None,
         since: datetime | None,
         *,
         refresh: bool = False,
@@ -1290,13 +887,15 @@ class OfflineStateProvider(StateProvider):
         """Read all the jobs of the workspace from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_tags_map(
         self, experiment_id: str, run_id: str | None, *, refresh: bool = False
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, dict[str, TagValue]]:
         """Read the job tags of an experiment from storage"""
         ...
 
+    @remote
     @abstractmethod
     def _fetch_dependencies_map(
         self, experiment_id: str, run_id: str | None, *, refresh: bool = False
@@ -1311,6 +910,7 @@ class OfflineStateProvider(StateProvider):
         """Read the experiment-level job information from storage"""
         ...
 
+    @remote
     def _fetch_run_objects(
         self, experiment_id: str, run_id: str | None
     ) -> list[dict[str, Any]]:
@@ -1319,8 +919,16 @@ class OfflineStateProvider(StateProvider):
             f"{type(self).__name__} does not support get_run_objects"
         )
 
-    def _fetch_orphan_jobs(self, *, refresh: bool = False, **kwargs) -> list[BaseJob]:
-        """Read the orphan jobs from storage (providers that support it)"""
+    @remote
+    def _fetch_orphan_jobs(
+        self, *, refresh: bool = False, include_folders: bool = True
+    ) -> list[BaseJob]:
+        """Read the orphan jobs from storage (providers that support it)
+
+        Args:
+            include_folders: Whether a job archived to a folder of the
+                workspace is not an orphan
+        """
         return []
 
     def get_stray_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
@@ -1331,6 +939,7 @@ class OfflineStateProvider(StateProvider):
             copy=list,
         )
 
+    @remote
     def _fetch_stray_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
         """Read the stray jobs from storage
 
@@ -1804,7 +1413,7 @@ class OfflineStateProvider(StateProvider):
     @staticmethod
     def _job_matches_query(
         job: "MockJob",
-        tags: dict[str, str],
+        tags: dict[str, TagValue],
         *,
         task_id: str | None,
         state: str | None,
@@ -1925,6 +1534,7 @@ class OfflineStateProvider(StateProvider):
         """
         return None
 
+    @remote(server="get_services")
     @abstractmethod
     def _fetch_services_from_storage(
         self, experiment_id: str | None, run_id: str | None
@@ -2516,7 +2126,7 @@ class MockExperiment(BaseExperiment):
             return MappingProxyType(dict(self._actions))
 
     @property
-    def tags(self) -> dict[str, dict[str, str]]:
+    def tags(self) -> dict[str, dict[str, TagValue]]:
         """Build tags dict from job_infos"""
         return {
             job_id: job_info.tags

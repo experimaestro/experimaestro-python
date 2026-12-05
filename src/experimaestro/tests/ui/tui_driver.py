@@ -45,12 +45,14 @@ from experimaestro.tui.widgets.stray_jobs import (
 )
 
 from .drivers import (
+    server_path,
     LOG_EXTENSIONS,
     SEVERITIES,
     ActionRun,
     JobDetail,
     Notification,
     OrphanRow,
+    ShownFile,
     append,
 )
 
@@ -506,7 +508,7 @@ class TuiDriver:
         self, job_id: str, stream: Literal["stdout", "stderr"], chunks: list[str]
     ) -> list[str]:
         widget = await self._show_log(job_id, stream)
-        path = Path(widget.file_path)
+        path = server_path(self.provider, Path(widget.file_path))
         for chunk in chunks:
             before = self._log_lines(widget)
             append(path, chunk)
@@ -549,6 +551,12 @@ class TuiDriver:
 
     async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:
         raise NotImplementedError("the job identifier is clicked in the web UI")
+
+    async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
+        raise NotImplementedError("the TUI has no file browser")
+
+    async def job_file(self, job_id: str, path: str) -> ShownFile:
+        raise NotImplementedError("the TUI has no file browser")
 
     async def kill_job(self, job_id: str) -> Notification:
         await self._show_jobs()

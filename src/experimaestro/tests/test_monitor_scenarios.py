@@ -35,8 +35,7 @@ from experimaestro.scheduler.state_provider import StateProvider
 from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
 from experimaestro.utils.atomic import atomic_write
 
-from .test_relaunch_jobs_list import LocalClient
-from .utils import get_test_timeout, wait_for
+from .utils import get_test_timeout, server_process_client, wait_for
 
 pytestmark = pytest.mark.tasks
 
@@ -264,9 +263,7 @@ def workspace_provider(workdir: Path) -> StateProvider:
 
 
 def ssh_provider(workdir: Path) -> StateProvider:
-    client = LocalClient(host="localhost", remote_workspace=str(workdir))
-    client.connect()
-    return client
+    return server_process_client(workdir)
 
 
 @pytest.fixture(

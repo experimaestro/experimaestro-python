@@ -1,31 +1,27 @@
 """Remote monitoring support for experimaestro
 
-This package provides SSH-based remote monitoring capabilities for experiments.
+A remote workspace is read through a
+:class:`~experimaestro.scheduler.remote.client.RemoteStateProviderClient`,
+which sends JSON-RPC requests to a
+:class:`~experimaestro.scheduler.remote.server.StateProviderServer` running
+next to the workspace, through a transport (SSH, see
+:mod:`~experimaestro.scheduler.remote.transport`).
 
-Main components:
-- SSHStateProviderServer: JSON-RPC server that wraps WorkspaceStateProvider
-- SSHStateProviderClient: Client that connects via SSH and implements StateProvider interface
-- RemoteFileSynchronizer: Rsync-based file synchronization
+The requests are the methods of the state providers declared with
+:func:`~experimaestro.scheduler.remote.remote_method.remote`: the server and
+the client are generated from these declarations.
 
-Usage:
-    # On remote host (run via SSH):
-    from experimaestro.scheduler.remote.server import SSHStateProviderServer
-    server = SSHStateProviderServer(workspace_path)
-    server.start()
+Usage::
 
-    # On local host:
+    # On the remote host (run through SSH):
+    #   experimaestro experiments --workdir PATH monitor-server
+
+    # On the local host:
     from experimaestro.scheduler.remote.client import SSHStateProviderClient
     client = SSHStateProviderClient(host="server", remote_workspace="/path")
     client.connect()
     experiments = client.get_experiments()
+
+The submodules are not imported here: the state providers import
+:mod:`~experimaestro.scheduler.remote.remote_method`.
 """
-
-from experimaestro.scheduler.remote.server import SSHStateProviderServer
-from experimaestro.scheduler.remote.client import SSHStateProviderClient
-from experimaestro.scheduler.remote.sync import RemoteFileSynchronizer
-
-__all__ = [
-    "SSHStateProviderServer",
-    "SSHStateProviderClient",
-    "RemoteFileSynchronizer",
-]

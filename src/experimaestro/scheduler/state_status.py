@@ -185,11 +185,17 @@ class EventBase:
         """Event type derived from class name"""
         return self.__class__.__name__
 
-    def to_json(self) -> str:
-        """Serialize event to JSON string"""
+    def to_dict(self) -> dict[str, Any]:
+        """The event as JSON values, with its type (read back by
+        :meth:`from_dict`): written to the event files, and sent to the
+        remote clients"""
         d = asdict(self)
         d["event_type"] = self.event_type
-        return json.dumps(d, separators=(",", ":"))
+        return d
+
+    def to_json(self) -> str:
+        """Serialize event to JSON string"""
+        return json.dumps(self.to_dict(), separators=(",", ":"))
 
     @classmethod
     def from_dict(cls, d: dict) -> "EventBase":

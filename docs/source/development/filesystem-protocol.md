@@ -534,7 +534,7 @@ appends do not update.
   under the job lock, given I1).
 - No reader in `scheduler/` or `cli/` uses `read_json`; NFS `ESTALE` is not
   retried.
-- The SSH server's `read_file` and `read_log` reject `..` and absolute paths
+- The remote server rejects, for the paths it is given (`WorkspacePath`), `..` and absolute paths
   outside the workspace but follow relative symlinks inside the workspace.
 - `WorkspaceStateProvider` has dead consolidation methods
   (`_consolidate_experiment_events`, `_consolidate_job_events`,

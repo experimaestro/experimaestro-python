@@ -10,7 +10,7 @@ import json
 import pytest
 
 from experimaestro.scheduler.event_filter import EventFilter
-from experimaestro.scheduler.remote.server import SSHStateProviderServer
+from experimaestro.scheduler.remote.server import StateProviderServer
 from experimaestro.scheduler.state_status import (
     ActionAddedEvent,
     ExperimentJobStateEvent,
@@ -139,8 +139,9 @@ def notified(stdout: io.BytesIO) -> list[str]:
 
 def test_server_sends_watched_events(provider, tmp_path):
     stdout = io.BytesIO()
-    server = SSHStateProviderServer(tmp_path, stdin=io.BytesIO(), stdout=stdout)
-    server._state_provider = provider
+    server = StateProviderServer(
+        tmp_path, stdin=io.BytesIO(), stdout=stdout, provider=provider
+    )
 
     # Older clients do not watch: they receive everything
     server._on_state_event(job_state(LEARN_RUNNING))

@@ -75,9 +75,9 @@ def monitor_server(workdir: Path):
     Example:
         ssh host 'experimaestro experiments --workdir /path monitor-server'
     """
-    from experimaestro.scheduler.remote.server import SSHStateProviderServer
+    from experimaestro.scheduler.remote.server import StateProviderServer
 
-    server = SSHStateProviderServer(workdir)
+    server = StateProviderServer(workdir)
     try:
         server.start()
     except KeyboardInterrupt:
