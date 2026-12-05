@@ -16,7 +16,7 @@ from .paths import (
     field_type,
     spec_class_of,
 )
-from .plan import Assignment, Patch, record, to_patch
+from .plan import Assignment, Patch, Step, flag_steps, record, to_patch
 
 S = TypeVar("S")
 T = TypeVar("T")
@@ -27,7 +27,11 @@ class _Sink:
 
     def __init__(self, cls: type, base: Patch | None, collect: bool):
         self.cls = cls
-        self.assignments: list[Assignment] = list(base.assignments) if base else []
+        #: The steps of the extended patch (applied before the assignments)
+        self.base: tuple[Step, ...] = base.steps if base else ()
+        self.base_pending = base.pending if base else False
+        self.base_assignments = base.assignments if base else ()
+        self.assignments: list[Assignment] = []
         self.names = base.names if base else ()
         self.marks = base.marks if base else ()
         self.collect = collect
@@ -37,6 +41,11 @@ class _Sink:
         if not self.collect:
             raise e
         self.errors.append(e)
+
+    def patch(self) -> Patch:
+        return Patch(
+            self.cls, self.base + tuple(self.assignments), self.names, self.marks
+        )
 
 
 class _Absorber:
@@ -95,18 +104,21 @@ class Recorder:
         return copy.deepcopy(self._read(names))
 
     def _read(self, names: tuple[str, ...]) -> Any:
-        for a in reversed(self._sink.assignments):
-            if a.names == names:
-                return a.value
-            if names[: len(a.names)] == a.names:
-                obj = a.value
-                for name in names[len(a.names) :]:
-                    obj = getattr(obj, name)
-                return obj
-        raise UnresolvedField(
-            f"{'.'.join(names)} is not set by this patch: its value is only"
-            " known when the plan is resolved (use .map())"
-        )
+        sink = self._sink
+        found = _find(sink.assignments, names)
+        if found is _NOT_FOUND and not sink.base_pending:
+            found = _find(sink.base_assignments, names)
+        if found is _NOT_FOUND:
+            pending = (
+                " (or set by a pending function of the extended patch)"
+                if sink.base_pending
+                else ""
+            )
+            raise UnresolvedField(
+                f"{'.'.join(names)} is not set by this patch{pending}: its value"
+                " is only known when the plan is resolved (use .map())"
+            )
+        return found
 
     def __setattr__(self, name: str, value: Any):
         try:
@@ -158,9 +170,24 @@ class Recorder:
         return f"Recorder({self._cls.__qualname__}, {'.'.join(self._prefix)})"
 
 
+_NOT_FOUND: Any = object()
+
+
+def _find(assignments, names: tuple[str, ...]) -> Any:
+    """The value at a path given by the last assignment at or above it"""
+    for a in reversed(assignments):
+        if a.names == names:
+            return a.value
+        if names[: len(a.names)] == a.names:
+            obj = a.value
+            for name in names[len(a.names) :]:
+                obj = getattr(obj, name)
+            return obj
+    return _NOT_FOUND
+
+
 def recorder_patch(recorder: Recorder) -> Patch:
-    sink = recorder._sink
-    return Patch(sink.cls, sink.assignments, sink.names, sink.marks)
+    return recorder._sink.patch()
 
 
 def _first_annotation(fn: Callable) -> type:
@@ -196,7 +223,7 @@ def _run_patch(fn: Callable, extends: Patch | None) -> Patch:
     sink = recorder._sink
     if sink.errors:
         raise ExceptionGroup(f"errors in the patch {fn.__qualname__}", sink.errors)
-    return Patch(cls, sink.assignments, sink.names, sink.marks)
+    return sink.patch()
 
 
 @overload
@@ -241,12 +268,7 @@ def named(name: str, value: Any) -> Patch:
     q = to_patch(value)
     if not name:
         raise ValueError("named(): the name is empty")
-    return Patch(
-        q.cls,
-        [attr.evolve(a, named=True) for a in q.assignments],
-        (name,),
-        q.marks,
-    )
+    return Patch(q.cls, flag_steps(q.steps, named=True), (name,), q.marks)
 
 
 def nested(recorder: T) -> AbstractContextManager[T]:

@@ -463,3 +463,77 @@ def test_required_fields():
         experiment=RequiredStudy, plan={fields(Required).value: 1}
     ).resolve()
     assert resolved.spec.value == 1
+
+
+# --- Patches with pending functions
+
+
+def double_lr(s):
+    return {p.recipe.bias: s.recipe.lr * 2}
+
+
+def test_map_on_a_patch_is_a_patch():
+    q = patch({p.recipe.lr: 0.25}).map(double_lr)
+    assert isinstance(q, Patch) and q.pending
+    assert [(a.path, a.value) for a in q.assignments] == [("recipe.lr", 0.25)]
+    (r1,) = resolve(q, Spec)
+    assert r1.spec.recipe.bias == 0.5
+
+    # The function sees what is on the left of the patch
+    plan = grid(p.seed, [1, 2]) >> patch({}).map(lambda s: {p.name: f"s{s.seed}"})
+    assert [x.spec.name for x in resolve(plan, Spec)] == ["s1", "s2"]
+
+    # ... and its values are not tags (ids come from the grid)
+    assert ids(plan) == ["seed=1", "seed=2"]
+
+
+def test_pending_patch_operations():
+    q = patch({p.recipe.lr: 0.25}).map(double_lr)
+
+    # named: the id, and the mapped values are named too
+    (r1,) = resolve(variants(named("doubled", q)), Spec)
+    assert (r1.id, r1.spec.recipe.bias) == ("doubled", 0.5)
+
+    # * checks the mapped values at resolution
+    assert isinstance(q * {p.recipe.bias: 1.0}, Patch)
+    with pytest.raises(PlanConflict):
+        resolve(q * {p.recipe.bias: 1.0}, Spec)
+    with pytest.raises(PlanConflict):
+        q * {p.recipe.lr: 1.0}  # known now: checked now
+    (r2,) = resolve(q >> {p.recipe.bias: 1.0}, Spec)
+    assert r2.spec.recipe.bias == 1.0
+
+    # unset also removes the mapped values
+    (r3,) = resolve(q.unset(p.recipe.bias), Spec)
+    assert (r3.spec.recipe.lr, r3.spec.recipe.bias) == (0.25, 0.0)
+
+    # at: the function sees the sub-specification
+    moved = q.at(fields(Pair).left)
+    assert isinstance(moved, Patch)
+    (r4,) = resolve(moved, Pair)
+    assert r4.spec.left.recipe.bias == 0.5
+
+    # a dict value
+    assert isinstance(patch({fields(Pair).left: q, fields(Pair).shared: 1}), Patch)
+
+
+def test_extending_a_pending_patch():
+    q = patch({p.recipe.lr: 0.25}).map(double_lr)
+
+    @patch(extends=q)
+    def child(s: Spec):
+        s.seed = 3
+        with pytest.raises(UnresolvedField, match="pending function"):
+            s.recipe.lr
+
+    assert isinstance(child, Patch) and child.pending
+    (r1,) = resolve(child, Spec)
+    assert (r1.spec.seed, r1.spec.recipe.bias) == (3, 0.5)
+
+    # The function's assignments come after the patch it extends: they win
+    @patch(extends=q)
+    def override(s: Spec):
+        s.recipe.bias = 7.0
+
+    (r2,) = resolve(override, Spec)
+    assert r2.spec.recipe.bias == 7.0

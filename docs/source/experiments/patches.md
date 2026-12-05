@@ -157,7 +157,7 @@ Other ways to make a patch:
 | `a + b` | the patches of `a`, then those of `b` |
 | `a.unset(*paths)` | removes the assignments to these paths (and below) |
 | `a.where(pred)` | keeps the patches whose specification satisfies `pred(spec)` |
-| `a.map(fn)` | combines each patch with the patch `fn(spec)`, right side winning |
+| `a.map(fn)` | combines each patch with the patch `fn(spec)`, right side winning; a patch stays a patch |
 | `a.expand(fn)` | combines each patch with every patch of the plan `fn(spec)` |
 | `a.tag(*paths, **named)` | tags these paths wherever their value differs from the default |
 | `a.untag(*paths)` | never tags these paths |
@@ -171,6 +171,14 @@ with `patch({...})`.
 `map`, `where` and `expand` are applied when the plan is resolved, at their
 place in the expression: their function sees the specification built so far,
 and in `a.map(f) >> b`, `b` wins.
+
+On a patch, `q.map(fn)` is still a patch, whose function is *pending*: it is
+called at resolution, at its place among the assignments. Such a patch works
+wherever a patch is expected (`named`, `@patch(extends=...)`, `.at`, dict
+values); `*` checks the assignments known when it is written at once, and
+those of the function at resolution. A `@patch(extends=q)` recorder raises
+`UnresolvedField` when reading a field it did not set itself, since a pending
+function of `q` may set it. The values set by the function are not tags.
 
 Value helpers for `grid`: `range` (Python's), `arange(start, stop, step)`,
 `linspace(start, stop, n)`, `geometric(start, n, factor)` (as YAML's

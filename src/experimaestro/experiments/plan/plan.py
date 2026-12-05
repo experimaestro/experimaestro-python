@@ -154,19 +154,20 @@ class Item:
         return nested
 
     def extend(self, patch: "Patch") -> "Item":
+        """Applies a patch (its pending functions are called now)"""
         if patch.cls is not None and not issubclass(self.prefix_class, patch.cls):
             raise TypeError(
                 f"a patch of {patch.cls.__qualname__} cannot be applied to"
                 f" {self.prefix_class.__qualname__}"
             )
-        return Item(
+        item = Item(
             self.cls,
-            self.assignments
-            + tuple(a.prefixed(self.prefix) for a in patch.assignments),
+            self.assignments,
             self.names + patch.names,
             self.marks + tuple(m.prefixed(self.prefix) for m in patch.marks),
             self.prefix,
         )
+        return apply_steps(item, patch.steps)
 
     @cached_property
     def spec(self) -> Any:
@@ -189,6 +190,140 @@ class Item:
                 setattr(obj, name, child)
             obj, cls = child, child_cls
         return obj
+
+
+# --- Steps of a patch: assignments, and functions called at resolution
+
+
+@attr.frozen
+class MapStep:
+    """``q.map(fn)``: combines the patch with ``fn(spec)``, right side winning"""
+
+    fn: Callable[[Any], Any]
+    #: The assignments of fn(spec) come from a named patch
+    named: bool = False
+
+
+@attr.frozen
+class JoinStep:
+    """``a * b`` when a side has pending functions: checked at resolution"""
+
+    left: tuple["Step", ...]
+    right: tuple["Step", ...]
+
+
+@attr.frozen
+class UnsetStep:
+    """``q.unset(...)`` when q has pending functions"""
+
+    steps: tuple["Step", ...]
+    names: tuple[tuple[str, ...], ...]
+
+
+@attr.frozen
+class AtStep:
+    """``q.at(path)`` when q has pending functions"""
+
+    steps: tuple["Step", ...]
+    names: tuple[str, ...]
+
+
+Step = Assignment | MapStep | JoinStep | UnsetStep | AtStep
+
+
+def apply_steps(item: Item, steps: Iterable[Step]) -> Item:
+    """Applies the steps of a patch to an item"""
+    for step in steps:
+        match step:
+            case Assignment():
+                item = item.evolve(
+                    assignments=item.assignments + (step.prefixed(item.prefix),)
+                )
+            case MapStep():
+                q = to_patch(step.fn(item.view()))
+                if step.named:
+                    q = Patch(q.cls, flag_steps(q.steps, named=True), q.names, q.marks)
+                item = item.extend(q)
+            case JoinStep():
+                x = apply_steps(item, step.left)
+                y = apply_steps(x, step.right)
+                check_conflicts(
+                    x.assignments[len(item.assignments) :],
+                    y.assignments[len(x.assignments) :],
+                )
+                item = y
+            case UnsetStep():
+                x = apply_steps(item, step.steps)
+                names = [item.prefix + n for n in step.names]
+                kept = tuple(
+                    a
+                    for a in x.assignments[len(item.assignments) :]
+                    if not any(_below(a.names, n) for n in names)
+                )
+                item = x.evolve(assignments=item.assignments + kept)
+            case AtStep():
+                x = apply_steps(
+                    item.evolve(prefix=item.prefix + step.names), step.steps
+                )
+                item = x.evolve(prefix=item.prefix)
+    return item
+
+
+def static_assignments(steps: Iterable[Step]) -> list[Assignment]:
+    """The assignments known before resolution (not those of pending functions)"""
+    result: list[Assignment] = []
+    for step in steps:
+        match step:
+            case Assignment():
+                result.append(step)
+            case JoinStep():
+                result.extend(static_assignments(step.left))
+                result.extend(static_assignments(step.right))
+            case UnsetStep():
+                result.extend(
+                    a
+                    for a in static_assignments(step.steps)
+                    if not any(_below(a.names, n) for n in step.names)
+                )
+            case AtStep():
+                result.extend(
+                    a.prefixed(step.names) for a in static_assignments(step.steps)
+                )
+    return result
+
+
+def is_pending(steps: Iterable[Step]) -> bool:
+    return any(not isinstance(step, Assignment) for step in steps)
+
+
+def flag_steps(
+    steps: Iterable[Step],
+    *,
+    tag: bool | None = None,
+    named: bool | None = None,
+) -> tuple[Step, ...]:
+    """Sets the tag (assignments only) or named flags of the steps"""
+
+    def flag(step: Step) -> Step:
+        match step:
+            case Assignment():
+                if tag is not None:
+                    step = attr.evolve(step, tag=tag)
+                if named is not None:
+                    step = attr.evolve(step, named=named)
+                return step
+            case MapStep():
+                return step if named is None else attr.evolve(step, named=named)
+            case JoinStep():
+                return JoinStep(
+                    tuple(flag(s) for s in step.left),
+                    tuple(flag(s) for s in step.right),
+                )
+            case UnsetStep() | AtStep():
+                return attr.evolve(step, steps=tuple(flag(s) for s in step.steps))
+        raise TypeError(step)
+
+    return tuple(flag(step) for step in steps)
 
 
 # --- Plans
@@ -304,23 +439,38 @@ class Patch(Plan[S]):
 
     A patch is a plan of one patch. Fields it does not set keep their value
     from what it is combined with, or the specification's defaults.
+
+    ``q.map(fn)`` is still a patch: ``fn`` is called when the plan is
+    resolved, at its place among the assignments (a *pending* function).
     """
 
     def __init__(
         self,
         cls: type | None,
-        assignments: Iterable[Assignment] = (),
+        steps: Iterable[Step] = (),
         names: tuple[str, ...] = (),
         marks: tuple[Mark, ...] = (),
     ):
         self.cls = cls
-        self.assignments = tuple(assignments)
+        self.steps: tuple[Step, ...] = tuple(steps)
         self.names = names
         self.marks = marks
+
+    @property
+    def pending(self) -> bool:
+        """True if the patch has functions called at resolution"""
+        return is_pending(self.steps)
+
+    @property
+    def assignments(self) -> tuple[Assignment, ...]:
+        """The assignments known before resolution (in order)"""
+        return tuple(static_assignments(self.steps))
 
     def __repr__(self):
         name = f"{'-'.join(self.names)}: " if self.names else ""
         body = ", ".join(f"{a.path}={a.value!r}" for a in self.assignments)
+        if self.pending:
+            body += ", ..." if body else "..."
         return f"Patch({name}{body})"
 
     def __len__(self):
@@ -331,13 +481,15 @@ class Patch(Plan[S]):
 
     def _combine(self, other: "Patch", strict: bool) -> "Patch":
         if strict:
+            # What is known now is checked now, the rest at resolution
             check_conflicts(self.assignments, other.assignments)
-        assignments = list(self.assignments)
-        for a in other.assignments:
-            assignments.append(a)
+        if strict and (self.pending or other.pending):
+            steps: tuple[Step, ...] = (JoinStep(self.steps, other.steps),)
+        else:
+            steps = self.steps + other.steps
         return Patch(
             join_classes(self.cls, other.cls),
-            assignments,
+            steps,
             self.names + other.names,
             self.marks + other.marks,
         )
@@ -366,19 +518,30 @@ class Patch(Plan[S]):
             return other._combine(self, strict=False)
         return super().__rrshift__(other)
 
+    def map(self, fn: Callable[[Any], Any]) -> "Patch[S]":
+        """Combines the patch with ``fn(spec)`` (a patch), right side winning
+
+        ``fn`` is called when the plan is resolved, with the specification
+        built so far.
+        """
+        return Patch(self.cls, self.steps + (MapStep(fn),), self.names, self.marks)
+
     def unset(self, *paths) -> "Patch[S]":
-        names = [path_names(p) for p in as_paths(paths)]
-        return Patch(
-            self.cls,
-            [a for a in self.assignments if not any(_below(a.names, n) for n in names)],
-            self.names,
-            self.marks,
-        )
+        names = tuple(path_names(p) for p in as_paths(paths))
+        if self.pending:
+            steps: tuple[Step, ...] = (UnsetStep(self.steps, names),)
+        else:
+            steps = tuple(
+                a
+                for a in self.assignments
+                if not any(_below(a.names, n) for n in names)
+            )
+        return Patch(self.cls, steps, self.names, self.marks)
 
     def tag(self, *paths, **named) -> "Patch[S]":
         return Patch(
             self.cls,
-            self.assignments,
+            self.steps,
             self.names,
             self.marks + _marks(paths, named, untag=False),
         )
@@ -386,7 +549,7 @@ class Patch(Plan[S]):
     def untag(self, *paths) -> "Patch[S]":
         return Patch(
             self.cls,
-            self.assignments,
+            self.steps,
             self.names,
             self.marks + _marks(paths, {}, untag=True),
         )
@@ -394,9 +557,13 @@ class Patch(Plan[S]):
     def at(self, path) -> "Patch":
         path = _at_path(self.cls, path)
         prefix = path_names(path)
+        if self.pending:
+            steps: tuple[Step, ...] = (AtStep(self.steps, prefix),)
+        else:
+            steps = tuple(a.prefixed(prefix) for a in self.assignments)
         return Patch(
             path_root(path),
-            [a.prefixed(prefix) for a in self.assignments],
+            steps,
             self.names,
             tuple(m.prefixed(prefix) for m in self.marks),
         )
@@ -410,13 +577,11 @@ class Patch(Plan[S]):
         return Recorder.create(self.cls, self, collect=False)
 
     def as_variant(self) -> "Patch[S]":
-        """The patch as an entry of variants (its assignments are tags)"""
-        return Patch(
-            self.cls,
-            [attr.evolve(a, tag=True) for a in self.assignments],
-            self.names,
-            self.marks,
-        )
+        """The patch as an entry of variants (its assignments are tags)
+
+        The assignments of pending functions are not tags.
+        """
+        return Patch(self.cls, flag_steps(self.steps, tag=True), self.names, self.marks)
 
 
 def dict_patch(values: dict) -> Plan:
@@ -425,31 +590,20 @@ def dict_patch(values: dict) -> Plan:
     A value that is a patch or a plan under a nested specification field is
     moved there (``{p.eval: q}`` is ``q.at(p.eval)``).
     """
-    cls: type | None = None
-    assignments: list[Assignment] = []
-    marks: tuple[Mark, ...] = ()
-    names: tuple[str, ...] = ()
-    plans: list[Plan] = []
+    result: Plan = Patch(None)
     for key, value in values.items():
         if not isinstance(key, FieldPath):
             raise TypeError(
                 f"the keys of a dict patch are paths (fields(S).x), not {key!r}"
             )
-        cls = join_classes(cls, path_root(key))
         if isinstance(value, Plan) and spec_class_of(path_type(key)) is not None:
-            moved = value.at(key)
-            if isinstance(moved, Patch):
-                for a in moved.assignments:
-                    record(assignments, a)
-                marks += moved.marks
-                names += moved.names
-                continue
-            plans.append(moved)
-            continue
-        record(assignments, Assignment(path_names(key), convert(path_type(key), value)))
-    result: Plan = Patch(cls, assignments, names, marks)
-    for plan in plans:
-        result = Product(result, plan, strict=False)
+            piece: Plan = value.at(key)
+        else:
+            piece = Patch(
+                path_root(key),
+                [Assignment(path_names(key), convert(path_type(key), value))],
+            )
+        result = result >> piece
     return result
 
 
