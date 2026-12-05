@@ -72,27 +72,47 @@ def variants(*entries: Any) -> Plan:
 # --- Value helpers
 
 
-def _clean(value: float) -> float:
-    """Removes the floating point noise of a computed value (0.1 + 0.2)"""
-    return float(f"{value:.15g}")
+DIGITS = 15
+"""Default number of significant digits of the computed values"""
 
 
-def arange(start: float, stop: float, step: float) -> list[float]:
-    """Floats from start to stop (excluded), by step"""
+def _round(value: float, digits: int | None) -> float:
+    """Rounds to significant digits (None: no rounding)
+
+    The default removes the floating point noise of computed values
+    (``0.1 + 0.2`` gives ``0.3``).
+    """
+    if digits is None:
+        return value
+    return float(f"{value:.{digits}g}")
+
+
+def arange(
+    start: float, stop: float, step: float, *, digits: int | None = DIGITS
+) -> list[float]:
+    """Floats from start to stop (excluded), by step
+
+    Values are rounded to ``digits`` significant digits (None: no rounding).
+    """
     if step == 0:
         raise ValueError("arange(): step is 0")
     n = math.ceil((stop - start) / step - 1e-9)
-    return [_clean(start + i * step) for i in range(max(n, 0))]
+    return [_round(start + i * step, digits) for i in range(max(n, 0))]
 
 
-def linspace(start: float, stop: float, n: int) -> list[float]:
-    """``n`` evenly spaced values, stop included"""
+def linspace(
+    start: float, stop: float, n: int, *, digits: int | None = DIGITS
+) -> list[float]:
+    """``n`` evenly spaced values, stop included
+
+    Values are rounded to ``digits`` significant digits (None: no rounding).
+    """
     if n < 1:
         raise ValueError("linspace(): n must be at least 1")
     if n == 1:
         return [start]
     step = (stop - start) / (n - 1)
-    return [_clean(start + i * step) for i in range(n - 1)] + [stop]
+    return [_round(start + i * step, digits) for i in range(n - 1)] + [stop]
 
 
 def geometric(start: float, n: int, factor: float) -> list[float]:
@@ -104,8 +124,13 @@ def geometric(start: float, n: int, factor: float) -> list[float]:
     return [start * (factor**i) for i in range(int(n))]
 
 
-def geomspace(start: float, stop: float, n: int) -> list[float]:
-    """``n`` values evenly spaced on a log scale, stop included"""
+def geomspace(
+    start: float, stop: float, n: int, *, digits: int | None = DIGITS
+) -> list[float]:
+    """``n`` values evenly spaced on a log scale, stop included
+
+    Values are rounded to ``digits`` significant digits (None: no rounding).
+    """
     if start <= 0 or stop <= 0:
         raise ValueError("geomspace(): start and stop must be positive")
     if n < 1:
@@ -113,4 +138,6 @@ def geomspace(start: float, stop: float, n: int) -> list[float]:
     if n == 1:
         return [start]
     ratio = (stop / start) ** (1 / (n - 1))
-    return [start] + [_clean(start * ratio**i) for i in range(1, n - 1)] + [stop]
+    return (
+        [start] + [_round(start * ratio**i, digits) for i in range(1, n - 1)] + [stop]
+    )

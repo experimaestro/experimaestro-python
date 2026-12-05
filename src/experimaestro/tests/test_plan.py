@@ -235,6 +235,11 @@ def test_value_helpers():
     assert linspace(0.0, 1.0, 5) == [0.0, 0.25, 0.5, 0.75, 1.0]
     assert geometric(1e-4, 4, 10) == [1e-4 * 10**i for i in range(4)]
     assert geomspace(1e-5, 1e-3, 3) == [1e-5, 1e-4, 1e-3]
+    # Rounding can be changed or disabled
+    assert arange(0.1, 0.5, 0.1, digits=None)[2] == 0.1 + 2 * 0.1
+    assert linspace(0.0, 1.0, 4, digits=3) == [0.0, 0.333, 0.667, 1.0]
+    assert geomspace(1, 2, 3, digits=2) == [1, 1.4, 2]
+    assert geomspace(1, 2, 3, digits=None)[1] == 2**0.5
     with pytest.raises(InvalidValue):
         grid(p.seed, linspace(1, 10, 3))
 

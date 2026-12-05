@@ -174,7 +174,11 @@ and in `a.map(f) >> b`, `b` wins.
 
 Value helpers for `grid`: `range` (Python's), `arange(start, stop, step)`,
 `linspace(start, stop, n)`, `geometric(start, n, factor)` (as YAML's
-`range_mult`) and `geomspace(start, stop, n)`.
+`range_mult`, never rounded) and `geomspace(start, stop, n)`. `arange`,
+`linspace` and `geomspace` round their computed values to 15 significant
+digits, so that `arange(0.1, 0.5, 0.1)` gives `0.3` and not
+`0.30000000000000004`; `digits=` changes it, and `digits=None` disables it
+(`linspace(0, 1, 4, digits=3)` gives 0, 0.333, 0.667, 1).
 
 ## Tags and ids
 
