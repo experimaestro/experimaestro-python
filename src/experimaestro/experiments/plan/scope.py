@@ -8,7 +8,6 @@ import attr
 
 from .paths import (
     FieldPath,
-    Group,
     as_paths,
     get_value,
     path_names,
@@ -151,8 +150,10 @@ class Scope(Generic[S]):
             )
         return self._prefix + path_names(path)
 
-    def each(self, *paths: FieldPath | Group) -> Iterator["Scope[S]"]:
-        """One sub-scope per distinct value of the paths
+    def each(self, *paths: Any) -> Iterator["Scope[S]"]:
+        """One sub-scope per distinct value of the paths (or groups)
+
+        The paths are typed as their field (``fields(S)`` is typed as ``S``).
 
         Without argument, one sub-scope per patch. Patches where a nested
         specification path is None are skipped.
@@ -188,7 +189,7 @@ class Scope(Generic[S]):
     def __iter__(self) -> Iterator["Scope[S]"]:
         return self.each()
 
-    def at(self, path: FieldPath) -> "Scope":
+    def at(self, path: Any) -> "Scope":
         """The scope as seen from a nested specification field
 
         Keeps the patches where the field is set; ``spec`` is then the
@@ -206,4 +207,4 @@ class Scope(Generic[S]):
 
 
 class ResolvedPlan(Scope[S]):
-    """The resolved plan given to a study: the root scope"""
+    """The resolved plan given to ``run(helper, plan: Plan[S])``: the root scope"""

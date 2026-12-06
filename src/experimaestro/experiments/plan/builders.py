@@ -1,4 +1,4 @@
-"""Plans built from values: ``grid``, ``variants`` and the value helpers"""
+"""Plans built from values: ``grid`` and the value helpers"""
 
 import logging
 import math
@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .paths import FieldPath, convert, path_names, path_root, path_type
-from .plan import Assignment, Patch, Plan, Product, Variants, to_plan
+from .plan import Assignment, Concat, Patch, Plan, Product
 
 logger = logging.getLogger("xpm.plan")
 
@@ -14,6 +14,8 @@ logger = logging.getLogger("xpm.plan")
 def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
     """One patch ``{path: v}`` per value, in order
 
+    ``grid(path, [v1, v2])`` is ``{path: v1} + {path: v2}``: the path is a
+    tag (also with a single value).
     ``grid({p.a: [...], p.b: [...]})`` is the product of the grids (the last
     axis varies fastest). A repeated value is dropped with a warning.
     """
@@ -48,25 +50,12 @@ def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
 
     names = path_names(path)
     cls = path_root(path)
-    return Variants(
-        Patch(cls, [Assignment(names, value, tag=True)]) for value in converted
-    )
-
-
-def variants(*entries: Any) -> Plan:
-    """The given patches in order
-
-    Entries are patches, dicts or plans (or a single iterable of them); the
-    fields each entry assigns are its tags. ``{}`` is the patch it is
-    combined with, unchanged.
-    """
-    if len(entries) == 1 and not isinstance(entries[0], (dict, Plan)):
-        entries = tuple(entries[0])
-    plans: list[Plan] = []
-    for entry in entries:
-        plan = to_plan(entry)
-        plans.append(plan.as_variant() if isinstance(plan, Patch) else plan)
-    return Variants(plans)
+    patches: list[Patch] = [
+        Patch(cls, [Assignment(names, value)]) for value in converted
+    ]
+    if len(patches) == 1:
+        return patches[0].as_alternative()
+    return Concat(patches)
 
 
 # --- Value helpers

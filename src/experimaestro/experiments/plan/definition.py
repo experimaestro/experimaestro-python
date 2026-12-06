@@ -1,89 +1,87 @@
-"""Experiment definitions and studies"""
+"""Experiment definitions"""
 
 import dataclasses
 import inspect
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Generic, TypeVar, get_args, get_origin, get_type_hints
+from types import FrameType
+from typing import TYPE_CHECKING, Any, get_args, get_origin, get_type_hints
 
 import attr
 
-from .plan import Assignment, Plan, to_plan
-from .scope import ResolvedPlan
+from .plan import Assignment, Patch, Plan, to_plan
+from .scope import ResolvedPlan, Scope
 
-S = TypeVar("S")
-
-
-class Study(Generic[S]):
-    """Experiment code that receives the whole resolved plan
-
-    Subclasses are parameterized by their specification class
-    (``class MyStudy(Study[MySpec])``) and implement :meth:`run`.
-    """
-
-    def run(self, helper, plan: ResolvedPlan[S]) -> None:
-        raise NotImplementedError()
+if TYPE_CHECKING:
+    from experimaestro.experiments.cli import ExperimentHelper
 
 
-def study_class(experiment: Any) -> type | None:
-    """The specification class of a study (or a run(helper, spec) function)"""
-    if isinstance(experiment, type) and issubclass(experiment, Study):
-        for klass in experiment.__mro__:
-            for base in getattr(klass, "__orig_bases__", ()):
-                if get_origin(base) is Study and (args := get_args(base)):
-                    if isinstance(args[0], type):
-                        return args[0]
+def run_function(experiment: Any) -> Any:
+    """The function of an experiment (unwraps an ExperimentHelper)"""
+    from experimaestro.experiments.cli import ExperimentHelper
+
+    if isinstance(experiment, ExperimentHelper):
+        return experiment.callable
+    return experiment
+
+
+def _parameter_annotation(experiment: Any) -> Any:
+    """The annotation of the second parameter of ``run(helper, x)``"""
+    fn = run_function(experiment)
+    if not callable(fn) or isinstance(fn, type):
         return None
-    fn = getattr(experiment, "callable", experiment)  # ExperimentHelper
-    if callable(fn):
+    try:
         parameters = list(inspect.signature(fn).parameters.values())
-        if len(parameters) == 2:
-            try:
-                hints = get_type_hints(fn)
-            except Exception:
-                return None
-            annotation = hints.get(parameters[1].name)
-            if isinstance(annotation, type) and attr.has(annotation):
-                return annotation
-    return None
-
-
-def _experiment_doc(experiment: Any) -> str | None:
-    """The docstring of an experiment
-
-    For a study, the docstring of its ``run`` method, or else of its class
-    (:class:`Study` itself never contributes); for a ``run(helper, spec)``
-    function, its docstring.
-    """
-    if is_study(experiment):
-        classes = [
-            klass
-            for klass in experiment.__mro__
-            if klass is not Study and issubclass(klass, Study)
-        ]
-        for klass in classes:
-            if "run" in vars(klass):
-                if doc := getattr(vars(klass)["run"], "__doc__", None):
-                    return doc
-        for klass in classes:
-            if doc := vars(klass).get("__doc__"):
-                return doc
+    except (TypeError, ValueError):
         return None
-    fn = getattr(experiment, "callable", experiment)  # ExperimentHelper
-    if inspect.isroutine(fn):
-        return fn.__doc__
+    if len(parameters) != 2:
+        return None
+    try:
+        hints = get_type_hints(fn)
+    except Exception:
+        return None
+    return hints.get(parameters[1].name)
+
+
+def _plan_argument(annotation: Any) -> type | None:
+    """``S`` if the annotation is ``Plan[S]`` or ``ResolvedPlan[S]``"""
+    origin = get_origin(annotation)
+    if isinstance(origin, type) and issubclass(origin, (Plan, Scope)):
+        args = get_args(annotation)
+        if args and isinstance(args[0], type) and attr.has(args[0]):
+            return args[0]
     return None
+
+
+def experiment_class(experiment: Any) -> type | None:
+    """The specification class of an experiment
+
+    The annotation of the second parameter of ``run(helper, spec: S)`` or
+    ``run(helper, plan: Plan[S])`` (``ResolvedPlan[S]`` is also accepted);
+    None if there is none.
+    """
+    annotation = _parameter_annotation(experiment)
+    if isinstance(annotation, type) and attr.has(annotation):
+        return annotation
+    return _plan_argument(annotation)
+
+
+def takes_plan(experiment: Any) -> bool:
+    """True for ``run(helper, plan: Plan[S])``, that receives the whole plan"""
+    return _plan_argument(_parameter_annotation(experiment)) is not None
 
 
 def experiment_doc(experiment: Any) -> tuple[str, str]:
     """The title and description given by the docstring of an experiment
 
-    The summary line (the first paragraph) is the title, the rest the
-    description; ``("", "")`` without a docstring (or for a ``"module:name"``
-    reference, not imported yet).
+    The summary line (the first paragraph) of the docstring of the run
+    function is the title, the rest the description; ``("", "")`` without a
+    docstring (or for a ``"module:name"`` reference, not imported yet).
     """
-    doc = _experiment_doc(experiment)
+    fn = run_function(experiment)
+    doc = fn.__doc__ if inspect.isroutine(fn) else None
     if not doc:
         return "", ""
     summary, *rest = re.split(r"\n\s*\n", inspect.cleandoc(doc), maxsplit=1)
@@ -102,34 +100,40 @@ def fill_doc_metadata(spec: Any, experiment: Any) -> None:
             setattr(spec, name, value)
 
 
-def is_study(experiment: Any) -> bool:
-    return isinstance(experiment, type) and issubclass(experiment, Study)
-
-
-def _default_plan():
-    from .builders import variants
-
-    return variants({})
+def _caller_module() -> str | None:
+    """The module creating a definition (outside this module and dataclasses)"""
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        name = frame.f_globals.get("__name__")
+        if name not in (__name__, "dataclasses") and not (
+            frame.f_code.co_filename.startswith("<")
+        ):
+            return name
+        frame = frame.f_back
+    return None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class ExperimentDef:
-    """What ``experimaestro run module:name`` runs: an experiment and a plan
+    """What ``experimaestro run`` runs: an experiment and a plan
 
     A frozen value: ``d.replace(plan=..., id=...)`` derives
-    another definition. Without ``id``, the runner uses
+    another definition. Without ``id``, the runner uses the module's last
+    name component if the module holds only this definition, else
     ``<module>.<variable>``. Without ``title`` (or ``description``), the
     docstring of the experiment gives it (see :func:`experiment_doc`): the
     fields hold the explicit values only, the effective ones are
     :attr:`effective_title` and :attr:`effective_description`.
     """
 
-    #: A :class:`Study` subclass, or a plain ``run(helper, spec)`` function;
-    #: ``"module:name"`` imports it when running, after ``pre_experiment``
-    experiment: type[Study] | Callable | str
-    #: The plan (default: the specification's defaults alone)
-    plan: Any = dataclasses.field(default_factory=_default_plan)
-    #: The experiment id (default: ``<module>.<variable>``)
+    #: A ``run(helper, spec: S)`` function (called once, with one
+    #: specification) or ``run(helper, plan: Plan[S])`` (called once, with the
+    #: resolved plan); ``"module:name"`` imports it when running, after
+    #: ``pre_experiment``
+    experiment: "Callable | ExperimentHelper | str"
+    #: The plan (default: the empty patch, the specification's defaults alone)
+    plan: Any = dataclasses.field(default_factory=lambda: Patch(None))
+    #: The experiment id (default: see above)
     id: str | None = None
     #: The title (default: the summary line of the experiment's docstring)
     title: str = ""
@@ -141,8 +145,13 @@ class ExperimentDef:
     tags: tuple[str, ...] = ()
     pythonpath: tuple[Path, ...] = ()
     pre_experiment: str | None = None
+    #: The module where the definition was created (not an import of it)
+    origin: str | None = dataclasses.field(
+        default=None, init=False, compare=False, repr=False
+    )
 
     def __post_init__(self):
+        object.__setattr__(self, "origin", _caller_module())
         object.__setattr__(self, "plan", to_plan(self.plan))
         object.__setattr__(self, "tags", tuple(self.tags))
         object.__setattr__(self, "pythonpath", tuple(Path(p) for p in self.pythonpath))
@@ -153,7 +162,8 @@ class ExperimentDef:
         if cls is None:
             raise TypeError(
                 f"cannot find the specification class of {self.experiment!r}:"
-                " use Study[S], or annotate the spec argument of run(helper, spec)"
+                " annotate the second parameter of run, as run(helper, spec: S)"
+                " or run(helper, plan: Plan[S])"
             )
         plan_cls = self.plan.cls
         if plan_cls is not None and not issubclass(cls, plan_cls):
@@ -183,7 +193,12 @@ class ExperimentDef:
 
     @property
     def spec_class(self) -> type | None:
-        return study_class(self.experiment)
+        return experiment_class(self.experiment)
+
+    @property
+    def takes_plan(self) -> bool:
+        """True if the experiment receives the whole plan"""
+        return takes_plan(self.experiment)
 
     def _spec_class(self) -> type:
         cls = self.spec_class

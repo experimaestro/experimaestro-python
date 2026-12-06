@@ -67,7 +67,7 @@ class ExperimentHelper:
     def decorator(cls, *args, **kwargs):
         """Decorator for the run(helper, spec) method"""
         if len(args) == 1 and len(kwargs) == 0 and inspect.isfunction(args[0]):
-            return cls(callable)
+            return cls(args[0])
 
         def wrapper(callable):
             return cls(callable)
@@ -76,9 +76,13 @@ class ExperimentHelper:
 
 
 class ExperimentCallable(Protocol):
-    """Protocol for the run function"""
+    """Protocol for the run function
 
-    def __call__(self, helper: ExperimentHelper, spec: Any): ...
+    The second argument is a specification, or the resolved plan for
+    ``run(helper, plan: Plan[Spec])``.
+    """
+
+    def __call__(self, helper: ExperimentHelper, spec: Any, /): ...
 
 
 class SpecificationLoader:
@@ -184,12 +188,13 @@ class LoadedExperiment:
 
     #: The run function (None for a definition not prepared yet)
     helper: "ExperimentHelper | None" = None
-    #: The specification given to the run function
+    #: What the run function receives: a specification, or the resolved plan
     spec: Any = None
     #: The experiment's metadata (id, tags, ...): the specification of a
     #: YAML file, or built from the definition
     metadata: ExperimentSpecification | None = None
-    #: A definition (plan modules, and YAML files of a study)
+    #: A definition (plan modules, and YAML files of a definition or of a
+    #: run function taking the plan)
     definition: Any = None
     #: True if the definition comes from a YAML file
     from_yaml: bool = True
@@ -198,6 +203,14 @@ class LoadedExperiment:
     python_path: list[Path] = attr.Factory(list)
     module: Any = None
     xp_file: Path | None = None
+    #: Written as plan.json in the run folder (for a definition)
+    plan_record: dict | None = None
+
+
+def write_plan_record(xp: "Experiment", record: dict | None):
+    """Writes plan.json in the run folder"""
+    if record is not None and xp.workdir is not None and Path(xp.workdir).is_dir():
+        (Path(xp.workdir) / "plan.json").write_text(json.dumps(record, indent=2))
 
 
 def load_yaml_experiment(  # noqa: C901
@@ -321,17 +334,17 @@ def load_yaml_experiment(  # noqa: C901
             f"Could not find run function in {xp_file if xp_file else module_name}"
         )
 
-    from experimaestro.experiments.plan.definition import is_study
+    from experimaestro.experiments.plan.definition import takes_plan
 
-    if is_study(helper):
-        # A study: the YAML file gives its plan
-        from experimaestro.experiments.plan.runner import yaml_definition
+    if takes_plan(helper):
+        # run(helper, plan: Plan[Spec]): a plan of one patch
+        from experimaestro.experiments.plan.runner import yaml_run_function
 
         if show:
             print(json.dumps(configuration))  # noqa: T201
             sys.exit(0)
         return LoadedExperiment(
-            definition=yaml_definition(helper, configuration),
+            definition=yaml_run_function(helper, configuration),
             python_path=python_path,
             module=mod,
             xp_file=xp_file,
@@ -513,7 +526,7 @@ def load_yaml_experiment(  # noqa: C901
     "--post-yaml", type=str, multiple=True, help="Add YAML file before the main one"
 )
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
-@click.argument("yaml_file", metavar="YAML_FILE|MODULE[:NAME,...]", type=str)
+@click.argument("yaml_file", metavar="YAML_FILE|FILE.py[:NAME]|MODULE[:NAME]", type=str)
 @click.command(cls=RichCommand)
 def experiments_cli(  # noqa: C901
     yaml_file: str,
@@ -602,10 +615,14 @@ def experiments_cli(  # noqa: C901
             yaml_file, pre_yaml, post_yaml, extra_conf, module_name, xp_file, show
         )
         if loaded.definition is None and (list_patches or patch_ids):
-            raise click.UsageError(
-                "--list-patches and --patch need a plan: a plan module, or a"
-                " YAML file whose experiment is a Study"
-            )
+            # A single configuration: one patch
+            if unknown := [i for i in patch_ids if i != "default"]:
+                raise click.UsageError(
+                    f"unknown patch {', '.join(unknown)}; the patches are:\ndefault"
+                )
+            if list_patches:
+                print("default")  # noqa: T201
+                sys.exit(0)
     if loaded.definition is not None:
         from experimaestro.experiments.plan.runner import prepare_definition
 
@@ -721,6 +738,7 @@ def experiments_cli(  # noqa: C901
                 xp.workspace.python_path.extend(python_path)
 
                 # Run the experiment
+                write_plan_record(xp, loaded.plan_record)
                 helper.xp = xp
                 helper.run(list(args), xp_spec)
 
@@ -854,6 +872,7 @@ def experiments_cli(  # noqa: C901
                     xp.workspace.python_path.extend(python_path)
 
                     # Run the experiment
+                    write_plan_record(xp, loaded.plan_record)
                     helper.xp = xp
 
                     helper.run(list(args), xp_spec)

@@ -1,19 +1,19 @@
 """Plan module used by test_plan_cli (made-up specification)"""
 
 from experimaestro.experiments import (
+    ExperimentHelper,
     ExperimentSpecification,
     GridSearch,
     specification,
 )
 from experimaestro.experiments.plan import (
     ExperimentDef,
-    Study,
+    ResolvedPlan,
     fields,
     grid,
     named,
     nested,
     patch,
-    variants,
 )
 
 
@@ -41,27 +41,23 @@ def base(s: Spec):
         m.dim = 32
 
 
-class Training(Study[Spec]):
-    def run(self, helper, plan):
-        for model in plan.each(p.model):
-            for t in model.each():
-                print(  # noqa: T201
-                    f"RUN {t.id} layers={t.spec.model.layers} lr={t.spec.lr}"
-                    f" decay={t.spec.decay} seed={t.spec.seed}"
-                )
+def train(helper, plan: ResolvedPlan[Spec]):
+    for model in plan.each(p.model):
+        for t in model.each():
+            print(  # noqa: T201
+                f"RUN {t.id} layers={t.spec.model.layers} lr={t.spec.lr}"
+                f" decay={t.spec.decay} seed={t.spec.seed}"
+            )
 
 
-class Documented(Training):
-    """A documented study (the documented run method wins)"""
+def train_documented(helper, plan: ResolvedPlan[Spec]):
+    """Trains the models
 
-    def run(self, helper, plan):
-        """Trains the models
-
-        Each model is trained
-        twice.
-        """
-        print(f"TITLE {plan.spec.title} / {plan.spec.description}")  # noqa: T201
-        super().run(helper, plan)
+    Each model is trained
+    twice.
+    """
+    print(f"TITLE {plan.spec.title} / {plan.spec.description}")  # noqa: T201
+    train(helper, plan)
 
 
 def run(helper, spec: Spec):
@@ -74,15 +70,18 @@ def run(helper, spec: Spec):
 
 training = ExperimentDef(
     title="A training",
-    experiment=Training,
+    experiment=train,
     plan=base >> grid(p.model.layers, [2, 4]) * grid(p.lr, [1e-3, 1e-4]),
 )
 ablation = ExperimentDef(
     id="ablation",
-    experiment=Training,
-    plan=base >> variants(named("reference", {}), {p.decay: 0.1}, {p.model.dim: 64}),
+    experiment=train,
+    plan=base >> named("reference", {}) + {p.decay: 0.1} + {p.model.dim: 64},
 )
 single = ExperimentDef(experiment=run, plan=base)
 several = ExperimentDef(experiment=run, plan=grid(p.seed, [1, 2]))
-documented = ExperimentDef(id="documented", experiment=Documented, plan=base)
+documented = ExperimentDef(id="documented", experiment=train_documented, plan=base)
 retitled = documented.replace(id="retitled", title="Another title")
+wrapped = ExperimentDef(
+    id="wrapped", experiment=ExperimentHelper(train), plan=grid(p.seed, [1, 2])
+)

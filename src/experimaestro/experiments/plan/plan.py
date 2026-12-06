@@ -42,7 +42,7 @@ class Assignment:
 
     names: tuple[str, ...]
     value: Any
-    #: Set by a grid value or a variants entry: the path is a tag
+    #: Set by a patch listed by ``+`` (or a grid value): the path is a tag
     tag: bool = False
     #: Comes from a named patch (its name stands for it in the id)
     named: bool = False
@@ -353,7 +353,9 @@ class Plan(Generic[S]):
     """An ordered, finite sequence of patches
 
     Plans are combined with ``*`` (product), ``>>`` (product, the right side
-    wins) and ``+`` (concatenation), and transformed by the methods below.
+    wins) and ``+`` (alternatives: concatenation, the patches it lists are
+    tagged), and transformed by the methods below. Plans are immutable:
+    ``plan += q`` binds ``plan`` to ``plan + q``.
     """
 
     cls: type | None = None
@@ -576,8 +578,8 @@ class Patch(Plan[S]):
             raise TypeError("the empty patch has no class: use patch(S)")
         return Recorder.create(self.cls, self, collect=False)
 
-    def as_variant(self) -> "Patch[S]":
-        """The patch as an entry of variants (its assignments are tags)
+    def as_alternative(self) -> "Patch[S]":
+        """The patch as an operand of ``+`` (its assignments are tags)
 
         The assignments of pending functions are not tags.
         """
@@ -634,7 +636,12 @@ class Product(Plan):
 
 
 class Concat(Plan):
-    """``a + b``: the patches of a, then those of b"""
+    """``a + b``: the patches of a, then those of b
+
+    The assignments of an operand that is a patch are tags (they tell the
+    alternatives apart); an operand that is a plan of several patches (a
+    grid, a sum, a product, ...) keeps its own tags.
+    """
 
     parts: tuple[Plan, ...]
 
@@ -643,6 +650,8 @@ class Concat(Plan):
         for part in parts:
             if isinstance(part, Concat):
                 flat.extend(part.parts)
+            elif isinstance(part, Patch):
+                flat.append(part.as_alternative())
             else:
                 flat.append(part)
         self.parts = tuple(flat)
@@ -735,23 +744,6 @@ class At(_Unary):
     def evaluate(self, ctx: Item) -> list[Item]:
         inner_ctx = ctx.evolve(prefix=ctx.prefix + self.names)
         return [x.evolve(prefix=ctx.prefix) for x in self.inner.evaluate(inner_ctx)]
-
-
-class Variants(Plan):
-    """The given patches in order"""
-
-    def __init__(self, entries: Iterable[Plan]):
-        self.entries = tuple(entries)
-        cls = None
-        for entry in self.entries:
-            cls = join_classes(cls, entry.cls)
-        self.cls = cls
-
-    def __repr__(self):
-        return f"variants({', '.join(repr(e) for e in self.entries)})"
-
-    def evaluate(self, ctx: Item) -> list[Item]:
-        return [y for entry in self.entries for y in entry.evaluate(ctx)]
 
 
 def assignment(path: FieldPath, value: Any, *, tag: bool = False) -> Assignment:

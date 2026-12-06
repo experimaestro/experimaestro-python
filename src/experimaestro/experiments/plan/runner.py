@@ -1,6 +1,5 @@
 """Running definitions from the command line (``experimaestro run``)"""
 
-import copy
 import dataclasses
 import importlib
 import json
@@ -20,7 +19,7 @@ from experimaestro.experiments.cli import (
     run_pre_experiment,
 )
 
-from .definition import ExperimentDef, fill_doc_metadata, is_study, study_class
+from .definition import ExperimentDef
 from .paths import (
     InvalidValue,
     default_instance,
@@ -31,7 +30,7 @@ from .paths import (
     path_type,
     string_path,
 )
-from .plan import Assignment, Patch, Plan, PlanConflict, Product, Variants
+from .plan import Assignment, Patch, PlanConflict
 from .resolve import PlanError, ResolvedPatch, _format_value
 from .scope import ResolvedPlan
 
@@ -42,9 +41,12 @@ _MODULE_RE = re.compile(r"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$")
 
 @attr.define
 class PlanTarget:
-    module: str
-    #: Names of the definitions (None: list them)
+    #: The module (None: imported from ``file``)
+    module: str | None
+    #: Names of the definitions (None: the module's only one, or list them)
     names: list[str] | None
+    #: A Python file (``path/to/xp.py``)
+    file: Path | None = None
 
 
 @attr.define(kw_only=True)
@@ -56,34 +58,56 @@ class PlanOptions:
     argv: list[str] = attr.Factory(list)
 
 
-def plan_target(argument: str) -> PlanTarget | None:
-    """The plan module and definitions named on the command line
+def _names(names: str) -> list[str] | None:
+    result = [n.strip() for n in names.split(",") if n.strip()]
+    return result or None
 
-    None if the argument is a YAML file.
+
+def plan_target(argument: str) -> PlanTarget | None:
+    """The definitions named on the command line
+
+    ``path/to/xp.py[:NAME]`` (a Python file) or ``module[:NAME]``; None if
+    the argument is a YAML file.
     """
+    file, sep, names = argument.rpartition(":")
+    if sep and file.endswith(".py"):
+        return PlanTarget(None, _names(names), Path(file))
     path = Path(argument)
+    if path.suffix == ".py":
+        return PlanTarget(None, None, path)
     if (
         path.suffix in (".yaml", ".yml")
-        or path.exists()
-        or path.with_suffix(".yaml").exists()
+        or path.is_file()
+        or Path(f"{argument}.yaml").is_file()
     ):
         return None
     module, _, names = argument.partition(":")
     if not _MODULE_RE.match(module):
         return None
-    if not names:
-        return PlanTarget(module, None)
-    return PlanTarget(module, [n.strip() for n in names.split(",") if n.strip()])
+    return PlanTarget(module, _names(names))
 
 
 def module_definitions(module: Any) -> dict[str, ExperimentDef]:
-    """The definitions of a module, with their default ids"""
+    """The definitions of a module, with their default ids
+
+    The definitions imported from another module are ignored. Without an
+    explicit id, the only definition of a module gets the module's last name
+    component, and each one of several ``<module>.<variable>``.
+    """
+    found = {
+        name: value
+        for name, value in vars(module).items()
+        if isinstance(value, ExperimentDef) and value.origin in (None, module.__name__)
+    }
     result: dict[str, ExperimentDef] = {}
     ids: dict[str, str] = {}
-    for name, value in vars(module).items():
-        if not isinstance(value, ExperimentDef):
-            continue
-        xp_id = value.id or f"{module.__name__}.{name}"
+    for name, value in found.items():
+        if value.id is not None:
+            xp_id = value.id
+        elif len(found) == 1:
+            xp_id = module.__name__.rpartition(".")[2]
+        else:
+            xp_id = f"{module.__name__}.{name}"
         if value.id is None:
             value = dataclasses.replace(value, id=xp_id)
         if (other := ids.get(xp_id)) is not None:
@@ -96,47 +120,100 @@ def module_definitions(module: Any) -> dict[str, ExperimentDef]:
     return result
 
 
-def _import_module(name: str):
-    """Imports a plan module (the current directory is in the Python path)"""
+def _add_cwd_to_path():
     if "" not in sys.path and str(Path.cwd()) not in sys.path:
         sys.path.insert(0, str(Path.cwd()))
+
+
+def _import_module(name: str):
+    """Imports a module (the current directory is in the Python path)"""
+    _add_cwd_to_path()
     try:
         return importlib.import_module(name)
     except ModuleNotFoundError as e:
         raise click.ClickException(f"{name} is neither a YAML file nor a module: {e}")
 
 
+def file_module_name(path: Path) -> tuple[str, Path]:
+    """The module name of a Python file, and the folder to import it from
+
+    In a package (folders with ``__init__.py``), the name starts at the top
+    package; otherwise, under the current directory, the path relative to it
+    (``myproject/xps/xp.py`` is ``myproject.xps.xp``); otherwise the file name
+    (imported from its folder).
+    """
+    path = path.resolve()
+    root = path.parent
+    parts = [path.stem]
+    while (root / "__init__.py").is_file():
+        parts.insert(0, root.name)
+        root = root.parent
+    if len(parts) == 1:
+        try:
+            relative = path.with_suffix("").relative_to(Path.cwd().resolve())
+        except ValueError:
+            relative = None
+        if relative is not None and all(part.isidentifier() for part in relative.parts):
+            return ".".join(relative.parts), Path.cwd().resolve()
+    return ".".join(parts), root
+
+
+def _import_file(path: Path):
+    """Imports a Python file as a module (see :func:`file_module_name`)"""
+    if not path.is_file():
+        raise click.ClickException(f"{path}: no such file")
+    name, root = file_module_name(path)
+    _add_cwd_to_path()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    module = importlib.import_module(name)
+    if Path(module.__file__ or "").resolve() != path.resolve():
+        raise click.ClickException(
+            f"{path}: importing it as {name} gives another file ({module.__file__})"
+        )
+    return module
+
+
 def load_definitions(target: PlanTarget):
-    """Imports the plan module, and gives the definition to run"""
-    module = _import_module(target.module)
+    """Imports the module, and gives the definition to run"""
+    if target.file is not None:
+        module = _import_file(target.file)
+    else:
+        assert target.module is not None
+        module = _import_module(target.module)
     definitions = module_definitions(module)
+    where = str(target.file) if target.file is not None else module.__name__
+    if not definitions:
+        raise click.ClickException(f"{where} defines no ExperimentDef")
 
-    if target.names is None:
-        if not definitions:
-            raise click.ClickException(f"{target.module} defines no ExperimentDef")
-        width = max(len(name) for name in definitions)
-        for name, definition in definitions.items():
-            title = definition.effective_title
-            title = f"  {title}" if title else ""
-            print(f"{name:<{width}}  {definition.id}{title}")  # noqa: T201
-        sys.exit(0)
+    names = target.names
+    if names is None:
+        if len(definitions) == 1:
+            names = list(definitions)
+        else:
+            width = max(len(name) for name in definitions)
+            for name, definition in definitions.items():
+                title = definition.effective_title
+                title = f"  {title}" if title else ""
+                print(f"{name:<{width}}  {definition.id}{title}")  # noqa: T201
+            sys.exit(0)
 
-    if len(target.names) > 1:
+    if len(names) > 1:
         raise click.UsageError(
             "running several definitions in one process is not supported yet:"
             " run them one by one"
         )
-    name = target.names[0]
+    name = names[0]
     if name not in definitions:
-        known = ", ".join(definitions) or "none"
+        known = ", ".join(definitions)
         raise click.ClickException(
-            f"{target.module} has no definition {name!r} (definitions: {known})"
+            f"{where} has no definition {name!r} (definitions: {known})"
         )
     definition = definitions[name]
     return LoadedExperiment(
         definition=definition,
         from_yaml=False,
-        reference=f"{target.module}:{name}",
+        reference=f"{module.__name__}:{name}",
         python_path=[p.resolve() for p in definition.pythonpath],
         module=module,
     )
@@ -390,30 +467,31 @@ def prepare_definition(loaded, options: PlanOptions):
 
     record = plan_record(definition, resolved, options.argv)
     first = resolved.patches[0].spec
-    helper: ExperimentHelper
-    if isinstance(definition.experiment, type) and is_study(definition.experiment):
-        helper = PlanHelper(definition.experiment, resolved, record)
-    else:
-        if len(resolved) > 1:
-            raise click.ClickException(
-                f"{definition.id}: the plan has {len(resolved)} patches, and"
-                " run(helper, spec) takes one specification: use a Study (or"
-                " --patch ID)"
-            )
-        experiment = definition.experiment
-        assert not isinstance(experiment, str)
-        helper = (
-            experiment
-            if isinstance(experiment, ExperimentHelper)
-            else ExperimentHelper(cast(Any, experiment))
+    experiment = definition.experiment
+    assert not isinstance(experiment, str)
+    if definition.takes_plan:
+        argument: Any = resolved
+    elif len(resolved) > 1:
+        raise click.ClickException(
+            f"{definition.id}: the plan has {len(resolved)} patches, and"
+            " run(helper, spec) takes one specification: use"
+            " run(helper, plan: Plan[Spec]) (or --patch ID)"
         )
+    else:
+        argument = first
+    helper = (
+        experiment
+        if isinstance(experiment, ExperimentHelper)
+        else ExperimentHelper(cast(Any, experiment))
+    )
     return LoadedExperiment(
         helper=helper,
-        spec=first,
+        spec=argument,
         metadata=_metadata(definition, first),
         python_path=loaded.python_path,
         module=loaded.module,
         xp_file=loaded.xp_file,
+        plan_record=record,
     )
 
 
@@ -431,161 +509,30 @@ def _metadata(definition: ExperimentDef, spec: Any):
     )
 
 
-class PlanHelper(ExperimentHelper):
-    """Runs a study with the resolved plan"""
-
-    def __init__(self, study: type, resolved: ResolvedPlan, record: dict):
-        super().__init__(self._run_study)
-        self.study = study
-        self.resolved = resolved
-        self.record = record
-
-    def _run_study(self, helper, spec):
-        raise AssertionError("not called")
-
-    def run(self, args: list[str], spec):
-        if args:
-            raise click.UsageError(f"unexpected arguments: {' '.join(args)}")
-        workdir = getattr(self.xp, "workdir", None)
-        if workdir is not None and Path(workdir).is_dir():
-            (Path(workdir) / "plan.json").write_text(json.dumps(self.record, indent=2))
-        self.study().run(self, self.resolved)
+# --- YAML files: a single configuration
 
 
-# --- YAML files of a study
+def single_configuration(
+    definition: ExperimentDef, configuration: dict, where: str
+) -> ExperimentDef:
+    """The definition whose plan is the configuration of a YAML file
 
-
-def yaml_definition(study: type, configuration: dict) -> ExperimentDef:
-    """The definition of a YAML file whose experiment is a study
-
-    Field values (and imports) give a patch ``base``, the grid search (the
-    ``grid_search:`` block and ``GridSearch[T]`` values, deprecated) a plan
-    ``axes``, and the plan is ``base >> axes``.
-    """
-    from experimaestro.experiments.grid import (
-        GenericParams,
-        discover_grid_params,
-        finalize_config,
-        set_nested_attr,
-    )
-    from experimaestro.utils.config import validate_attrs
-
-    from .builders import grid
-
-    cls = study_class(study)
-    assert cls is not None
-    try:
-        spec: Any = validate_attrs(cls, configuration)
-    except Exception as e:
-        raise click.ClickException(f"Error in the experiment specification:\n\n{e}")
-
-    axes: dict[str, list[Any]] = {
-        path: gp.as_list() for path, gp in discover_grid_params(spec).items()
-    }
-    config_dicts = None
-    if getattr(spec, "grid_search", None):
-        explicit = dict(spec.grid_search)
-        config_dicts = explicit.pop("config_dicts", None)
-        for path, value in explicit.items():
-            gp = (
-                value
-                if isinstance(value, GenericParams)
-                else GenericParams.from_any(value)
-            )
-            axes[path] = gp.as_list()
-
-    if config_dicts or any(len(values) > 1 for values in axes.values()):
-        from experimaestro.experiments.grid import warn_grid_deprecated
-
-        warn_grid_deprecated("the grid search of a YAML file", stacklevel=2)
-
-    base_spec = copy.deepcopy(spec)
-    for path, values in axes.items():
-        set_nested_attr(base_spec, path, values[0])
-    if hasattr(base_spec, "grid_search"):
-        base_spec.grid_search = None
-    fill_doc_metadata(base_spec, study)
-    finalize_config(base_spec)
-    base: Patch = Patch(
-        cls,
-        [Assignment((f.name,), getattr(base_spec, f.name)) for f in attr.fields(cls)],
-    )
-
-    plans: list[Plan] = []
-    try:
-        for path, values in axes.items():
-            if len(values) > 1:
-                plans.append(grid(string_path(cls, path), values))
-        if config_dicts:
-            if isinstance(config_dicts, GenericParams):
-                config_dicts = config_dicts.values_list
-            entries: list[Plan] = []
-            for entry in config_dicts or []:
-                entries.append(
-                    Patch(
-                        cls,
-                        [
-                            Assignment(
-                                path_names(p := string_path(cls, key)),
-                                convert(path_type(p), value),
-                                tag=True,
-                            )
-                            for key, value in entry.items()
-                        ],
-                    )
-                )
-            plans.append(Variants(entries))
-    except (UnknownField, InvalidValue) as e:
-        raise click.ClickException(f"grid search: {e}")
-
-    plan: Plan = base
-    if plans:
-        axes_plan = plans[0]
-        for other in plans[1:]:
-            axes_plan = Product(axes_plan, other, strict=True)
-        plan = Product(base, axes_plan, strict=False)
-    return ExperimentDef(
-        experiment=study, plan=plan, id=getattr(spec, "id", None) or None
-    )
-
-
-def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
-    """The definition of a YAML file with an ``experiment: module:name`` key
-
-    The file gives a single configuration: its values make the only patch of
-    the plan. ``name`` is a definition (its plan is replaced, its metadata
-    kept), a :class:`Study` or a ``run(helper, spec)`` function.
+    The values of the file make the only patch of the plan (the definition's
+    plan is replaced, its metadata kept).
     """
     from experimaestro.experiments.grid import discover_grid_params, finalize_config
     from experimaestro.utils.config import validate_attrs
 
-    module_name, _, name = reference.partition(":")
-    if not _MODULE_RE.match(module_name) or not name:
-        raise click.ClickException(
-            f"experiment: {reference!r} is not of the form module:name"
-        )
-    module = _import_module(module_name)
-    if not hasattr(module, name):
-        raise click.ClickException(f"experiment: {module_name} has no {name!r}")
-    value = getattr(module, name)
-    try:
-        if isinstance(value, ExperimentDef):
-            definition = module_definitions(module)[name]
-        else:
-            definition = ExperimentDef(experiment=value, id=f"{module_name}.{name}")
-        definition = _import_experiment(definition)
-        cls = definition._spec_class()
-    except TypeError as e:
-        raise click.ClickException(f"experiment: {reference}: {e}")
-
+    cls = definition._spec_class()
     try:
         spec: Any = validate_attrs(cls, configuration)
     except Exception as e:
         raise click.ClickException(f"Error in the experiment specification:\n\n{e}")
     if discover_grid_params(spec) or getattr(spec, "grid_search", None):
         raise click.ClickException(
-            "a YAML file with experiment: gives a single configuration:"
-            f" write the grid search in the plan ({reference})"
+            f"{where}: a YAML file gives a single configuration: write the runs"
+            " to compare as a plan (an ExperimentDef), and their experiment as"
+            " run(helper, plan: Plan[Spec])"
         )
     finalize_config(spec)
     names = {f.name for f in attr.fields(cls)}
@@ -598,3 +545,44 @@ def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
         ],
     )
     return definition.replace(plan=patch)
+
+
+def yaml_run_function(run: Any, configuration: dict) -> ExperimentDef:
+    """The definition of a YAML file (``module:`` or ``file:``) whose ``run``
+    function takes the plan: a plan of one patch"""
+    definition = ExperimentDef(experiment=run, id=configuration.get("id") or None)
+    return single_configuration(definition, configuration, "run(helper, plan)")
+
+
+def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
+    """The definition of a YAML file with an ``experiment: module:name`` key
+
+    The file gives a single configuration: its values make the only patch of
+    the plan. ``name`` is a definition (its plan is replaced, its metadata
+    kept) or a run function.
+    """
+    module_name, _, name = reference.partition(":")
+    if not _MODULE_RE.match(module_name) or not name:
+        raise click.ClickException(
+            f"experiment: {reference!r} is not of the form module:name"
+        )
+    module = _import_module(module_name)
+    if not hasattr(module, name):
+        raise click.ClickException(f"experiment: {module_name} has no {name!r}")
+    value = getattr(module, name)
+    try:
+        if isinstance(value, ExperimentDef):
+            definitions = module_definitions(module)
+            if name not in definitions:
+                raise click.ClickException(
+                    f"experiment: {reference}: the definition is imported from"
+                    f" {value.origin}: name it there"
+                )
+            definition = definitions[name]
+        else:
+            definition = ExperimentDef(experiment=value, id=f"{module_name}.{name}")
+        definition = _import_experiment(definition)
+        definition._spec_class()
+    except TypeError as e:
+        raise click.ClickException(f"experiment: {reference}: {e}")
+    return single_configuration(definition, configuration, reference)

@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 GRID_DEPRECATION = (
     "grid search in YAML files (GridSearch[T] values, grid_search:,"
     " config_dicts, generate_grid) is deprecated and will be removed:"
-    " write the runs as a plan (grid(...), variants(...)); a YAML file"
-    " gives a single configuration"
+    " write the runs as a plan (grid(...), patches combined with +); a YAML"
+    " file gives a single configuration"
 )
 
 
@@ -392,7 +392,7 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
            contains the parameter values that were set for that specification.
 
     .. deprecated::
-        Write the runs as a plan (``grid(...)``, ``variants(...)``).
+        Write the runs as a plan (``grid(...)``, patches combined with ``+``).
     """
     warn_grid_deprecated("generate_grid()")
     # 1. Discover inline grid parameters

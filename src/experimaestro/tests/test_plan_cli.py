@@ -1,4 +1,4 @@
-"""Tests of `experimaestro run` with plan modules and YAML files of studies"""
+"""Tests of `experimaestro run` with plan modules and YAML files"""
 
 import json
 import sys
@@ -26,8 +26,14 @@ def run(tmp_path, monkeypatch):
         return result
 
     yield invoke
-    for name in ("plans_fixture", "plans_yaml_fixture"):
-        sys.modules.pop(name, None)
+    for name in list(sys.modules):
+        if name in (
+            "plans_fixture",
+            "plans_yaml_fixture",
+            "plans_grid_fixture",
+            "proj",
+        ) or (name.startswith(("proj.", "pkg"))):
+            sys.modules.pop(name, None)
 
 
 def test_list_definitions(run):
@@ -53,13 +59,20 @@ def test_list_patches(run):
     assert result.output.splitlines() == ["reference", "decay=0.1", "dim=64"]
 
 
-def test_run_study(run):
+def test_run_plan_function(run):
     result = run("plans_fixture:training")
     assert result.exit_code == 0, result.output
     assert "RUN layers=4,lr=0.0001 layers=4 lr=0.0001 decay=0.0 seed=12" in (
         result.output
     )
     assert result.output.count("RUN ") == 4
+
+
+def test_wrapped_plan_function(run):
+    result = run("plans_fixture:wrapped")
+    assert result.exit_code == 0, result.output
+    assert result.output.count("RUN ") == 2
+    assert "RUN seed=2 layers=2" in result.output
 
 
 def test_patch_option(run):
@@ -96,7 +109,7 @@ def test_plain_run_function(run):
     assert "PLAIN lr=0.001 seed=12" in result.output
     result = run("plans_fixture:several")
     assert result.exit_code != 0
-    assert "use a Study" in result.output
+    assert "use run(helper, plan: Plan[Spec]) (or --patch ID)" in result.output
     result = run("plans_fixture:several", "--patch", "seed=2")
     assert "PLAIN lr=0.001 seed=2" in result.output
 
@@ -117,33 +130,52 @@ def test_plan_is_recorded(run, tmp_path):
     assert data["patches"][2]["tags"] == {"dim": 64}
 
 
-@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
-def test_yaml_study(run):
-    yaml_file = str(FIXTURES / "study.yaml")
-    result = run(yaml_file, "--list-patches")
+def test_yaml_plan_function(run, tmp_path):
+    # module: with run(helper, plan: Plan[Spec]): a plan of one patch
+    config = tmp_path / "plan.yaml"
+    config.write_text(
+        "id: yaml-plan\nmodule: plans_yaml_fixture\nmodel:\n  layers: 4\n"
+    )
+    result = run(str(config), "-c", "lr=0.01")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines()[-4:] == [
-        "layers=2,lr=0.01",
-        "layers=2,lr=0.001,decay=0.1",
-        "layers=4,lr=0.01",
-        "layers=4,lr=0.001,decay=0.1",
-    ]
-    result = run(yaml_file)
-    assert result.exit_code == 0, result.output
-    assert "RUN layers=4,lr=0.01 layers=4 lr=0.01 decay=0.0" in result.output
+    assert "TITLE A plan function run from a YAML file PATCHES 1" in result.output
+    assert "RUN default layers=4 lr=0.01 decay=0.0" in result.output
+    result = run(str(config), "--list-patches")
+    assert result.output.splitlines()[-1:] == ["default"]
+
+    # A grid search is refused
+    config.write_text(
+        "id: yaml-plan\nmodule: plans_yaml_fixture\nmodel:\n  layers: [2, 4]\n"
+    )
+    result = run(str(config))
+    assert result.exit_code != 0
+    assert "a YAML file gives a single configuration" in result.output
+    assert "run(helper, plan: Plan[Spec])" in result.output
 
 
-def test_list_patches_needs_a_plan(run, tmp_path):
+def test_list_patches_of_a_yaml_file(run, tmp_path):
     (tmp_path / "plain.yaml").write_text("id: plain\nmodule: plans_fixture\n")
     result = run(str(tmp_path / "plain.yaml"), "--list-patches")
-    assert result.exit_code != 0
-    assert "need a plan" in result.output
-
-
-def test_yaml_grid_search_is_deprecated(run):
-    with pytest.warns(FutureWarning, match="grid search in YAML files"):
-        result = run(str(FIXTURES / "study.yaml"), "--list-patches")
     assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[-1:] == ["default"]
+    result = run(str(tmp_path / "plain.yaml"), "--patch", "default")
+    assert result.exit_code == 0, result.output
+    assert "PLAIN lr=0.001" in result.output
+    result = run(str(tmp_path / "plain.yaml"), "--patch", "nope")
+    assert result.exit_code != 0
+    assert "unknown patch nope" in result.output
+
+
+def test_yaml_grid_search_is_deprecated(run, tmp_path):
+    # Still expanded by generate_grid in a run(helper, spec) function
+    config = tmp_path / "grid.yaml"
+    config.write_text(
+        "id: grid\nmodule: plans_grid_fixture\nmodel:\n  layers: [2, 4]\n"
+    )
+    with pytest.warns(FutureWarning, match="grid search in YAML files"):
+        result = run(str(config))
+    assert result.exit_code == 0, result.output
+    assert result.output.count("GRID ") == 2
 
 
 def test_export_a_patch_as_a_yaml_file(run, tmp_path):
@@ -179,6 +211,13 @@ def test_yaml_experiment(run, tmp_path):
     result = run(str(config))
     assert result.exit_code != 0
     assert "gives a single configuration" in result.output
+
+    # A plan function receives a plan of one patch
+    config.write_text("experiment: plans_fixture:train\nid: one\nlr: 0.5\n")
+    result = run(str(config))
+    assert result.exit_code == 0, result.output
+    assert "RUN default layers=2 lr=0.5 decay=0.0 seed=0" in result.output
+    assert result.output.count("RUN ") == 1
 
     config.write_text("experiment: plans_fixture:nothing\n")
     result = run(str(config))
@@ -223,8 +262,95 @@ def test_title_and_description_from_the_docstring(run, tmp_path):
     assert "title=Set" in result.output
 
 
-@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
-def test_yaml_study_title_from_the_docstring(run):
-    result = run(str(FIXTURES / "study.yaml"))
+def test_yaml_plan_function_title_from_the_docstring(run, tmp_path):
+    (tmp_path / "plan.yaml").write_text("id: x\nmodule: plans_yaml_fixture\n")
+    result = run(str(tmp_path / "plan.yaml"))
     assert result.exit_code == 0, result.output
-    assert "TITLE A study run from a YAML file" in result.output
+    assert "TITLE A plan function run from a YAML file" in result.output
+
+
+# --- Targets: Python files and modules of one definition
+
+
+def test_python_file_target(run, monkeypatch):
+    monkeypatch.chdir(FIXTURES)
+    result = run("proj/xps/rates.py", "--list-patches")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == ["lr=0.1", "lr=0.01"]
+    result = run("proj/xps/rates.py")
+    assert result.exit_code == 0, result.output
+    assert "RUN lr=0.01 lr=0.01 seed=0" in result.output
+
+    # The module imports another definition: only its own one counts
+    result = run("proj/xps/rates_seeds.py", "--list-patches")
+    assert result.exit_code == 0, result.output
+    assert len(result.output.splitlines()) == 6
+    assert result.output.splitlines()[0] == "lr=0.1,seed=1"
+
+    result = run("proj/xps/rates.py:nope")
+    assert result.exit_code != 0
+    assert "has no definition 'nope' (definitions: xp)" in result.output
+    result = run("proj/xps/nothing.py")
+    assert result.exit_code != 0
+    assert "no such file" in result.output
+
+
+def test_single_definition_default_id(run, monkeypatch, tmp_path):
+    from experimaestro.experiments.plan.runner import (
+        load_definitions,
+        plan_target,
+    )
+
+    monkeypatch.chdir(FIXTURES)
+    for argument in ("proj.xps.rates", "proj/xps/rates.py", "proj.xps.rates:xp"):
+        target = plan_target(argument)
+        assert target is not None
+        loaded = load_definitions(target)
+        assert loaded.definition.id == "rates", argument
+        assert loaded.reference == "proj.xps.rates:xp"
+    seeds = load_definitions(plan_target("proj.xps.rates_seeds"))
+    assert seeds.definition.id == "rates_seeds"
+    assert seeds.definition.effective_title == "Three seeds"
+
+    # Several definitions: <module>.<variable>
+    loaded = load_definitions(plan_target("plans_fixture:training"))
+    assert loaded.definition.id == "plans_fixture.training"
+
+    # The experiment runs in the folder of its id
+    result = run("proj/xps/rates.py", dry_run=False)
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "workdir" / "experiments" / "rates").is_dir()
+
+
+def test_python_file_in_a_package(run, tmp_path):
+    from experimaestro.experiments.plan.runner import file_module_name
+
+    package = tmp_path / "pkgroot" / "pkgxp"
+    (package / "xps").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "xps" / "__init__.py").write_text("")
+    (package / "experiment.py").write_text(
+        (FIXTURES / "proj" / "experiment.py").read_text()
+    )
+    (package / "xps" / "lr.py").write_text(
+        "from experimaestro.experiments.plan import ExperimentDef, grid\n"
+        "from ..experiment import p, run\n\n"
+        "xp = ExperimentDef(experiment=run, plan=grid(p.lr, [0.5, 0.25]))\n"
+    )
+    assert file_module_name(package / "xps" / "lr.py") == (
+        "pkgxp.xps.lr",
+        tmp_path / "pkgroot",
+    )
+    result = run(str(package / "xps" / "lr.py"), "--list-patches")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == ["lr=0.5", "lr=0.25"]
+
+
+def test_plan_target():
+    from experimaestro.experiments.plan.runner import PlanTarget, plan_target
+
+    assert plan_target("a/b.py") == PlanTarget(None, None, Path("a/b.py"))
+    assert plan_target("a/b.py:x") == PlanTarget(None, ["x"], Path("a/b.py"))
+    assert plan_target("a.b") == PlanTarget("a.b", None)
+    assert plan_target("a.b:x,y") == PlanTarget("a.b", ["x", "y"])
+    assert plan_target("a/b.yaml") is None

@@ -3,8 +3,8 @@
 See the documentation (Experiments > Patches and plans).
 """
 
-from .builders import arange, geometric, geomspace, grid, linspace, variants
-from .definition import ExperimentDef, Study
+from .builders import arange, geometric, geomspace, grid, linspace
+from .definition import ExperimentDef
 from .patch import Recorder, named, nested, patch
 from .paths import (
     FieldPath,
@@ -33,7 +33,6 @@ __all__ = [
     "ResolvedPlan",
     "Scope",
     "SpecView",
-    "Study",
     "UnknownField",
     "UnresolvedField",
     "VaryingField",
@@ -48,5 +47,4 @@ __all__ = [
     "nested",
     "patch",
     "resolve",
-    "variants",
 ]

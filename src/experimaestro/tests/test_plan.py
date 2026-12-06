@@ -9,10 +9,10 @@ from experimaestro.experiments.plan import (
     ExperimentDef,
     InvalidValue,
     Patch,
+    Plan,
     PlanConflict,
     PlanError,
     SpecView,
-    Study,
     UnknownField,
     UnresolvedField,
     VaryingField,
@@ -27,7 +27,6 @@ from experimaestro.experiments.plan import (
     nested,
     patch,
     resolve,
-    variants,
 )
 from experimaestro.experiments.plan.scope import ResolvedPlan
 
@@ -189,7 +188,7 @@ def test_operators():
     with pytest.raises(PlanConflict):
         patch({p.recipe: Recipe()}) * {p.recipe.lr: 0.2}
     assert [x.spec.seed for x in resolve(a >> {p.seed: 2}, Spec)] == [2]
-    assert ids(grid(p.seed, [1, 2]) + {p.name: "x"}) == ["seed=1", "seed=2", "default"]
+    assert ids(grid(p.seed, [1, 2]) + {p.name: "x"}) == ["seed=1", "seed=2", "name=x"]
     with pytest.raises(TypeError):
         {p.seed: 1} >> {p.seed: 2}
     # A leading dict is wrapped, the others are plain dicts
@@ -258,13 +257,9 @@ base = patch(
     }
 )
 core = grid(r.penalty, [0.02, 0.05, 0.10])
-checks = variants(
-    named("zero-bias", {r.bias: 0.0}),
-    named("aux", {r.aux: 0.05}),
-)
-normalized = {r.encoder.normalized: True} >> variants(
-    named("normalized", {}),
-    named("rank", {r.aux: 0.05, r.encoder.rank_weights: True}),
+checks = named("zero-bias", {r.bias: 0.0}) + named("aux", {r.aux: 0.05})
+normalized = {r.encoder.normalized: True} >> (
+    named("normalized", {}) + named("rank", {r.aux: 0.05, r.encoder.rank_weights: True})
 )
 
 
@@ -297,7 +292,7 @@ def test_short_names_are_unique_suffixes():
 
 
 def test_id_quoting():
-    assert ids(variants({p.name: "a b"}, {p.name: "x=y"})) == [
+    assert ids(patch({p.name: "a b"}) + {p.name: "x=y"}) == [
         'name="a b"',
         'name="x=y"',
     ]
@@ -305,7 +300,7 @@ def test_id_quoting():
 
 def test_duplicate_ids_and_patches(caplog):
     with pytest.raises(PlanError, match="same id"):
-        resolve(variants(named("a", {p.seed: 1}), named("a", {p.seed: 2})), Spec)
+        resolve(named("a", {p.seed: 1}) + named("a", {p.seed: 2}), Spec)
     with caplog.at_level(logging.WARNING):
         assert ids(grid(p.seed, [1, 2]) + grid(p.seed, [2])) == ["seed=1", "seed=2"]
     assert "repeats" in caplog.text
@@ -314,7 +309,7 @@ def test_duplicate_ids_and_patches(caplog):
 def test_tag_and_untag():
     v = p.recipe.encoder
     prefix = {v.normalized: True}
-    plan = (prefix >> variants({v.features: 8}, {v.features: 16})).tag(v)
+    plan = (prefix >> (patch({v.features: 8}) + {v.features: 16})).tag(v)
     assert ids(plan) == [
         "features=8,normalized=True",
         "features=16,normalized=True",
@@ -374,8 +369,13 @@ def test_at():
     inner = grid(p.seed, [1, 2]).map(lambda s: {p.name: f"seed{s.seed}"})
     plan = {q.shared: 3} >> (inner.at(q.left) + {q.right: patch({p.seed: 7})})
     resolved = resolve(plan, Pair)
-    assert [x.id for x in resolved] == ["seed=1", "seed=2", "default"]
-    assert resolved[0].tag_paths == {"seed": "left.seed"}
+    # The patch listed by + is tagged (short names: the two seeds)
+    assert [x.id for x in resolved] == [
+        "left.seed=1",
+        "left.seed=2",
+        "right.seed=7",
+    ]
+    assert resolved[0].tag_paths == {"left.seed": "left.seed"}
     assert resolved[0].spec.left.name == "seed1"
     assert resolved[0].spec.right is None
     assert resolved[2].spec.right.seed == 7
@@ -425,9 +425,8 @@ def test_varying_field_is_not_attribute_error():
 # --- Definitions
 
 
-class SpecStudy(Study[Spec]):
-    def run(self, helper, plan):
-        pass
+def run_plan(helper, plan: Plan[Spec]):
+    pass
 
 
 def run_plain(helper, spec: Spec):
@@ -435,16 +434,16 @@ def run_plain(helper, spec: Spec):
 
 
 def test_definition():
-    d = ExperimentDef(id="xp", experiment=SpecStudy, plan=grid(p.seed, [1, 2]))
+    d = ExperimentDef(id="xp", experiment=run_plan, plan=grid(p.seed, [1, 2]))
     resolved = d.resolve()
     assert [x.spec.id for x in resolved.patches] == ["xp", "xp"]
-    assert ExperimentDef(experiment=SpecStudy).resolve().spec.id == "test"
+    assert ExperimentDef(experiment=run_plan).resolve().spec.id == "test"
     assert ExperimentDef(experiment=run_plain).spec_class is Spec
     assert len(ExperimentDef(experiment=run_plain).resolve()) == 1
 
     with pytest.raises(TypeError):
         ExperimentDef(
-            experiment=SpecStudy,
+            experiment=run_plan,
             plan=grid(fields(Pair).shared, [1]),
         )
 
@@ -454,13 +453,13 @@ def test_required_fields():
     class Required:
         value: int
 
-    class RequiredStudy(Study[Required]):
+    def run_required(helper, plan: Plan[Required]):
         pass
 
     with pytest.raises(PlanError, match="value is required"):
-        ExperimentDef(experiment=RequiredStudy).resolve()
+        ExperimentDef(experiment=run_required).resolve()
     resolved = ExperimentDef(
-        experiment=RequiredStudy, plan={fields(Required).value: 1}
+        experiment=run_required, plan={fields(Required).value: 1}
     ).resolve()
     assert resolved.spec.value == 1
 
@@ -491,7 +490,7 @@ def test_pending_patch_operations():
     q = patch({p.recipe.lr: 0.25}).map(double_lr)
 
     # named: the id, and the mapped values are named too
-    (r1,) = resolve(variants(named("doubled", q)), Spec)
+    (r1,) = resolve(named("doubled", q), Spec)
     assert (r1.id, r1.spec.recipe.bias) == ("doubled", 0.5)
 
     # * checks the mapped values at resolution
@@ -542,7 +541,7 @@ def test_extending_a_pending_patch():
 def test_definition_replace_adds_seeds():
     one_seed = ExperimentDef(
         id="xp",
-        experiment=SpecStudy,
+        experiment=run_plan,
         plan=patch({p.seed: 12}) >> grid(p.recipe.lr, [0.1, 0.2]),
     )
     seeds = one_seed.replace(plan=one_seed.plan >> grid(p.seed, [12, 13, 14]))
@@ -564,31 +563,21 @@ def test_definition_replace_adds_seeds():
 # --- Title and description from the docstring
 
 
-class DocumentedRun(Study[Spec]):
-    """Not used: run is documented"""
+def run_penalties(helper, plan: Plan[Spec]):
+    """Compares the penalties
 
-    def run(self, helper, plan):
-        """Compares the penalties
+    The penalties are compared
+      on two datasets.
 
-        The penalties are compared
-          on two datasets.
-
-        With three seeds.
-        """
+    With three seeds.
+    """
 
 
-class DocumentedClass(Study[Spec]):
+def run_biases(helper, plan: ResolvedPlan[Spec]):
     """Compares the biases
 
     A longer description.
     """
-
-    def run(self, helper, plan):
-        pass
-
-
-class InheritedRun(DocumentedRun):
-    pass
 
 
 def run_documented(helper, spec: Spec):
@@ -599,16 +588,18 @@ def test_experiment_doc():
     from experimaestro.experiments import ExperimentHelper
     from experimaestro.experiments.plan.definition import experiment_doc
 
-    assert experiment_doc(DocumentedRun) == (
+    assert experiment_doc(run_penalties) == (
         "Compares the penalties",
         "The penalties are compared\n  on two datasets.\n\nWith three seeds.",
     )
-    assert experiment_doc(DocumentedClass) == (
+    assert experiment_doc(run_biases) == (
         "Compares the biases",
         "A longer description.",
     )
-    assert experiment_doc(InheritedRun)[0] == "Compares the penalties"
-    assert experiment_doc(SpecStudy) == ("", "")
+    assert experiment_doc(ExperimentHelper(run_penalties))[0] == (
+        "Compares the penalties"
+    )
+    assert experiment_doc(run_plan) == ("", "")
     assert experiment_doc(run_documented) == ("Runs one configuration", "")
     assert experiment_doc(ExperimentHelper(run_documented))[0] == (
         "Runs one configuration"
@@ -618,7 +609,7 @@ def test_experiment_doc():
 
 
 def test_definition_title_from_docstring():
-    d = ExperimentDef(id="xp", experiment=DocumentedRun)
+    d = ExperimentDef(id="xp", experiment=run_penalties)
     assert d.title == "" and d.effective_title == "Compares the penalties"
     spec = d.resolve().spec
     assert spec.title == "Compares the penalties"
@@ -628,7 +619,7 @@ def test_definition_title_from_docstring():
     )
 
     # Explicit values win, field by field
-    explicit = ExperimentDef(id="xp", experiment=DocumentedRun, title="Penalties")
+    explicit = ExperimentDef(id="xp", experiment=run_penalties, title="Penalties")
     spec = explicit.resolve().spec
     assert spec.title == "Penalties"
     assert spec.description.startswith("The penalties are compared")
@@ -641,5 +632,118 @@ def test_definition_title_from_docstring():
     spec = seeds.resolve().spec
     assert spec.title == "Penalties, 3 seeds"
     assert spec.description.startswith("The penalties are compared")
-    other = d.replace(experiment=DocumentedClass)
+    other = d.replace(experiment=run_biases)
     assert other.effective_title == "Compares the biases"
+
+
+# --- Spec and plan functions
+
+
+def test_annotation_dispatch():
+    from experimaestro.experiments import ExperimentHelper
+    from experimaestro.experiments.plan.definition import (
+        experiment_class,
+        takes_plan,
+    )
+
+    def untyped(helper, plan):
+        pass
+
+    def unparameterized(helper, plan: Plan):
+        pass
+
+    def string_annotation(helper, plan: "Plan[Spec]"):
+        pass
+
+    for fn, cls, plan in (
+        (run_plain, Spec, False),
+        (run_plan, Spec, True),
+        (run_biases, Spec, True),  # ResolvedPlan[Spec]
+        (string_annotation, Spec, True),
+        (ExperimentHelper(run_plan), Spec, True),
+        (ExperimentHelper(run_plain), Spec, False),
+        (untyped, None, False),
+        (unparameterized, None, False),
+    ):
+        assert experiment_class(fn) is cls, fn
+        assert takes_plan(fn) is plan, fn
+
+    d = ExperimentDef(experiment=ExperimentHelper(run_plan))
+    assert d.spec_class is Spec and d.takes_plan
+    assert not ExperimentDef(experiment=run_plain).takes_plan
+    with pytest.raises(TypeError, match="run\\(helper, plan: Plan\\[S\\]\\)"):
+        ExperimentDef(experiment=untyped)
+    # Imported when running
+    assert ExperimentDef(experiment="module:name").spec_class is None
+
+
+def test_definitions_know_their_module():
+    d = ExperimentDef(experiment=run_plan)
+    assert d.origin == __name__
+    assert d.replace(id="other").origin == __name__
+
+
+# --- Alternatives (+)
+
+
+def test_sum_tags_the_patches_it_lists():
+    # Named patches: their names
+    assert ids(named("small", {p.seed: 1}) + named("big", {p.seed: 2})) == [
+        "small",
+        "big",
+    ]
+    # Plain patches: what they assign
+    lr = p.recipe.lr
+    assert ids(patch({lr: 1e-3}) + patch({lr: 1e-4})) == ["lr=0.001", "lr=0.0001"]
+    # The empty patch: the reference run
+    plan = named("reference", {}) + {p.recipe.bias: 1.0}
+    assert ids(plan) == ["reference", "bias=1.0"]
+    assert ids(patch({}) + {p.recipe.bias: 1.0}) == ["default", "bias=1.0"]
+
+    # Nested sums: the same as one sum
+    nested_sum = (patch({p.seed: 1}) + {p.seed: 2}) + ({p.seed: 3} + patch({p.seed: 4}))
+    assert ids(nested_sum) == ["seed=1", "seed=2", "seed=3", "seed=4"]
+
+    # The shared values on the left of >> are not tags
+    shared = patch({p.name: "shared", p.recipe.bias: 2.0})
+    plan = shared >> (patch({lr: 0.1}) + {p.seed: 3})
+    assert ids(plan) == ["lr=0.1", "seed=3"]
+    assert [x.spec.name for x in resolve(plan, Spec)] == ["shared", "shared"]
+
+    # A patch combined with >> is one patch: all its assignments are tags
+    assert ids((shared >> {lr: 0.1}) + {p.seed: 3}) == [
+        "name=shared,bias=2.0,lr=0.1",
+        "seed=3",
+    ]
+    # A plan of several patches keeps its tags
+    product = grid(p.seed, [1, 2]) >> {lr: 0.1}
+    assert ids(product + {p.recipe.bias: 1.0}) == ["seed=1", "seed=2", "bias=1.0"]
+
+
+def test_grid_is_a_sum_of_patches():
+    lr = p.recipe.lr
+    values = [0.1, 0.01, 0.001]
+    as_sum = patch({lr: 0.1}) + {lr: 0.01} + {lr: 0.001}
+    assert ids(grid(lr, values)) == ids(as_sum) == ["lr=0.1", "lr=0.01", "lr=0.001"]
+    assert [x.tags for x in resolve(grid(lr, values), Spec)] == [
+        x.tags for x in resolve(as_sum, Spec)
+    ]
+    # One value is still a tag
+    assert ids(grid(lr, [0.1])) == ["lr=0.1"]
+
+
+def test_in_place_operators():
+    plan = patch({p.seed: 1})
+    first = plan
+    plan += {p.seed: 2}
+    plan += named("third", {p.seed: 3})
+    assert ids(plan) == ["seed=1", "seed=2", "third"]
+    assert ids(first) == ["default"]  # plans are immutable
+
+    plan >>= {p.name: "n"}
+    assert [x.spec.name for x in resolve(plan, Spec)] == ["n"] * 3
+    plan *= grid(p.recipe.lr, [0.1, 0.2])
+    assert len(resolve(plan, Spec)) == 6
+    with pytest.raises(PlanConflict):
+        plan *= {p.name: "m"}
+        resolve(plan, Spec)
