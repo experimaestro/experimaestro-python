@@ -1,6 +1,7 @@
 """Refactoring commands for experimaestro codebase patterns"""
 
 import ast
+import logging
 import sys
 from pathlib import Path
 from collections.abc import Iterator
@@ -266,3 +267,79 @@ def default_values(path: Path, perform: bool):
             cprint("Run with --perform to apply changes.", "yellow")
 
     sys.exit(0 if perform or total_changes == 0 else 1)
+
+
+@refactor.command(name="yaml-to-plan")
+@click.option(
+    "--perform",
+    is_flag=True,
+    help="Write the Python files (default is dry-run)",
+)
+@click.option(
+    "--output",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Folder of the Python files (default: next to the YAML files)",
+)
+@click.option(
+    "--force", is_flag=True, help="Replace the Python files of a previous conversion"
+)
+@click.argument(
+    "paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path)
+)
+def yaml_to_plan(paths: tuple[Path, ...], perform: bool, output: Path, force: bool):
+    """Convert YAML experiment files into Python experiments.
+
+    PATHS are YAML files, or folders (all their YAML files are converted). The
+    files they import are converted too. The YAML files are kept.
+
+    Run it from the folder experiments are run from (usually the root of the
+    project): the modules of the experiments are imported, but nothing is run.
+    By default runs in dry-run mode. Use --perform to write the files, and check
+    that they give the same specifications as the YAML files.
+    """
+    from experimaestro.experiments.plan.from_yaml import Converter, _relative, verify
+
+    # Only what the command reports
+    for name in ("experimaestro.experiments.grid", "xpm.experiments.cli"):
+        logging.getLogger(name).setLevel(logging.ERROR)
+
+    result = Converter(output, force).convert(paths)
+
+    for path, reason in result.skipped.items():
+        cprint(f"{_relative(path)}: skipped ({reason})", "grey")
+    for path, reason in result.errors.items():
+        cprint(f"{_relative(path)}: NOT CONVERTED, {reason}", "red")
+
+    if perform:
+        for path, code in result.modules.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code)
+    failures = verify(result) if perform else {}
+    for path, code in result.modules.items():
+        kind = "experiment" if path in result.experiments else "shared values"
+        if path in failures:
+            cprint(f"{_relative(path)}: CHECK FAILED, {failures[path]}", "red")
+        else:
+            cprint(f"{_relative(path)} ({kind})", "green" if perform else "yellow")
+    if not perform and len(result.modules) == 1:
+        click.echo("\n" + next(iter(result.modules.values())))
+
+    if result.notes:
+        cprint("\nTo check:", "yellow")
+        for note in result.notes:
+            cprint(f"- {note}", "yellow")
+
+    count = len(result.experiments)
+    if perform:
+        cprint(
+            f"\n{count - len(failures)} experiment(s) converted and checked,"
+            f" {len(failures)} with differences, {len(result.errors)} not converted.",
+            "red" if failures or result.errors else "green",
+        )
+    else:
+        cprint(
+            f"\nDRY RUN: {count} experiment(s) can be converted,"
+            f" {len(result.errors)} cannot. Run with --perform to write the files.",
+            "yellow",
+        )
+    sys.exit(1 if failures or result.errors else 0)

@@ -18,6 +18,7 @@ ablations, several seeds), write a [plan](plans.md) in a Python file
 with `experiment: myproject.xps.penalties:xp` and give one configuration of
 it, e.g. the best one of the plan exported with `--patch ID --show`: see
 [Single configurations in YAML files](plans.md#single-configurations-in-yaml-files).
+Existing YAML files can be [converted to Python](plans.md#moving-from-yaml-files).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within

@@ -202,6 +202,8 @@ def run(helper: ExperimentHelper, spec: MySpec):
 ## Moving to plans
 
 The equivalent of each YAML construct in a [plan](plans.md#moving-from-a-yaml-grid-search)
-is listed in the plans documentation. A `run(helper, plan: Plan[S])` function
+is listed in the plans documentation, and
+`experimaestro tools refactor yaml-to-plan` [converts YAML
+files](plans.md#moving-from-yaml-files). A `run(helper, plan: Plan[S])` function
 refuses `GridSearch[T]` values: grid search in YAML files only works with a
 `run(helper, spec)` function calling `generate_grid(spec)`.

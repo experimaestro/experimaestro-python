@@ -124,7 +124,8 @@ require changes:
 Still deprecated, and still working in 3.0: `@configuration` and
 `ConfigurationBase` (use `@specification` and `ExperimentSpecification`), and
 the `parent:` key of YAML files (use `imports:`). Grid search in YAML files
-keeps working, and will be deprecated once plans are beta.
+keeps working, and will be deprecated once plans are beta;
+`experimaestro tools refactor yaml-to-plan` converts YAML files to plans.
 
 The full list of changes is in the notes of the
 [GitHub releases](https://github.com/experimaestro/experimaestro-python/releases).

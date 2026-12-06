@@ -532,6 +532,20 @@ See {ref}`slurm-python-environments`.
 
 ## Refactoring Code
 
+### Convert YAML Files to Python
+
+The `refactor yaml-to-plan` command converts YAML experiment files (or all those of a
+folder) to Python files with [plans](experiments/plans.md#moving-from-yaml-files), and
+checks that they give the same specifications:
+
+```bash
+# Dry run (default)
+experimaestro tools refactor yaml-to-plan myproject/xps
+
+# Write the Python files (next to the YAML files, which are kept)
+experimaestro tools refactor yaml-to-plan myproject/xps --perform
+```
+
 ### Fix Bare Default Values
 
 The `refactor default-values` command rewrites bare default values (refused since 3.0)

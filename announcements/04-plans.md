@@ -121,7 +121,15 @@ agent skills) to migrate your experiment files.
 
 YAML grid search (`GridSearch[T]` fields, lists, `range`, `range_mult`,
 `config_dicts`, `imports:`) keeps working and is supported until plans are beta.
-Moving to plans is mostly mechanical:
+`experimaestro tools refactor yaml-to-plan` converts your YAML files (or a whole
+folder), and checks that the specifications are the same:
+
+```console
+$ experimaestro tools refactor yaml-to-plan myproject/xps --perform
+```
+
+What remains is to change the `run` functions that use a grid search. The main
+equivalences are:
 
 | YAML grid search | Plan |
 | --- | --- |

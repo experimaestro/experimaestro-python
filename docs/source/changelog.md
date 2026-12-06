@@ -3,7 +3,8 @@
 ## Version 3.0 (2026)
 
 New in 3.0: [plans](experiments/plans.md) (alpha), the recommended way to
-declare parameter sweeps; the file browser of the web UI (previews of the files
+declare parameter sweeps (`experimaestro tools refactor yaml-to-plan` [converts
+YAML files](experiments/plans.md#moving-from-yaml-files)); the file browser of the web UI (previews of the files
 of a job folder, also on remote workspaces); a reorganised documentation
 ([installation](installation.md), [concepts](concepts.md),
 [troubleshooting](troubleshooting.md)).
