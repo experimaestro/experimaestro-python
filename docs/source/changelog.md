@@ -1,5 +1,32 @@
 # Changelog
 
+## Version 3.0 (2026)
+
+**Nothing breaks**: an experiment that runs with 2.12 runs with 3.0 unchanged,
+and task identifiers are computed as before, so the jobs already run are
+reused. The major version marks how much the recommended way of doing things
+changed during 2.x; the former ways keep working:
+
+- **Parameter sweeps** are declared with [plans](experiments/plans.md)
+  (alpha): patches combined in Python, one file per experiment. Grid search in
+  YAML files still works, and will be deprecated once plans are beta.
+- **Default values** are written `field(default=X, ignore_default=True)` (or
+  `field(default=X)`); bare defaults and `field(ignore_default=X)` are
+  deprecated (`experimaestro tools refactor default-values` rewrites them).
+- **Results** are loaded with `load_xp_info()`, which also returns the actions
+  (`load_configs()` is deprecated).
+
+New in 3.0: [plans](experiments/plans.md), the file browser of the web UI
+(previews of the files of a job folder, also on remote workspaces), and a
+reorganised documentation ([installation](installation.md),
+[concepts](concepts.md), [troubleshooting](troubleshooting.md)).
+
+The only incompatibility is between versions: monitoring a remote workspace
+over SSH requires experimaestro 3.0 on both sides (protocol 3.0); with the
+default setup, the cluster runs the same version as the local machine.
+
+---
+
 ## Version 2.6 (2026)
 
 - **Declarative Grid Search**: Added `GridSearch[T]` type hint and `generate_grid()`

@@ -16,6 +16,12 @@ of a project can be added up. 3.0 gathers all of this, and adds:
 - **a reorganised documentation**, with an installation page, a glossary and a
   troubleshooting guide (see below).
 
+**3.0 does not break anything**: an experiment that runs with 2.12 runs with
+3.0, unchanged, and reuses the jobs it already ran. The major version marks how
+much the *recommended way of doing things* changed since 2.0: sweeps are
+declared with plans, defaults are written with `field(...)`, results are loaded
+with `load_xp_info()`, and so on. The former ways keep working.
+
 This post opens a short series, one post per topic, published over the coming
 weeks. Features that arrived during 2.x are marked with the version that
 introduced them.
@@ -74,15 +80,20 @@ documentation is built.
 pip install -U experimaestro   # or: uv add "experimaestro>=3"
 ```
 
+Nothing has to change in your code:
+
+- **Your experiments run unchanged.** No API was removed: code written for
+  2.12 runs with 3.0.
 - **Your results are kept.** Task identifiers are computed as in 2.x: the jobs
   already run are found and reused.
-- **Remote workspaces need 3.0 on both sides.** The protocol used to monitor a
+- **Remote workspaces need the same major version on both sides.** The protocol used to monitor a
   workspace over SSH changed: a 3.0 client refuses a 2.x server (and the
   reverse) with a message saying which side to upgrade. Nothing to do with the
   default setup, which runs the same version on the cluster
   (`uv tool run experimaestro==<local version>`); if you point to an installed
   experimaestro (`xpm_path`, `--remote-xpm`), upgrade it too.
-- **Deprecated, still working**:
+- **The former ways of doing things keep working.** When you have time, move
+  to the new ones:
   - bare defaults (`x: Param[int] = 23`) and `field(ignore_default=23)`: write
     `field(default=23, ignore_default=True)`, or let
     `experimaestro tools refactor default-values` rewrite them;
