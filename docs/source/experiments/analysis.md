@@ -113,7 +113,7 @@ with experiment(workdir, "grid-search") as xp:
 ```
 
 With the [CLI runner](cli-runner.md), such loops can be declared instead
-([Grid search and plans](grid_search.md)): the tags are then the values that
+([Grid search](grid_search.md)): the tags are then the values that
 differ between the runs.
 
 ### Analyze in a notebook

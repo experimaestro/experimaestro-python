@@ -3,6 +3,7 @@
 The `experimaestro.experiments` module factorizes the boilerplate of launching
 an experiment: your code provides a `run(helper, spec)` entry point, and the
 experimental parameters come from `YAML` files: the experiment specification.
+A YAML file gives a single configuration.
 
 The experiment is then started with
 
@@ -10,9 +11,13 @@ The experiment is then started with
 experimaestro run full.yaml
 ```
 
-The experiment can also be a definition of a Python plan module
-(`experimaestro run myproject.plans:study`): see
-[Plans](grid_search.md#plans).
+To run the experiment on several configurations (a grid of learning rates,
+ablations, several seeds), write a plan in a Python module and run one of its
+definitions (`experimaestro run myproject.plans:study`): see
+[Grid search](grid_search.md). A YAML file can also name such a definition
+with `experiment: myproject.plans:study` and give one configuration of it,
+e.g. the best one of the plan exported with `--patch ID --show`: see
+[Single configurations in YAML files](grid_search.md#single-configurations-in-yaml-files).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within
@@ -148,7 +153,7 @@ from .model import Encoder, Model
 @specification
 class Specification(ExperimentSpecification):
     model: ConfigSpec[Model]
-    encoder: ConfigSpec[Encoder] = spec_field(defaults={"size": 128}, grid=["size"])
+    encoder: ConfigSpec[Encoder] = spec_field(defaults={"size": 128})
 
 
 def run(helper, spec: Specification):
@@ -162,7 +167,7 @@ model:
   hidden_dim: 256
   dropout: 0.2
 encoder:
-  size: [64, 128]
+  size: 64
 ```
 
 `ConfigSpec[Model]` has one field per parameter of `Model` whose value can be
@@ -184,7 +189,7 @@ The fields can be changed with these options:
 | `include` | `None` | Only include these parameters |
 | `exclude` | `None` | Do not include these parameters |
 | `defaults` | `None` | Default values of parameters (`{"lr": 1e-4}`) |
-| `grid` | `None` | Parameters accepting a grid search (their type is `GridSearch[T]`) |
+| `grid` | `None` | Deprecated (write the runs as a [plan](grid_search.md)): parameters accepting a YAML grid search (`GridSearch[T]`) |
 
 They are given either to `spec_field(...)` (other keyword arguments go to
 `attr.field`), or as class keyword arguments of a subclass, which can also
@@ -193,7 +198,7 @@ to the configuration) and methods:
 
 ```python
 class ModelSpec(ConfigSpec[Model], meta=True, exclude=["dropout"]):
-    hidden_dim: GridSearch[int] = 128
+    hidden_dim: int = 128
 
 
 @specification
@@ -203,8 +208,7 @@ class Specification(ExperimentSpecification):
 ```
 
 Options are inherited by subclasses, which can add fields but not remove them
-(`exclude` or `include` of an inherited field is an error). Grid searches must
-be expanded with `generate_grid` before calling `to_config`.
+(`exclude` or `include` of an inherited field is an error).
 
 ## Pre-experiment setup
 

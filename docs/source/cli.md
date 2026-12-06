@@ -108,7 +108,10 @@ experimaestro run [OPTIONS] MODULE:NAME      # a definition of a plan module
 experimaestro run MODULE                     # lists the definitions of a plan module
 ```
 
-See [Plans](experiments/grid_search.md#plans) for plan modules.
+See [Plans](experiments/grid_search.md#plans) for plan modules. A YAML file
+gives a single configuration (`experiment: MODULE:NAME` to run one of a
+definition, see
+[Single configurations in YAML files](experiments/grid_search.md#single-configurations-in-yaml-files)).
 
 ### run Options
 
@@ -128,7 +131,7 @@ See [Plans](experiments/grid_search.md#plans) for plan modules.
 | `--module-name NAME` | Python module containing the `run` function |
 | `--env KEY VALUE` | Set environment variable (can be repeated) |
 | `--xpm-config-dir PATH` | Custom experimaestro config directory |
-| `--show` | Print merged configuration and exit (with a plan: the shared fields, then each patch) |
+| `--show` | Print merged configuration and exit (with a plan: the shared fields, then each patch; with a single patch, a YAML file running it alone) |
 | `--list-patches` | Print the patches of the plan and their ids, and exit |
 | `--patch ID` | Run only this patch of the plan (can be repeated) |
 | `--debug` | Enable debug logging |

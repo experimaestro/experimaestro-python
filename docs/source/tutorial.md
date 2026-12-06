@@ -145,11 +145,10 @@ whose configuration (`cfg`) is read from a YAML file:
   tagged with the `lr` of its model). They don't change identifiers.
   See [Plans](experiments/plan.md).
 - **`learning_rates`** is a list looped over by `run`, one model per value:
-  this is a parameter sweep. [Grid search and plans](experiments/grid_search.md)
-  declares it instead, as a `GridSearch[float]` field given as a list or a
-  range in the YAML file, or as a plan (`grid(p.lr, [0.001, 0.01, 0.1])`)
-  combined with other runs, seeds and ablations; the experiment code then
-  receives one specification per run.
+  this is a parameter sweep. A [plan](experiments/grid_search.md) declares
+  it instead (`grid(p.lr, [0.001, 0.01, 0.1])`), combined with other runs,
+  seeds and ablations; the experiment code then receives one specification
+  per run, and a YAML file keeps a single configuration.
 - **`find_launcher("cpu(cores=1)")`** turns a resource requirement into a way
   to run the task (locally, on a SLURM cluster, …), as described by a
   `launchers.py` file. Without that file, tasks run as local processes, which
@@ -254,8 +253,9 @@ MNIST, and introduces what this page leaves out:
   GPU memory.
 - **Declarative grid search**: hyper-parameters declared as `GridSearch[int]`
   in the configuration, given as lists or ranges in the YAML file, and
-  expanded with `generate_grid(cfg)` instead of nested loops.
-  See [Grid search and plans](experiments/grid_search.md).
+  expanded with `generate_grid(cfg)` instead of nested loops. This form is
+  deprecated: new projects write the runs as a plan, see
+  [Grid search](experiments/grid_search.md).
 - **Post-experiment actions**: an `ExportBestModel` action, registered by the
   experiment and run afterwards from the CLI or the TUI, which copies the best
   model. See [Actions](experiments/actions.md).
