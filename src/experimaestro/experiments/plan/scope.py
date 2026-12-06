@@ -206,5 +206,5 @@ class Scope(Generic[S]):
         return f"Scope({self.id or 'root'}, {len(self._patches)} patches)"
 
 
-class ResolvedPlan(Scope[S]):
+class Plan(Scope[S]):
     """The resolved plan given to ``run(helper, plan: Plan[S])``: the root scope"""

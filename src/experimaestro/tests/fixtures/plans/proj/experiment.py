@@ -13,9 +13,7 @@ class Spec(ExperimentSpecification):
 p = fields(Spec)
 
 
-# Plan[Spec] (as in the documentation): what run receives is a ResolvedPlan,
-# whose methods type checkers do not know
 def run(helper, plan: Plan[Spec]):
     """Trains with several learning rates"""
-    for t in plan.each():  # type: ignore[attr-defined]
+    for t in plan.each():
         print(f"RUN {t.id} lr={t.spec.lr} seed={t.spec.seed}")  # noqa: T201

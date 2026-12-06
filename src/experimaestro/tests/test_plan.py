@@ -12,6 +12,7 @@ from experimaestro.experiments.plan import (
     Plan,
     PlanConflict,
     PlanError,
+    PlanExpr,
     SpecView,
     UnknownField,
     UnresolvedField,
@@ -29,7 +30,6 @@ from experimaestro.experiments.plan import (
     resolve,
 )
 from experimaestro.experiments.plan.render import render
-from experimaestro.experiments.plan.scope import ResolvedPlan
 
 
 @specification
@@ -381,7 +381,7 @@ def test_at():
     assert resolved[0].spec.right is None
     assert resolved[2].spec.right.seed == 7
 
-    root = ResolvedPlan(Pair, resolved)
+    root = Plan(Pair, resolved)
     left = root.at(q.left)
     assert len(left) == 2
     assert [s.spec.seed for s in left.each(p.seed)] == [1, 2]
@@ -396,7 +396,7 @@ def test_scopes_and_varying_fields():
     plan = base >> grid(p.validation, ["small", "large"]) * (
         grid(r.encoder.features, [8, 16]) * grid(r.lr, [0.1, 0.2])
     )
-    root = ResolvedPlan(Spec, resolve(plan, Spec))
+    root = Plan(Spec, resolve(plan, Spec))
     assert root.spec.seed == 0
     with pytest.raises(VaryingField, match="validation has 2 values"):
         root.spec.validation
@@ -418,7 +418,7 @@ def test_scopes_and_varying_fields():
 
 
 def test_varying_field_is_not_attribute_error():
-    root = ResolvedPlan(Spec, resolve(grid(p.seed, [1, 2]), Spec))
+    root = Plan(Spec, resolve(grid(p.seed, [1, 2]), Spec))
     with pytest.raises(VaryingField):
         getattr(root.spec, "seed", None)
 
@@ -574,7 +574,7 @@ def run_penalties(helper, plan: Plan[Spec]):
     """
 
 
-def run_biases(helper, plan: ResolvedPlan[Spec]):
+def run_biases(helper, plan: Plan[Spec]):
     """Compares the biases
 
     A longer description.
@@ -656,15 +656,19 @@ def test_annotation_dispatch():
     def string_annotation(helper, plan: "Plan[Spec]"):
         pass
 
+    def expression(helper, plan: PlanExpr[Spec]):
+        pass
+
     for fn, cls, plan in (
         (run_plain, Spec, False),
         (run_plan, Spec, True),
-        (run_biases, Spec, True),  # ResolvedPlan[Spec]
+        (run_biases, Spec, True),
         (string_annotation, Spec, True),
         (ExperimentHelper(run_plan), Spec, True),
         (ExperimentHelper(run_plain), Spec, False),
         (untyped, None, False),
         (unparameterized, None, False),
+        (expression, None, False),  # a plan expression is not a plan
     ):
         assert experiment_class(fn) is cls, fn
         assert takes_plan(fn) is plan, fn

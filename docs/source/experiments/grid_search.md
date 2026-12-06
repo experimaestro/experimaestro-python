@@ -27,13 +27,17 @@ code that runs them:
 - a **patch** (`Patch[S]`) is an ordered list of assignments `path ← value`
   of a specification class `S`; fields it does not set keep their value from
   what it is combined with, or from the specification's defaults;
-- a **plan** (`Plan[S]`) is an ordered sequence of patches (a patch is a plan
-  of one patch);
+- a **plan expression** is an ordered sequence of patches, written by
+  combining patches with operators (`*`, `>>`, `+`) and builders (`grid`,
+  ...); a patch is a plan expression of one patch (the base class,
+  `PlanExpr[S]`, is rarely written);
+- a **plan** (`Plan[S]`) is a resolved plan expression: the specifications,
+  their ids and tags;
 - the **experiment** is a function: `run(helper, spec: S)` is called with one
-  specification, `run(helper, plan: Plan[S])` with the whole resolved plan,
-  which it iterates over scope by scope;
+  specification, `run(helper, plan: Plan[S])` with the whole plan, which it
+  iterates over scope by scope;
 - an **experiment definition** (`ExperimentDef`) binds the experiment and a
-  plan; `experimaestro run` runs it.
+  plan expression; `experimaestro run` runs it.
 
 Everything is in `experimaestro.experiments.plan`.
 
@@ -398,7 +402,7 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
 
 ### Plan expressions
 
-A plan remembers how it was written: `str(plan)` gives its expression, with
+A plan expression remembers how it was written: `str(plan)` gives it, with
 parentheses only where Python precedence needs them (`(a + b) * c`,
 `a >> (b >> c)`). `--list-patches`, `--show` and `plan.json` show the
 expression of the plan run, where the plans held in the variables of the
@@ -450,9 +454,7 @@ gives no expression. `str(plan)` does not know the variable names: only the
 
 ### Scopes
 
-`run(helper, plan: Plan[S])` receives a `ResolvedPlan`, the root *scope*
-(annotating `plan` with `ResolvedPlan[S]` also works, and lets type checkers
-see its methods):
+`run(helper, plan: Plan[S])` receives the plan, the root *scope*:
 
 - `scope.each(path_or_group)` gives one sub-scope per distinct value, in
   order of first appearance; `scope.each()` one sub-scope per patch (use it
@@ -481,7 +483,7 @@ across branches can be built in each branch.
 @dataclass(frozen=True, kw_only=True)
 class ExperimentDef:
     experiment: Callable | str  # "module:name" is imported when running
-    plan: Plan = patch({})  # the specification's defaults alone
+    plan: PlanExpr = patch({})  # the specification's defaults alone
     id: str | None = None  # default: see below
     title: str = ""  # default: the summary line of the docstring
     subtitle: str = ""

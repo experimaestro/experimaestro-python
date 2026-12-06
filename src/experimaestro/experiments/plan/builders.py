@@ -6,13 +6,13 @@ from collections.abc import Iterable
 from typing import Any
 
 from .paths import FieldPath, convert, path_names, path_root, path_type
-from .plan import Assignment, Concat, Patch, Plan, Product, written
+from .plan import Assignment, Concat, Patch, PlanExpr, Product, written
 from .render import Call, Leaf, path_text, values_text
 
 logger = logging.getLogger("xpm.plan")
 
 
-def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
+def grid(path: Any, values: Iterable[Any] | None = None) -> PlanExpr:
     """One patch ``{path: v}`` per value, in order
 
     ``grid(path, [v1, v2])`` is ``{path: v1} + {path: v2}``: the path is a
@@ -64,7 +64,7 @@ def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
     return written(Concat(patches), source)
 
 
-def _values(plan: Plan) -> list[Any]:
+def _values(plan: PlanExpr) -> list[Any]:
     """The values of a grid of one path"""
     parts = plan.parts if isinstance(plan, Concat) else (plan,)
     return [part.assignments[0].value for part in parts if isinstance(part, Patch)]

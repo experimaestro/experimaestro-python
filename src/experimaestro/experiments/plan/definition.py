@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, get_args, get_origin, get_type_hints
 
 import attr
 
-from .plan import Assignment, Patch, Plan, to_plan
-from .scope import ResolvedPlan, Scope
+from .plan import Assignment, Patch, PlanExpr, to_plan
+from .scope import Plan
 
 if TYPE_CHECKING:
     from experimaestro.experiments.cli import ExperimentHelper
@@ -46,9 +46,9 @@ def _parameter_annotation(experiment: Any) -> Any:
 
 
 def _plan_argument(annotation: Any) -> type | None:
-    """``S`` if the annotation is ``Plan[S]`` or ``ResolvedPlan[S]``"""
+    """``S`` if the annotation is ``Plan[S]`` (the resolved plan)"""
     origin = get_origin(annotation)
-    if isinstance(origin, type) and issubclass(origin, (Plan, Scope)):
+    if isinstance(origin, type) and issubclass(origin, Plan):
         args = get_args(annotation)
         if args and isinstance(args[0], type) and attr.has(args[0]):
             return args[0]
@@ -59,8 +59,7 @@ def experiment_class(experiment: Any) -> type | None:
     """The specification class of an experiment
 
     The annotation of the second parameter of ``run(helper, spec: S)`` or
-    ``run(helper, plan: Plan[S])`` (``ResolvedPlan[S]`` is also accepted);
-    None if there is none.
+    ``run(helper, plan: Plan[S])``; None if there is none.
     """
     annotation = _parameter_annotation(experiment)
     if isinstance(annotation, type) and attr.has(annotation):
@@ -131,7 +130,7 @@ class ExperimentDef:
     #: resolved plan); ``"module:name"`` imports it when running, after
     #: ``pre_experiment``
     experiment: "Callable | ExperimentHelper | str"
-    #: The plan (default: the empty patch, the specification's defaults alone)
+    #: The plan expression (default: the empty patch, the specification's defaults alone)
     plan: Any = dataclasses.field(default_factory=lambda: Patch(None))
     #: The experiment id (default: see above)
     id: str | None = None
@@ -228,10 +227,10 @@ class ExperimentDef:
             if name in names and value not in (None, "")
         ]
 
-    def resolve(self, extra: Plan | None = None) -> ResolvedPlan:
+    def resolve(self, extra: PlanExpr | None = None) -> Plan:
         """Resolves the plan (with ``extra`` combined last, right side winning)"""
         from .resolve import resolve
 
         plan = self.plan if extra is None else self.plan >> extra
         cls = self._spec_class()
-        return ResolvedPlan(cls, resolve(plan, cls, self.initial_assignments()))
+        return Plan(cls, resolve(plan, cls, self.initial_assignments()))

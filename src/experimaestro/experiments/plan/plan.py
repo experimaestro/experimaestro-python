@@ -39,7 +39,7 @@ from .render import (
 )
 
 S = TypeVar("S")
-P = TypeVar("P", bound="Plan")
+P = TypeVar("P", bound="PlanExpr")
 
 
 def written(plan: P, source: Source) -> P:
@@ -351,9 +351,9 @@ def flag_steps(
 # --- Plans
 
 
-def to_plan(value: Any) -> "Plan":
+def to_plan(value: Any) -> "PlanExpr":
     """A plan from a plan, a patch, a dict or a recorder"""
-    if isinstance(value, Plan):
+    if isinstance(value, PlanExpr):
         return value
     if isinstance(value, dict):
         return dict_patch(value)
@@ -371,12 +371,14 @@ def to_patch(value: Any) -> "Patch":
     return plan
 
 
-class Plan(Generic[S]):
-    """An ordered, finite sequence of patches
+class PlanExpr(Generic[S]):
+    """A plan expression: an ordered, finite sequence of patches
 
-    Plans are combined with ``*`` (product), ``>>`` (product, the right side
+    Resolved into a :class:`~experimaestro.experiments.plan.scope.Plan`, the
+    plan given to ``run(helper, plan: Plan[S])``. Plan expressions are
+    combined with ``*`` (product), ``>>`` (product, the right side
     wins) and ``+`` (alternatives: concatenation, the patches it lists are
-    tagged), and transformed by the methods below. Plans are immutable:
+    tagged), and transformed by the methods below. They are immutable:
     ``plan += q`` binds ``plan`` to ``plan + q``.
     """
 
@@ -395,66 +397,66 @@ class Plan(Generic[S]):
 
     # --- Operators
 
-    def __mul__(self, other) -> "Plan[S]":
+    def __mul__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Product(self, other, strict=True), BinOp("*", self, other))
 
-    def __rmul__(self, other) -> "Plan[S]":
+    def __rmul__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Product(other, self, strict=True), BinOp("*", other, self))
 
-    def __rshift__(self, other) -> "Plan[S]":
+    def __rshift__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Product(self, other, strict=False), BinOp(">>", self, other))
 
-    def __rrshift__(self, other) -> "Plan[S]":
+    def __rrshift__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Product(other, self, strict=False), BinOp(">>", other, self))
 
-    def __add__(self, other) -> "Plan[S]":
+    def __add__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Concat((self, other)), BinOp("+", self, other))
 
-    def __radd__(self, other) -> "Plan[S]":
+    def __radd__(self, other) -> "PlanExpr[S]":
         other = to_plan(other)
         return written(Concat((other, self)), BinOp("+", other, self))
 
     # --- Methods
 
-    def unset(self, *paths) -> "Plan[S]":
+    def unset(self, *paths) -> "PlanExpr[S]":
         """Removes the assignments to these paths (and below them)"""
         return written(
             Unset(self, tuple(path_names(p) for p in as_paths(paths))),
             Method(self, "unset", _paths_arguments(paths)),
         )
 
-    def where(self, pred: Callable[[Any], bool]) -> "Plan[S]":
+    def where(self, pred: Callable[[Any], bool]) -> "PlanExpr[S]":
         """Keeps the patches whose specification satisfies ``pred(spec)``"""
         return written(Where(self, pred), Method(self, "where", (function_text(pred),)))
 
-    def map(self, fn: Callable[[Any], Any]) -> "Plan[S]":
+    def map(self, fn: Callable[[Any], Any]) -> "PlanExpr[S]":
         """Combines each patch with ``fn(spec)`` (a patch), right side winning"""
         return written(Map(self, fn), Method(self, "map", (function_text(fn),)))
 
-    def expand(self, fn: Callable[[Any], Any]) -> "Plan[S]":
+    def expand(self, fn: Callable[[Any], Any]) -> "PlanExpr[S]":
         """Combines each patch with every patch of the plan ``fn(spec)``"""
         return written(Expand(self, fn), Method(self, "expand", (function_text(fn),)))
 
-    def tag(self, *paths, **named) -> "Plan[S]":
+    def tag(self, *paths, **named) -> "PlanExpr[S]":
         """Tags these paths wherever their value differs from the default"""
         return written(
             Tagged(self, _marks(paths, named, untag=False)),
             Method(self, "tag", _paths_arguments(paths, named)),
         )
 
-    def untag(self, *paths) -> "Plan[S]":
+    def untag(self, *paths) -> "PlanExpr[S]":
         """Never tags these paths"""
         return written(
             Tagged(self, _marks(paths, {}, untag=True)),
             Method(self, "untag", _paths_arguments(paths)),
         )
 
-    def at(self, path) -> "Plan":
+    def at(self, path) -> "PlanExpr":
         """Moves this plan under a nested specification field"""
         return written(
             At(self, _at_path(self.cls, path)),
@@ -484,7 +486,7 @@ def _at_path(cls: type | None, path) -> FieldPath:
     return path
 
 
-class Patch(Plan[S]):
+class Patch(PlanExpr[S]):
     """An ordered list of assignments ``path ← value``, optionally named
 
     A patch is a plan of one patch. Fields it does not set keep their value
@@ -653,21 +655,21 @@ class Patch(Plan[S]):
         return result
 
 
-def dict_patch(values: dict) -> Plan:
+def dict_patch(values: dict) -> PlanExpr:
     """The patch of a dict ``{path: value}`` (assigned in order)
 
     A value that is a patch or a plan under a nested specification field is
     moved there (``{p.eval: q}`` is ``q.at(p.eval)``).
     """
-    result: Plan = Patch(None)
+    result: PlanExpr = Patch(None)
     items: list[tuple[str, Any]] = []
     for key, value in values.items():
         if not isinstance(key, FieldPath):
             raise TypeError(
                 f"the keys of a dict patch are paths (fields(S).x), not {key!r}"
             )
-        if isinstance(value, Plan) and spec_class_of(path_type(key)) is not None:
-            piece: Plan = value.at(key)
+        if isinstance(value, PlanExpr) and spec_class_of(path_type(key)) is not None:
+            piece: PlanExpr = value.at(key)
         else:
             piece = Patch(
                 path_root(key),
@@ -675,7 +677,10 @@ def dict_patch(values: dict) -> Plan:
             )
         result = result >> piece
         items.append(
-            (path_text(key), value if isinstance(value, Plan) else value_text(value))
+            (
+                path_text(key),
+                value if isinstance(value, PlanExpr) else value_text(value),
+            )
         )
     return written(result, Dict(tuple(items)))
 
@@ -683,10 +688,10 @@ def dict_patch(values: dict) -> Plan:
 # --- Nodes
 
 
-class Product(Plan):
+class Product(PlanExpr):
     """``a * b`` (strict) and ``a >> b``"""
 
-    def __init__(self, left: Plan, right: Plan, strict: bool):
+    def __init__(self, left: PlanExpr, right: PlanExpr, strict: bool):
         self.left, self.right, self.strict = left, right, strict
         self.cls = join_classes(left.cls, right.cls)
 
@@ -706,7 +711,7 @@ class Product(Plan):
         return result
 
 
-class Concat(Plan):
+class Concat(PlanExpr):
     """``a + b``: the patches of a, then those of b
 
     The assignments of an operand that is a patch are tags (they tell the
@@ -714,10 +719,10 @@ class Concat(Plan):
     grid, a sum, a product, ...) keeps its own tags.
     """
 
-    parts: tuple[Plan, ...]
+    parts: tuple[PlanExpr, ...]
 
-    def __init__(self, parts: Iterable[Plan]):
-        flat: list[Plan] = []
+    def __init__(self, parts: Iterable[PlanExpr]):
+        flat: list[PlanExpr] = []
         for part in parts:
             if isinstance(part, Concat):
                 flat.extend(part.parts)
@@ -738,14 +743,14 @@ class Concat(Plan):
         return [y for part in self.parts for y in part.evaluate(ctx)]
 
 
-class _Unary(Plan):
-    def __init__(self, inner: Plan):
+class _Unary(PlanExpr):
+    def __init__(self, inner: PlanExpr):
         self.inner = inner
         self.cls = inner.cls
 
 
 class Unset(_Unary):
-    def __init__(self, inner: Plan, names: tuple[tuple[str, ...], ...]):
+    def __init__(self, inner: PlanExpr, names: tuple[tuple[str, ...], ...]):
         super().__init__(inner)
         self.names = names
 
@@ -766,7 +771,7 @@ class Unset(_Unary):
 
 
 class Where(_Unary):
-    def __init__(self, inner: Plan, pred: Callable[[Any], bool]):
+    def __init__(self, inner: PlanExpr, pred: Callable[[Any], bool]):
         super().__init__(inner)
         self.pred = pred
 
@@ -775,7 +780,7 @@ class Where(_Unary):
 
 
 class Map(_Unary):
-    def __init__(self, inner: Plan, fn: Callable[[Any], Any]):
+    def __init__(self, inner: PlanExpr, fn: Callable[[Any], Any]):
         super().__init__(inner)
         self.fn = fn
 
@@ -784,7 +789,7 @@ class Map(_Unary):
 
 
 class Expand(_Unary):
-    def __init__(self, inner: Plan, fn: Callable[[Any], Any]):
+    def __init__(self, inner: PlanExpr, fn: Callable[[Any], Any]):
         super().__init__(inner)
         self.fn = fn
 
@@ -797,7 +802,7 @@ class Expand(_Unary):
 
 
 class Tagged(_Unary):
-    def __init__(self, inner: Plan, marks: tuple[Mark, ...]):
+    def __init__(self, inner: PlanExpr, marks: tuple[Mark, ...]):
         super().__init__(inner)
         self.marks = marks
 
@@ -807,7 +812,7 @@ class Tagged(_Unary):
 
 
 class At(_Unary):
-    def __init__(self, inner: Plan, path: FieldPath):
+    def __init__(self, inner: PlanExpr, path: FieldPath):
         super().__init__(inner)
         self.names = path_names(path)
         self.cls = path_root(path)
@@ -822,4 +827,4 @@ def assignment(path: FieldPath, value: Any, *, tag: bool = False) -> Assignment:
     return Assignment(path_names(path), convert(path_type(path), value), tag=tag)
 
 
-__all__ = ["Plan", "Patch", "Group", "PlanConflict"]
+__all__ = ["PlanExpr", "Patch", "Group", "PlanConflict"]

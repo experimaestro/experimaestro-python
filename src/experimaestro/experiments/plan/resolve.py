@@ -10,7 +10,7 @@ import attr
 from experimaestro.experiments.specification import MISSING
 
 from .paths import default_instance, get_value, leaf_paths
-from .plan import Assignment, Item, Plan, _below, to_plan
+from .plan import Assignment, Item, PlanExpr, _below, to_plan
 
 logger = logging.getLogger("xpm.plan")
 
@@ -198,8 +198,8 @@ def _describe(item: Item) -> str:
     return ", ".join(tags) or "the defaults"
 
 
-def resolve_plan(plan: Plan, cls: type, initial: Iterable[Assignment] = ()):
+def resolve_plan(plan: PlanExpr, cls: type, initial: Iterable[Assignment] = ()):
     """The root scope of a resolved plan"""
-    from .scope import ResolvedPlan
+    from .scope import Plan
 
-    return ResolvedPlan(cls, resolve(plan, cls, initial))
+    return Plan(cls, resolve(plan, cls, initial))

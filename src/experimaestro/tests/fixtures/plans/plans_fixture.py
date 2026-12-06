@@ -8,7 +8,7 @@ from experimaestro.experiments import (
 )
 from experimaestro.experiments.plan import (
     ExperimentDef,
-    ResolvedPlan,
+    Plan,
     fields,
     grid,
     named,
@@ -41,7 +41,7 @@ def base(s: Spec):
         m.dim = 32
 
 
-def train(helper, plan: ResolvedPlan[Spec]):
+def train(helper, plan: Plan[Spec]):
     for model in plan.each(p.model):
         for t in model.each():
             print(  # noqa: T201
@@ -50,7 +50,7 @@ def train(helper, plan: ResolvedPlan[Spec]):
             )
 
 
-def train_documented(helper, plan: ResolvedPlan[Spec]):
+def train_documented(helper, plan: Plan[Spec]):
     """Trains the models
 
     Each model is trained

@@ -15,9 +15,9 @@ from .paths import (
     fields,
     group,
 )
-from .plan import Patch, Plan, PlanConflict
+from .plan import Patch, PlanConflict, PlanExpr
 from .resolve import PlanError, ResolvedPatch, resolve
-from .scope import ResolvedPlan, Scope, SpecView, VaryingField
+from .scope import Plan, Scope, SpecView, VaryingField
 
 __all__ = [
     "ExperimentDef",
@@ -27,10 +27,10 @@ __all__ = [
     "Patch",
     "Plan",
     "PlanConflict",
+    "PlanExpr",
     "PlanError",
     "Recorder",
     "ResolvedPatch",
-    "ResolvedPlan",
     "Scope",
     "SpecView",
     "UnknownField",

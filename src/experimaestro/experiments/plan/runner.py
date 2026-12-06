@@ -30,10 +30,10 @@ from .paths import (
     path_type,
     string_path,
 )
-from .plan import Assignment, Patch, Plan, PlanConflict
+from .plan import Assignment, Patch, PlanExpr, PlanConflict
 from .render import module_names, render
 from .resolve import PlanError, ResolvedPatch, _format_value
-from .scope import ResolvedPlan
+from .scope import Plan
 
 logger = logging.getLogger("xpm.plan")
 
@@ -241,7 +241,7 @@ def command_line_patch(cls: type, items: list[str]) -> Patch | None:
     return Patch(cls, assignments)
 
 
-def _check_not_varied(resolved: ResolvedPlan, extra: Patch):
+def _check_not_varied(resolved: Plan, extra: Patch):
     for a in extra.assignments:
         values = []
         for p in resolved.patches:
@@ -321,7 +321,7 @@ def _expression_line(expression: str | None) -> list[str]:
     return [] if expression is None else [f"# {expression}"]
 
 
-def format_patches(resolved: ResolvedPlan, expression: str | None = None) -> str:
+def format_patches(resolved: Plan, expression: str | None = None) -> str:
     """The ids and tags of the patches (after the expression of the plan)"""
     patches = resolved.patches
     width = max(len(p.id) for p in patches)
@@ -332,7 +332,7 @@ def format_patches(resolved: ResolvedPlan, expression: str | None = None) -> str
     return "\n".join(lines)
 
 
-def format_show(resolved: ResolvedPlan, expression: str | None = None) -> str:
+def format_show(resolved: Plan, expression: str | None = None) -> str:
     import yaml
 
     specs = [p.spec for p in resolved.patches]
@@ -390,7 +390,7 @@ def format_yaml_file(
 
 
 def plan_expression(
-    definition: ExperimentDef, module: Any, extra: Plan | None = None
+    definition: ExperimentDef, module: Any, extra: PlanExpr | None = None
 ) -> str:
     """The expression of the plan of a definition (``-c`` patch included)
 
@@ -406,7 +406,7 @@ def plan_expression(
 
 def plan_record(
     definition: ExperimentDef,
-    resolved: ResolvedPlan,
+    resolved: Plan,
     argv: list[str],
     expression: str | None = None,
 ) -> dict:
@@ -485,7 +485,7 @@ def prepare_definition(loaded, options: PlanOptions):
                 f"unknown patch {', '.join(unknown)}; the patches are:\n"
                 + format_patches(resolved, expression)
             )
-        resolved = ResolvedPlan(cls, [by_id[i] for i in options.patches])
+        resolved = Plan(cls, [by_id[i] for i in options.patches])
 
     if options.list_patches:
         print(format_patches(resolved, expression))  # noqa: T201
