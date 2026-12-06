@@ -132,8 +132,8 @@ see
 | `--module-name NAME` | Python module containing the `run` function |
 | `--env KEY VALUE` | Set environment variable (can be repeated) |
 | `--xpm-config-dir PATH` | Custom experimaestro config directory |
-| `--show` | Print merged configuration and exit (with a plan: the shared fields, then each patch; with a single patch, a YAML file running it alone) |
-| `--list-patches` | Print the patches of the plan and their ids, and exit (a YAML file: `default`) |
+| `--show` | Print merged configuration and exit (with a plan: the plan's expression as a comment, the shared fields, then each patch; with a single patch, a YAML file running it alone) |
+| `--list-patches` | Print the plan's expression (as a comment), the patches of the plan and their ids, and exit (a YAML file: `default`) |
 | `--patch ID` | Run only this patch of the plan (can be repeated) |
 | `--debug` | Enable debug logging |
 

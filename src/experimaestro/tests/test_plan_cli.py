@@ -50,13 +50,19 @@ def test_list_patches(run):
     result = run("plans_fixture:training", "--list-patches")
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
+        "# base >> grid(model.layers, [2, 4]) * grid(lr, [0.001, 0.0001])",
         "layers=2,lr=0.001",
         "layers=2,lr=0.0001",
         "layers=4,lr=0.001",
         "layers=4,lr=0.0001",
     ]
     result = run("plans_fixture:ablation", "--list-patches")
-    assert result.output.splitlines() == ["reference", "decay=0.1", "dim=64"]
+    assert result.output.splitlines() == [
+        '# base >> named("reference", {}) + {decay: 0.1} + {model.dim: 64}',
+        "reference",
+        "decay=0.1",
+        "dim=64",
+    ]
 
 
 def test_run_plan_function(run):
@@ -103,6 +109,44 @@ def test_show(run):
     assert "layers=4,lr=0.001:\n  model.layers: 4\n  lr: 0.001" in result.output
 
 
+def test_expression_with_variable_names(run, tmp_path):
+    # The variables of the module (and of the modules it imports) name the
+    # plans they hold
+    module = tmp_path / "named_plans_fixture.py"
+    module.write_text(
+        "from experimaestro.experiments.plan import ExperimentDef, grid, named\n"
+        "import plans_fixture as other\n"
+        "from plans_fixture import base, p, train\n\n"
+        "layers = grid(p.model.layers, [2, 4])\n"
+        "checks = named('small', {p.model.dim: 8}) + {p.decay: 0.5}\n"
+        "xp = ExperimentDef(experiment=train, plan=base >> layers + checks)\n"
+        "more = ExperimentDef(\n"
+        "    experiment=train,\n"
+        "    plan=(xp.plan >> grid(p.seed, [1, 2])) + other.ablation.plan,\n"
+        ")\n"
+    )
+    sys.path.insert(0, str(tmp_path))
+    try:
+        result = run("named_plans_fixture:xp", "--list-patches")
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines()[0] == "# base >> layers + checks"
+        result = run("named_plans_fixture:more", "--show")
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        assert lines[:2] == [
+            "# (xp.plan >> grid(seed, [1, 2])) + other.ablation.plan",
+            "# Shared by all the patches",
+        ]
+        # -c: a last patch
+        result = run("named_plans_fixture:xp", "-c", "lr=0.5", "--list-patches")
+        assert result.output.splitlines()[0] == (
+            "# base >> layers + checks >> {lr: 0.5}"
+        )
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("named_plans_fixture", None)
+
+
 def test_plain_run_function(run):
     result = run("plans_fixture:single")
     assert result.exit_code == 0, result.output
@@ -125,6 +169,9 @@ def test_plan_is_recorded(run, tmp_path):
         )
     }
     data = json.loads(record.read_text())
+    assert data["expression"] == (
+        'base >> named("reference", {}) + {decay: 0.1} + {model.dim: 64}'
+    )
     assert [p["id"] for p in data["patches"]] == ["reference", "decay=0.1", "dim=64"]
     assert data["shared"]["seed"] == 12
     assert data["patches"][2]["tags"] == {"dim": 64}
@@ -182,7 +229,8 @@ def test_export_a_patch_as_a_yaml_file(run, tmp_path):
     result = run("plans_fixture:training", "--patch", "layers=4,lr=0.001", "--show")
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    assert lines[:3] == [
+    assert lines[:4] == [
+        "# base >> grid(model.layers, [2, 4]) * grid(lr, [0.001, 0.0001])",
         "# Patch layers=4,lr=0.001 of plans_fixture:training",
         "experiment: plans_fixture:training",
         "id: plans_fixture.training.layers_4_lr_0.001",
@@ -276,7 +324,11 @@ def test_python_file_target(run, monkeypatch):
     monkeypatch.chdir(FIXTURES)
     result = run("proj/xps/rates.py", "--list-patches")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines() == ["lr=0.1", "lr=0.01"]
+    assert result.output.splitlines() == [
+        "# grid(lr, [0.1, 0.01])",
+        "lr=0.1",
+        "lr=0.01",
+    ]
     result = run("proj/xps/rates.py")
     assert result.exit_code == 0, result.output
     assert "RUN lr=0.01 lr=0.01 seed=0" in result.output
@@ -284,8 +336,11 @@ def test_python_file_target(run, monkeypatch):
     # The module imports another definition: only its own one counts
     result = run("proj/xps/rates_seeds.py", "--list-patches")
     assert result.exit_code == 0, result.output
-    assert len(result.output.splitlines()) == 6
-    assert result.output.splitlines()[0] == "lr=0.1,seed=1"
+    assert len(result.output.splitlines()) == 7
+    assert result.output.splitlines()[:2] == [
+        "# rates.plan * grid(seed, [1, 2, 3])",
+        "lr=0.1,seed=1",
+    ]
 
     result = run("proj/xps/rates.py:nope")
     assert result.exit_code != 0
@@ -343,7 +398,7 @@ def test_python_file_in_a_package(run, tmp_path):
     )
     result = run(str(package / "xps" / "lr.py"), "--list-patches")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines() == ["lr=0.5", "lr=0.25"]
+    assert result.output.splitlines()[1:] == ["lr=0.5", "lr=0.25"]
 
 
 def test_plan_target():

@@ -30,7 +30,8 @@ from .paths import (
     path_type,
     string_path,
 )
-from .plan import Assignment, Patch, PlanConflict
+from .plan import Assignment, Patch, Plan, PlanConflict
+from .render import module_names, render
 from .resolve import PlanError, ResolvedPatch, _format_value
 from .scope import ResolvedPlan
 
@@ -316,21 +317,26 @@ def _tags_line(patch: ResolvedPatch) -> str:
     )
 
 
-def format_patches(resolved: ResolvedPlan) -> str:
+def _expression_line(expression: str | None) -> list[str]:
+    return [] if expression is None else [f"# {expression}"]
+
+
+def format_patches(resolved: ResolvedPlan, expression: str | None = None) -> str:
+    """The ids and tags of the patches (after the expression of the plan)"""
     patches = resolved.patches
     width = max(len(p.id) for p in patches)
-    lines = []
+    lines = _expression_line(expression)
     for p in patches:
         tags = _tags_line(p)
         lines.append(f"{p.id:<{width}}  {tags}".rstrip() if tags else p.id)
     return "\n".join(lines)
 
 
-def format_show(resolved: ResolvedPlan) -> str:
+def format_show(resolved: ResolvedPlan, expression: str | None = None) -> str:
     import yaml
 
     specs = [p.spec for p in resolved.patches]
-    out = [
+    out = _expression_line(expression) + [
         "# Shared by all the patches",
         yaml.safe_dump(shared_fields(specs), sort_keys=False).rstrip(),
     ]
@@ -347,7 +353,9 @@ def format_show(resolved: ResolvedPlan) -> str:
 _LOADER_FIELDS = ("file", "module", "parent", "imports", "grid_search")
 
 
-def format_yaml_file(reference: str, patch: ResolvedPatch) -> str:
+def format_yaml_file(
+    reference: str, patch: ResolvedPatch, expression: str | None = None
+) -> str:
     """A YAML file running this patch alone (``experiment: module:name``)"""
     import yaml
 
@@ -372,7 +380,8 @@ def format_yaml_file(reference: str, patch: ResolvedPatch) -> str:
         suffix = re.sub(r"[^\w.-]+", "_", patch.id)
         values["id"] = f"{values['id']}.{suffix}"
     return "\n".join(
-        [
+        _expression_line(expression)
+        + [
             f"# Patch {patch.id} of {reference}",
             yaml.safe_dump({"experiment": reference}, sort_keys=False).rstrip(),
             yaml.safe_dump(values, sort_keys=False).rstrip(),
@@ -380,8 +389,26 @@ def format_yaml_file(reference: str, patch: ResolvedPatch) -> str:
     )
 
 
+def plan_expression(
+    definition: ExperimentDef, module: Any, extra: Plan | None = None
+) -> str:
+    """The expression of the plan of a definition (``-c`` patch included)
+
+    The plans held in the variables of the definition's module (and of the
+    modules it imports) are written with their names (see
+    :func:`render.module_names`), except the definition's plan itself.
+    """
+    names = module_names(module) if module is not None else {}
+    names.pop(id(definition.plan), None)
+    plan = definition.plan if extra is None else definition.plan >> extra
+    return render(plan, names)
+
+
 def plan_record(
-    definition: ExperimentDef, resolved: ResolvedPlan, argv: list[str]
+    definition: ExperimentDef,
+    resolved: ResolvedPlan,
+    argv: list[str],
+    expression: str | None = None,
 ) -> dict:
     """What is written in the run folder (plan.json)"""
     specs = [p.spec for p in resolved.patches]
@@ -396,6 +423,7 @@ def plan_record(
     }
     return {
         "definition": definition.id,
+        **({} if expression is None else {"expression": expression}),
         **{key: value for key, value in metadata.items() if value},
         "shared": shared,
         "patches": [
@@ -444,6 +472,10 @@ def prepare_definition(loaded, options: PlanOptions):
         raise
     except (PlanError, PlanConflict, InvalidValue, UnknownField, TypeError) as e:
         raise click.ClickException(f"{definition.id}: {e}")
+    # The plan of a YAML file is its values (no expression)
+    expression = (
+        None if loaded.from_yaml else plan_expression(definition, loaded.module, extra)
+    )
 
     if options.patches:
         by_id = {p.id: p for p in resolved.patches}
@@ -451,21 +483,23 @@ def prepare_definition(loaded, options: PlanOptions):
         if unknown:
             raise click.UsageError(
                 f"unknown patch {', '.join(unknown)}; the patches are:\n"
-                + format_patches(resolved)
+                + format_patches(resolved, expression)
             )
         resolved = ResolvedPlan(cls, [by_id[i] for i in options.patches])
 
     if options.list_patches:
-        print(format_patches(resolved))  # noqa: T201
+        print(format_patches(resolved, expression))  # noqa: T201
         sys.exit(0)
     if options.show:
         if len(resolved) == 1 and loaded.reference is not None:
-            print(format_yaml_file(loaded.reference, resolved.patches[0]))  # noqa: T201
+            print(  # noqa: T201
+                format_yaml_file(loaded.reference, resolved.patches[0], expression)
+            )
         else:
-            print(format_show(resolved))  # noqa: T201
+            print(format_show(resolved, expression))  # noqa: T201
         sys.exit(0)
 
-    record = plan_record(definition, resolved, options.argv)
+    record = plan_record(definition, resolved, options.argv, expression)
     first = resolved.patches[0].spec
     experiment = definition.experiment
     assert not isinstance(experiment, str)

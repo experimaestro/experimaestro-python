@@ -28,8 +28,30 @@ from .paths import (
     set_value,
     spec_class_of,
 )
+from .render import (
+    BinOp,
+    Dict,
+    Method,
+    Source,
+    function_text,
+    path_text,
+    value_text,
+)
 
 S = TypeVar("S")
+P = TypeVar("P", bound="Plan")
+
+
+def written(plan: P, source: Source) -> P:
+    """Records how a (new) plan was written, for :func:`render.render`"""
+    plan.source = source
+    return plan
+
+
+def _paths_arguments(paths, named: dict | None = None) -> tuple[str, ...]:
+    return tuple(path_text(p) for p in paths) + tuple(
+        f"{label}={path_text(p)}" for label, p in (named or {}).items()
+    )
 
 
 class PlanConflict(ValueError):
@@ -359,59 +381,85 @@ class Plan(Generic[S]):
     """
 
     cls: type | None = None
+    #: How the plan was written (None: see :func:`render.render`)
+    source: Source | None = None
 
     def evaluate(self, ctx: Item) -> list[Item]:
         raise NotImplementedError()
 
+    def __str__(self):
+        """The expression of the plan (see :func:`render.render`)"""
+        from .render import render
+
+        return render(self)
+
     # --- Operators
 
     def __mul__(self, other) -> "Plan[S]":
-        return Product(self, to_plan(other), strict=True)
+        other = to_plan(other)
+        return written(Product(self, other, strict=True), BinOp("*", self, other))
 
     def __rmul__(self, other) -> "Plan[S]":
-        return Product(to_plan(other), self, strict=True)
+        other = to_plan(other)
+        return written(Product(other, self, strict=True), BinOp("*", other, self))
 
     def __rshift__(self, other) -> "Plan[S]":
-        return Product(self, to_plan(other), strict=False)
+        other = to_plan(other)
+        return written(Product(self, other, strict=False), BinOp(">>", self, other))
 
     def __rrshift__(self, other) -> "Plan[S]":
-        return Product(to_plan(other), self, strict=False)
+        other = to_plan(other)
+        return written(Product(other, self, strict=False), BinOp(">>", other, self))
 
     def __add__(self, other) -> "Plan[S]":
-        return Concat((self, to_plan(other)))
+        other = to_plan(other)
+        return written(Concat((self, other)), BinOp("+", self, other))
 
     def __radd__(self, other) -> "Plan[S]":
-        return Concat((to_plan(other), self))
+        other = to_plan(other)
+        return written(Concat((other, self)), BinOp("+", other, self))
 
     # --- Methods
 
     def unset(self, *paths) -> "Plan[S]":
         """Removes the assignments to these paths (and below them)"""
-        return Unset(self, tuple(path_names(p) for p in as_paths(paths)))
+        return written(
+            Unset(self, tuple(path_names(p) for p in as_paths(paths))),
+            Method(self, "unset", _paths_arguments(paths)),
+        )
 
     def where(self, pred: Callable[[Any], bool]) -> "Plan[S]":
         """Keeps the patches whose specification satisfies ``pred(spec)``"""
-        return Where(self, pred)
+        return written(Where(self, pred), Method(self, "where", (function_text(pred),)))
 
     def map(self, fn: Callable[[Any], Any]) -> "Plan[S]":
         """Combines each patch with ``fn(spec)`` (a patch), right side winning"""
-        return Map(self, fn)
+        return written(Map(self, fn), Method(self, "map", (function_text(fn),)))
 
     def expand(self, fn: Callable[[Any], Any]) -> "Plan[S]":
         """Combines each patch with every patch of the plan ``fn(spec)``"""
-        return Expand(self, fn)
+        return written(Expand(self, fn), Method(self, "expand", (function_text(fn),)))
 
     def tag(self, *paths, **named) -> "Plan[S]":
         """Tags these paths wherever their value differs from the default"""
-        return Tagged(self, _marks(paths, named, untag=False))
+        return written(
+            Tagged(self, _marks(paths, named, untag=False)),
+            Method(self, "tag", _paths_arguments(paths, named)),
+        )
 
     def untag(self, *paths) -> "Plan[S]":
         """Never tags these paths"""
-        return Tagged(self, _marks(paths, {}, untag=True))
+        return written(
+            Tagged(self, _marks(paths, {}, untag=True)),
+            Method(self, "untag", _paths_arguments(paths)),
+        )
 
     def at(self, path) -> "Plan":
         """Moves this plan under a nested specification field"""
-        return At(self, _at_path(self.cls, path))
+        return written(
+            At(self, _at_path(self.cls, path)),
+            Method(self, "at", (path_text(path),)),
+        )
 
 
 def _marks(paths, named: dict, untag: bool) -> tuple[Mark, ...]:
@@ -499,25 +547,25 @@ class Patch(Plan[S]):
     def __mul__(self, other):
         other = to_plan(other)
         if isinstance(other, Patch):
-            return self._combine(other, strict=True)
+            return written(self._combine(other, strict=True), BinOp("*", self, other))
         return super().__mul__(other)
 
     def __rmul__(self, other):
         other = to_plan(other)
         if isinstance(other, Patch):
-            return other._combine(self, strict=True)
+            return written(other._combine(self, strict=True), BinOp("*", other, self))
         return super().__rmul__(other)
 
     def __rshift__(self, other):
         other = to_plan(other)
         if isinstance(other, Patch):
-            return self._combine(other, strict=False)
+            return written(self._combine(other, strict=False), BinOp(">>", self, other))
         return super().__rshift__(other)
 
     def __rrshift__(self, other):
         other = to_plan(other)
         if isinstance(other, Patch):
-            return other._combine(self, strict=False)
+            return written(other._combine(self, strict=False), BinOp(">>", other, self))
         return super().__rrshift__(other)
 
     def map(self, fn: Callable[[Any], Any]) -> "Patch[S]":
@@ -526,7 +574,10 @@ class Patch(Plan[S]):
         ``fn`` is called when the plan is resolved, with the specification
         built so far.
         """
-        return Patch(self.cls, self.steps + (MapStep(fn),), self.names, self.marks)
+        return written(
+            Patch(self.cls, self.steps + (MapStep(fn),), self.names, self.marks),
+            Method(self, "map", (function_text(fn),)),
+        )
 
     def unset(self, *paths) -> "Patch[S]":
         names = tuple(path_names(p) for p in as_paths(paths))
@@ -538,22 +589,31 @@ class Patch(Plan[S]):
                 for a in self.assignments
                 if not any(_below(a.names, n) for n in names)
             )
-        return Patch(self.cls, steps, self.names, self.marks)
+        return written(
+            Patch(self.cls, steps, self.names, self.marks),
+            Method(self, "unset", _paths_arguments(paths)),
+        )
 
     def tag(self, *paths, **named) -> "Patch[S]":
-        return Patch(
-            self.cls,
-            self.steps,
-            self.names,
-            self.marks + _marks(paths, named, untag=False),
+        return written(
+            Patch(
+                self.cls,
+                self.steps,
+                self.names,
+                self.marks + _marks(paths, named, untag=False),
+            ),
+            Method(self, "tag", _paths_arguments(paths, named)),
         )
 
     def untag(self, *paths) -> "Patch[S]":
-        return Patch(
-            self.cls,
-            self.steps,
-            self.names,
-            self.marks + _marks(paths, {}, untag=True),
+        return written(
+            Patch(
+                self.cls,
+                self.steps,
+                self.names,
+                self.marks + _marks(paths, {}, untag=True),
+            ),
+            Method(self, "untag", _paths_arguments(paths)),
         )
 
     def at(self, path) -> "Patch":
@@ -563,11 +623,14 @@ class Patch(Plan[S]):
             steps: tuple[Step, ...] = (AtStep(self.steps, prefix),)
         else:
             steps = tuple(a.prefixed(prefix) for a in self.assignments)
-        return Patch(
-            path_root(path),
-            steps,
-            self.names,
-            tuple(m.prefixed(prefix) for m in self.marks),
+        return written(
+            Patch(
+                path_root(path),
+                steps,
+                self.names,
+                tuple(m.prefixed(prefix) for m in self.marks),
+            ),
+            Method(self, "at", (path_text(path),)),
         )
 
     def extend(self):
@@ -583,7 +646,11 @@ class Patch(Plan[S]):
 
         The assignments of pending functions are not tags.
         """
-        return Patch(self.cls, flag_steps(self.steps, tag=True), self.names, self.marks)
+        result: Patch[S] = Patch(
+            self.cls, flag_steps(self.steps, tag=True), self.names, self.marks
+        )
+        result.source = self.source
+        return result
 
 
 def dict_patch(values: dict) -> Plan:
@@ -593,6 +660,7 @@ def dict_patch(values: dict) -> Plan:
     moved there (``{p.eval: q}`` is ``q.at(p.eval)``).
     """
     result: Plan = Patch(None)
+    items: list[tuple[str, Any]] = []
     for key, value in values.items():
         if not isinstance(key, FieldPath):
             raise TypeError(
@@ -606,7 +674,10 @@ def dict_patch(values: dict) -> Plan:
                 [Assignment(path_names(key), convert(path_type(key), value))],
             )
         result = result >> piece
-    return result
+        items.append(
+            (path_text(key), value if isinstance(value, Plan) else value_text(value))
+        )
+    return written(result, Dict(tuple(items)))
 
 
 # --- Nodes

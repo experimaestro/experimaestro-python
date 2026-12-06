@@ -111,20 +111,22 @@ def base(s: Training):
         e.features = 32768
 
 
+# The alternatives, compared with the shared values of base
+penalty_grid = grid(p.penalty, [0.02, 0.05, 0.1])  # 3 patches
+checks = named("normalized", {p.encoder.normalized: True}) + named(
+    "low-lr", {p.lr: 5e-4}
+)
+
 xp = ExperimentDef(
     experiment=run,
     title="Penalties of the sparse encoder",
-    plan=base
-    >> (
-        grid(p.penalty, [0.02, 0.05, 0.1])  # 3 patches
-        + named("normalized", {p.encoder.normalized: True})
-        + named("low-lr", {p.lr: 5e-4})
-    ),  # 5 runs
+    plan=base >> penalty_grid + checks,  # 5 runs
 )
 ```
 
 ```console
 $ experimaestro run myproject/xps/penalties.py --list-patches
+# base >> penalty_grid + checks
 penalty=0.02
 penalty=0.05
 penalty=0.1
@@ -136,8 +138,10 @@ $ experimaestro run myproject/xps/penalties.py --show      # shared fields, then
 $ experimaestro run myproject/xps/penalties.py --patch low-lr --show > low-lr.yaml
 ```
 
-The other options of `experimaestro run` (workspace, `--run-mode`, `--web`,
-`--console`, ...) are the same as with a YAML file.
+`--list-patches` and `--show` start with the plan's
+[expression](#plan-expressions), as a comment. The other options of
+`experimaestro run` (workspace, `--run-mode`, `--web`, `--console`, ...) are
+the same as with a YAML file.
 
 ### Typed paths
 
@@ -272,6 +276,33 @@ patch({p.lr: 1e-3}) + {p.lr: 1e-4}  # ids: lr=0.001, lr=0.0001
 when a shared part sets it; a nested specification path tags all its fields;
 a keyword gives the tag's name (`.tag(kl=v.kl)`).
 
+### Plan expressions
+
+A plan remembers how it was written: `str(plan)` gives its expression, with
+parentheses only where Python precedence needs them (`(a + b) * c`,
+`a >> (b >> c)`). `--list-patches`, `--show` and `plan.json` show the
+expression of the plan run, where the plans held in the variables of the
+experiment's module are written with their names, so that
+`base >> penalty_grid + checks` is shown as written instead of expanded:
+
+| Written | Shown |
+| --- | --- |
+| a variable of the module (plan, patch or recorder) | its name: `penalty_grid` |
+| `d.plan` of a definition `d` of the module | `d.plan` |
+| a variable of an imported module (`from myproject.xps import penalties`) | `penalties.xp.plan`, `penalties.base` |
+| a `@patch` function | the function name: `base` |
+| `{p.lr: 5e-4, p.encoder.normalized: True}` | `{lr: 0.0005, encoder.normalized: True}` |
+| `named("low-lr", q)` | `named("low-lr", <q>)` |
+| `grid(p.penalty, [...])`, `grid({p.a: [...], p.b: [...]})` | `grid(penalty, [0.02, 0.05, 0.1])`, `grid({a: [...], b: [...]})`; more than 6 values: `grid(seed, [0, 1, 2, <16 more>, 19])` |
+| `q.where(fn)`, `q.map(fn)`, `q.expand(fn)` | the function's name (`lambda` for a lambda): `q.where(small)` |
+| `q.unset(p.seed)`, `q.tag(p.lr, kl=v.kl)`, `q.at(p.encoder)` | `q.unset(seed)`, `q.tag(lr, kl=kl)`, `q.at(encoder)` |
+| `{}`, `patch({})` | `{}` |
+
+The values are written as in Python (`repr`, `Color.RED` for an enum);
+`-c` options are shown as a last patch (`... >> {seed: 3}`). A YAML file
+gives no expression. `str(plan)` does not know the variable names: only the
+`@patch` functions keep a name there.
+
 ### Resolution
 
 `experimaestro run myproject/xps/penalties.py`:
@@ -292,9 +323,10 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
    Plan[S])` is called once with the resolved plan; `run(helper, spec: S)` is
    called once with the specification of the plan's only patch (a plan of
    several patches is an error: use `--patch`);
-6. writes `plan.json` in the run folder: the title and description (when not
-   empty), the fields shared by all patches, the patches (id, tags,
-   assignments) and the command line.
+6. writes `plan.json` in the run folder: the plan's
+   [expression](#plan-expressions) (`"expression"`), the title and
+   description (when not empty), the fields shared by all patches, the
+   patches (id, tags, assignments) and the command line.
 
 ### Scopes
 
@@ -404,6 +436,7 @@ experiment.
 
 ```console
 $ experimaestro run myproject/xps/penalties_seeds.py --list-patches
+# penalties.xp.plan >> grid(seed, [12, 13, 14])
 penalty=0.02,seed=12
 penalty=0.02,seed=13
 penalty=0.02,seed=14
@@ -487,13 +520,14 @@ plan.
 ### Exporting a patch of a plan
 
 With a single patch (`--patch ID`, or a plan of one patch), `--show` prints
-a YAML file running that patch alone: the experiment, the patch it comes
-from, and the whole specification (the metadata fields, `title` and so on,
+a YAML file running that patch alone: the plan's expression, the
+experiment, the patch it comes from, and the whole specification (the metadata fields, `title` and so on,
 only when they are set):
 
 ```console
 $ experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
 $ cat best.yaml
+# base >> penalty_grid + checks
 # Patch penalty=0.05 of myproject.xps.penalties:xp
 experiment: myproject.xps.penalties:xp
 id: penalties.penalty_0.05

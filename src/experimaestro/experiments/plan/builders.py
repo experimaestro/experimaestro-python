@@ -6,7 +6,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from .paths import FieldPath, convert, path_names, path_root, path_type
-from .plan import Assignment, Concat, Patch, Plan, Product
+from .plan import Assignment, Concat, Patch, Plan, Product, written
+from .render import Call, Leaf, path_text, values_text
 
 logger = logging.getLogger("xpm.plan")
 
@@ -28,7 +29,11 @@ def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
         result = plans[0]
         for plan in plans[1:]:
             result = Product(result, plan, strict=True)
-        return result
+        axes = ", ".join(
+            f"{path_text(p)}: {values_text(_values(plan))}"
+            for p, plan in zip(path, plans)
+        )
+        return written(result, Leaf(f"grid({{{axes}}})"))
 
     if not isinstance(path, FieldPath):
         raise TypeError(f"grid() takes a path (fields(S).x), not {path!r}")
@@ -53,9 +58,16 @@ def grid(path: Any, values: Iterable[Any] | None = None) -> Plan:
     patches: list[Patch] = [
         Patch(cls, [Assignment(names, value)]) for value in converted
     ]
+    source = Call("grid", (path_text(path), values_text(converted)))
     if len(patches) == 1:
-        return patches[0].as_alternative()
-    return Concat(patches)
+        return written(patches[0].as_alternative(), source)
+    return written(Concat(patches), source)
+
+
+def _values(plan: Plan) -> list[Any]:
+    """The values of a grid of one path"""
+    parts = plan.parts if isinstance(plan, Concat) else (plan,)
+    return [part.assignments[0].value for part in parts if isinstance(part, Patch)]
 
 
 # --- Value helpers

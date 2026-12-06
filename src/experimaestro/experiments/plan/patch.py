@@ -1,6 +1,7 @@
 """Patches written as assignments: ``@patch`` functions and recorders"""
 
 import copy
+import json
 import inspect
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -16,7 +17,8 @@ from .paths import (
     field_type,
     spec_class_of,
 )
-from .plan import Assignment, Patch, Step, flag_steps, record, to_patch
+from .plan import Assignment, Patch, Step, flag_steps, record, to_patch, written
+from .render import Call, FromRecorder, Leaf, function_text
 
 S = TypeVar("S")
 T = TypeVar("T")
@@ -187,7 +189,7 @@ def _find(assignments, names: tuple[str, ...]) -> Any:
 
 
 def recorder_patch(recorder: Recorder) -> Patch:
-    return recorder._sink.patch()
+    return written(recorder._sink.patch(), FromRecorder(recorder))
 
 
 def _first_annotation(fn: Callable) -> type:
@@ -223,7 +225,8 @@ def _run_patch(fn: Callable, extends: Patch | None) -> Patch:
     sink = recorder._sink
     if sink.errors:
         raise ExceptionGroup(f"errors in the patch {fn.__qualname__}", sink.errors)
-    return sink.patch()
+    # The patch is written as the name of the function
+    return written(sink.patch(), Leaf(function_text(fn)))
 
 
 @overload
@@ -268,7 +271,10 @@ def named(name: str, value: Any) -> Patch:
     q = to_patch(value)
     if not name:
         raise ValueError("named(): the name is empty")
-    return Patch(q.cls, flag_steps(q.steps, named=True), (name,), q.marks)
+    return written(
+        Patch(q.cls, flag_steps(q.steps, named=True), (name,), q.marks),
+        Call("named", (json.dumps(name), q)),
+    )
 
 
 def nested(recorder: T) -> AbstractContextManager[T]:

@@ -28,6 +28,7 @@ from experimaestro.experiments.plan import (
     patch,
     resolve,
 )
+from experimaestro.experiments.plan.render import render
 from experimaestro.experiments.plan.scope import ResolvedPlan
 
 
@@ -747,3 +748,83 @@ def test_in_place_operators():
     with pytest.raises(PlanConflict):
         plan *= {p.name: "m"}
         resolve(plan, Spec)
+
+
+# --- Expressions
+
+
+def test_render_precedence():
+    a = named("a", {p.seed: 1})
+    b = named("b", {p.name: "x"})
+    c = named("c", {p.validation: "large"})
+    names = {id(a): "a", id(b): "b", id(c): "c"}
+
+    def text(plan):
+        return render(plan, names)
+
+    assert text(a >> b + c * a) == "a >> b + c * a"
+    assert text((a >> b) + c) == "(a >> b) + c"
+    assert text((a + b) * c) == "(a + b) * c"
+    # Left-associative: a right-nested operand needs parentheses
+    assert text(a >> b >> c) == "a >> b >> c"
+    assert text(a >> (b >> c)) == "a >> (b >> c)"
+    assert text(a + (b + c)) == "a + (b + c)"
+    assert text(a * (b * c)) == "a * (b * c)"
+    assert text((a + b).unset(p.seed)) == "(a + b).unset(seed)"
+    assert text(a.unset(p.seed) + b) == "a.unset(seed) + b"
+    # The plan rendered itself is not replaced by its name
+    assert text(a) == 'named("a", {seed: 1})'
+
+
+def test_render_leaves():
+    @patch
+    def base(s: Spec):
+        s.seed = 12
+
+    @patch(extends=base)
+    def child(s: Spec):
+        s.recipe.lr = 0.1
+
+    assert str(base) == "base"
+    assert str(child >> base) == "child >> base"
+    assert str(patch({})) == "{}"
+    assert str(Patch(None)) == "{}"
+    assert (
+        str(patch({p.recipe.lr: 5e-4, p.recipe.encoder.normalized: True}))
+        == "{recipe.lr: 0.0005, recipe.encoder.normalized: True}"
+    )
+    assert str(base >> {p.name: "x"}) == "base >> {name: 'x'}"
+    assert str(named("low-lr", {p.recipe.lr: 5e-4})) == (
+        'named("low-lr", {recipe.lr: 0.0005})'
+    )
+    assert str(named("b", base)) == 'named("b", base)'
+    assert str(grid(p.recipe.penalty, [0.02, 0.05])) == (
+        "grid(recipe.penalty, [0.02, 0.05])"
+    )
+    assert str(grid(p.seed, [1])) == "grid(seed, [1])"
+    assert str(grid(p.seed, range(10))) == "grid(seed, [0, 1, 2, <6 more>, 9])"
+    assert str(grid({p.seed: [1, 2], p.recipe.lr: [0.1]})) == (
+        "grid({seed: [1, 2], recipe.lr: [0.1]})"
+    )
+
+    def small(spec):
+        return spec.recipe.encoder.features < 100
+
+    assert str(base.where(small).map(lambda s: {}).expand(small)) == (
+        "base.where(small).map(lambda).expand(small)"
+    )
+    assert str(grid(p.seed, [1, 2]).tag(p.recipe.lr, w=p.name).untag(p.seed)) == (
+        "grid(seed, [1, 2]).tag(recipe.lr, w=name).untag(seed)"
+    )
+    assert str(base.map(small).unset(p.seed)) == "base.map(small).unset(seed)"
+
+    e = fields(Encoder)
+    wide = patch({e.features: 8})
+    assert str(wide.at(p.recipe.encoder)) == "{features: 8}.at(recipe.encoder)"
+    assert str(patch({p.recipe.encoder: wide})) == "{recipe.encoder: {features: 8}}"
+
+    # A recorder: its assignments, or its name
+    q = patch(Spec)
+    q.seed = 3
+    assert str(q >> base) == "{seed: 3} >> base"
+    assert render(q >> base, {id(q): "q"}) == "q >> base"
