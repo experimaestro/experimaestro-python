@@ -1,4 +1,4 @@
-"""Tests for pre_experiment feature in run-experiment CLI"""
+"""Tests for pre_experiment feature in the `experimaestro run` CLI"""
 
 import pytest
 from pathlib import Path

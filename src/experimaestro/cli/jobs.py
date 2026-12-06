@@ -9,7 +9,6 @@ from pathlib import Path
 from termcolor import colored, cprint
 
 from experimaestro.scheduler import job_operations
-from . import RunConfig
 from .inspect import inspect_command
 from .remote import RemoteCommand
 
@@ -17,15 +16,8 @@ if TYPE_CHECKING:
     from experimaestro.scheduler.state_provider import StateProvider
 
 
-@click.option("--workspace", default="", hidden=True, help="Experimaestro workspace")
-@click.option("--workdir", type=Path, default=None, hidden=True)
 @click.group(cls=RichGroup)
-@click.pass_obj
-def jobs(
-    cfg: RunConfig,
-    workdir: Path | None,
-    workspace: str | None,
-):
+def jobs():
     """Jobs: list, kill, clean, inspect, logs
 
     The job filter is a boolean expression where tags (alphanumeric)
@@ -41,7 +33,6 @@ def jobs(
     selects jobs where the tag model is "bm25", the tag mode is either
     "a" or "b", and the state is running.
     """
-    cfg.set_workspace(workdir, workspace)
 
 
 def process(

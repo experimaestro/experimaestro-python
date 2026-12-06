@@ -12,10 +12,9 @@ from termcolor import cprint
 
 from experimaestro.settings import get_settings
 
-from . import RunConfig, deprecated_alias, pass_workdir, root_config
+from . import RunConfig, pass_workdir, root_config
 from .remote import RemoteCommand
 from .dag import dag
-from .monitor import experiments_monitor, ssh_monitor
 
 logger = logging.getLogger(__name__)
 
@@ -1257,19 +1256,3 @@ def run_action(
 
     finally:
         state_provider.close()
-
-
-# === Old names ===
-
-experiments.add_command(experiments_monitor, "monitor")
-experiments.add_command(ssh_monitor, "ssh-monitor")
-for old_name, name in [
-    ("history", "list"),
-    ("history-prune", "prune"),
-    ("tag", "tag"),
-    ("untag", "untag"),
-    ("tags", "tags"),
-]:
-    experiments.add_command(
-        deprecated_alias(runs.commands[name], f"experiments runs {name}"), old_name
-    )

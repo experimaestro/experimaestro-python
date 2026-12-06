@@ -507,7 +507,7 @@ class TestLauncherFallbackAndErrors:
         assert str(launchers_py) in msg
         assert "experimaestro launchers direct generate" in msg
         assert "experimaestro launchers slurm generate" in msg
-        assert "experimaestro find-launchers" in msg
+        assert "experimaestro tools find-launchers" in msg
         assert (
             "https://experimaestro-python.readthedocs.io/en/latest/launchers/index.html"
             in msg

@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import click
-from rich_click import RichCommand, RichGroup
+from rich_click import RichGroup
 import yaml
 from termcolor import colored, cprint
 
@@ -195,24 +195,6 @@ def _relative(path: Path, base: Path) -> str:
         return str(path)
 
 
-@click.option("--clean", is_flag=True, help="Prune the orphan folders")
-@click.option("--size", is_flag=True, help="Show size of each folder")
-@click.option(
-    "--include-folders/--no-folders",
-    default=True,
-    help=(
-        "Treat jobs reachable through backup/move folders as non-orphan "
-        "(default: enabled). Disable to scan only the primary workspace."
-    ),
-)
-@click.argument("path", type=Path, callback=check_xp_path)
-@click.command(hidden=True, cls=RichCommand)
-def orphans_alias(path: Path, clean: bool, size: bool, include_folders: bool):
-    """Check for jobs that are not part of any experiment (deprecated)"""
-    cprint("Deprecated: use `experimaestro workspace orphans` instead", "yellow")
-    _orphans(path, clean, size, include_folders)
-
-
 def _check_xp_path(ctx, param, path: Path | None):
     return None if path is None else check_xp_path(ctx, param, path)
 
@@ -333,10 +315,8 @@ def migrate_v1_to_v2(workdir: Path, dry_run: bool):
 
 
 @workspace.command("cleanup", cls=RemoteCommand)
-@click.option("--workdir", type=Path, default=None, hidden=True)
-@click.option("--workspace", "workspace_id", type=str, default=None, hidden=True)
 @click.pass_obj
-def cleanup(cfg: RunConfig, workdir: Path | None, workspace_id: str | None):
+def cleanup(cfg: RunConfig):
     """Perform comprehensive workspace cleanup
 
     Scans the workspace for cleanup issues and presents them interactively:
@@ -360,8 +340,6 @@ def cleanup(cfg: RunConfig, workdir: Path | None, workspace_id: str | None):
     from experimaestro.scheduler.cleanup import perform_workspace_cleanup
     from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
 
-    # Resolve workspace
-    cfg.set_workspace(workdir, workspace_id)
     workdir = cfg.workspace.path
 
     cprint("=== Workspace Cleanup ===", "cyan", attrs=["bold"])

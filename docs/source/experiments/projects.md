@@ -125,7 +125,7 @@ and the experiment is launched with:
 uv run experimaestro run my_project/normal
 ```
 
-`run-experiment` reads the YAML, builds the `Specification` object (validating
+`experimaestro run` reads the YAML, builds the `Specification` object (validating
 types), imports the module, and calls its `run(helper, spec)` function. See the
 [CLI experiment runner](cli-runner.md) for the full list of
 YAML options (`id`, `file`/`module`, `pythonpath`, `imports`, `pre_experiment`,
@@ -210,7 +210,7 @@ A project can also be a **library** that factors common experimental components
 and a specialised experiment helper for a whole research domain, which other
 projects then depend on. The pattern is to subclass
 {py:class}`~experimaestro.experiments.ExperimentSpecification` for domain-wide
-settings and wrap `run-experiment` with a custom decorator/helper.
+settings and wrap `experimaestro run` with a custom decorator/helper.
 
 [experimaestro-ir (xpmir)](https://github.com/experimaestro/experimaestro-ir) is
 the reference example. It provides:

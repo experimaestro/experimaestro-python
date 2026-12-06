@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 import click
 from rich_click import RichCommand
-from termcolor import cprint
 
 
 @click.command(name="inspect", cls=RichCommand)
 @click.argument("target", required=False, default=".")
-@click.option("-w", "--workspace", default=None, hidden=True)
-def inspect_command(target: str, workspace: str | None) -> None:
+def inspect_command(target: str) -> None:
     """Interactive TUI Parameters Inspector for jobs and serialized objects.
 
     TARGET can be a Job ID or hash prefix (e.g., `mymodule.MyTask/1822b2b`),
@@ -53,16 +50,6 @@ def inspect_command(target: str, workspace: str | None) -> None:
     from experimaestro.cli import root_config
 
     cfg = root_config()
-    if workspace is not None:
-        cprint(
-            "Deprecated: use `experimaestro -w WORKSPACE jobs inspect`",
-            "yellow",
-            file=sys.stderr,
-        )
-        if Path(workspace).expanduser().is_dir():
-            cfg.set_workspace(Path(workspace).expanduser(), None)
-        else:
-            cfg.set_workspace(None, workspace)
 
     try:
         if (remote := cfg.remote) is not None:

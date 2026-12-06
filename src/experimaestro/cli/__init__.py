@@ -8,14 +8,13 @@ are the two everyday entry points. The workspace is chosen once, with the root
 through :class:`RunConfig`. A remote workspace is reached through its state
 provider, or by running the command remotely (see :mod:`.remote`).
 
-Old command names are kept as hidden aliases (see :func:`deprecated_alias`).
+The old command names were removed in 3.0.
 ``rpyc-server`` and ``experiments --workdir X monitor-server`` are called by
 other experimaestro processes, possibly of another version over SSH: they are
 hidden but must never be renamed.
 """
 
 import copy
-import json
 import sys
 import click
 from rich_click import RichGroup, RichHelpConfiguration
@@ -154,23 +153,6 @@ def hidden_alias(command: click.Command) -> click.Command:
     return alias
 
 
-def deprecated_alias(command: click.Command, new_name: str) -> click.Command:
-    """A hidden copy of ``command`` that warns it should be called ``new_name``"""
-    alias = hidden_alias(command)
-    callback = command.callback
-
-    def warn(*args, **kwargs):
-        cprint(
-            f"Deprecated: use `experimaestro {new_name}` instead",
-            "yellow",
-            file=sys.stderr,
-        )
-        return callback(*args, **kwargs)
-
-    alias.callback = update_wrapper(warn, callback)
-    return alias
-
-
 # --- Help: the commands, grouped in panels (rich-click; markup off, so that
 # the help strings are shown verbatim, and no colours when piped)
 
@@ -290,42 +272,17 @@ def version():
 # --- Run an experiment
 
 
-def _is_task_parameters(path: str) -> bool:
-    """Whether ``path`` is the ``params.json`` of a job (old ``run`` command)"""
-    if not path.endswith(".json"):
-        return False
-    try:
-        with open(path) as fp:
-            content = json.load(fp)
-    except (OSError, ValueError):
-        return False
-    return isinstance(content, dict) and "objects" in content
-
-
 def _run(**kwargs):
     if (remote := root_config().remote) is not None:
         raise click.UsageError(
             f"Experiments cannot be run on a remote workspace ({remote})"
         )
-    if not kwargs["args"] and _is_task_parameters(kwargs["yaml_file"]):
-        # Before 2.x, `experimaestro run` ran a single task
-        from experimaestro.run import run as run_task
-
-        cprint(
-            "Deprecated: `experimaestro run PARAMS.json` runs a single task;"
-            " `run` now runs an experiment",
-            "yellow",
-            file=sys.stderr,
-        )
-        return run_task(Path(kwargs["yaml_file"]))
-
     return experiments_cli.callback(**kwargs)
 
 
 run = copy.copy(experiments_cli)
 run.callback = update_wrapper(_run, experiments_cli.callback)
 cli.add_command(run, "run")
-cli.add_command(deprecated_alias(run, "run"), "run-experiment")
 
 
 @click.option(
@@ -388,26 +345,3 @@ cli.add_command(hidden_alias(experiments), "xp")
 cli.add_command(hidden_alias(workspace), "ws")
 cli.add_command(hidden_alias(jobs.commands["inspect"]), "inspect")
 cli.add_command(hidden_alias(experiments.commands["dag"]), "dag")
-
-# Old names
-for old_name, group, name in [
-    ("parameters-difference", jobs, "diff"),
-    ("workspaces", workspace, None),
-    ("cleanup", workspace, "cleanup"),
-    ("migrate", workspace, "migrate"),
-    ("check-documentation", tools, "check-documentation"),
-    ("find-launchers", tools, "find-launchers"),
-    ("install-skill", tools, "install-skill"),
-    ("refactor", tools, "refactor"),
-    ("deprecated", tools, "deprecated"),
-]:
-    command = group.commands[name] if name else group
-    new_name = f"{group.name} {name}" if name else group.name
-    cli.add_command(deprecated_alias(command, new_name), old_name)
-
-from .workspace import orphans_alias  # noqa: E402
-
-cli.add_command(orphans_alias, "orphans")
-jobs.add_command(
-    deprecated_alias(workspace.commands["stray"], "workspace stray"), "stray"
-)

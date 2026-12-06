@@ -7,10 +7,9 @@ import click
 from rich_click import RichCommand
 from termcolor import cprint
 
-from experimaestro.settings import get_settings, get_workspace
+from experimaestro.settings import get_settings
 
-from . import deprecated_alias, root_config
-from .remote import RemoteWorkspace, SSHOptions, ssh_options
+from . import root_config
 
 
 def _run_monitor_ui(
@@ -137,14 +136,6 @@ def _configure_watcher(watcher: str, polling_interval: float):
 
 
 @click.command(cls=RichCommand)
-@click.option(
-    "--ssh",
-    "ssh_target",
-    metavar="HOST:PATH",
-    default=None,
-    hidden=True,
-    help="Monitor the workspace PATH on a remote HOST (e.g. user@server:/path)",
-)
 @click.option("--console", is_flag=True, help="Use the terminal (Textual) UI")
 @click.option("--web", is_flag=True, help="Use the web UI")
 @_events_options
@@ -155,15 +146,7 @@ def _configure_watcher(watcher: str, polling_interval: float):
     help="Port for web server (default: 12345 or from settings.yaml)",
 )
 @_watcher_options
-@ssh_options(hidden=True)
-@click.option(
-    "--sync",
-    is_flag=True,
-    hidden=True,
-    help="Deprecated: no longer needed (filesystem state is always current)",
-)
 def monitor(
-    ssh_target: str | None,
     console: bool,
     web: bool,
     events_viewer: bool,
@@ -172,8 +155,6 @@ def monitor(
     port: int | None,
     watcher: str,
     polling_interval: float,
-    sync: bool,
-    **ssh_kwargs,
 ):
     """Monitor the experiments of a workspace (--console or --web)
 
@@ -188,19 +169,9 @@ def monitor(
       experimaestro --ssh host:/path/ws monitor --web  # ad-hoc remote
       experimaestro monitor --console             # terminal UI
     """
-    if sync:
-        cprint(
-            "Note: --sync is deprecated and no longer needed "
-            "(filesystem state is always current)",
-            "yellow",
-        )
-
     if console == web and not events_viewer:
         raise click.UsageError("Choose one of --console or --web")
     cfg = root_config()
-    # Kept for compatibility: the SSH options used to be given here
-    cfg.ssh.set_target(ssh_target)
-    cfg.ssh.update(**ssh_kwargs)
     _configure_watcher(watcher, polling_interval)
 
     state_provider = cfg.state_provider()
@@ -221,70 +192,3 @@ def monitor(
         events_format=events_format,
         events_show_progress=not no_progress,
     )
-
-
-@click.command("ssh-monitor", hidden=True, cls=RichCommand)
-@click.argument("host", type=str, required=False, default=None)
-@click.argument("remote_workdir", type=str, required=False, default=None)
-@click.option(
-    "--web", is_flag=True, help="Use web UI instead of console TUI (default is console)"
-)
-@_events_options
-@click.option(
-    "--port", type=int, default=12345, help="Port for web server (default: 12345)"
-)
-@_watcher_options
-@ssh_options
-@click.option(
-    "--workspace",
-    "ssh_workspace",
-    type=str,
-    default=None,
-    help="Load SSH settings from a workspace in settings.yaml",
-)
-def ssh_monitor(
-    host: str | None,
-    remote_workdir: str | None,
-    web: bool,
-    events_viewer: bool,
-    events_format: str,
-    no_progress: bool,
-    port: int,
-    watcher: str,
-    polling_interval: float,
-    ssh_workspace: str | None,
-    **ssh_kwargs,
-):
-    """Monitor experiments on a remote server via SSH (deprecated)"""
-    cprint(
-        "Deprecated: use `experimaestro -w WORKSPACE monitor`"
-        " or `experimaestro monitor --ssh HOST:PATH` instead",
-        "yellow",
-    )
-    ws_settings = None
-    if ssh_workspace:
-        ws_settings = get_workspace(ssh_workspace, include_remote=True)
-        if ws_settings is None:
-            cprint(f"Workspace '{ssh_workspace}' not found in settings", "red")
-            raise click.Abort()
-
-    options = SSHOptions(host=host, path=remote_workdir)
-    options.update(**ssh_kwargs)
-    remote = RemoteWorkspace.resolve(options, ws_settings)
-
-    _configure_watcher(watcher, polling_interval)
-    state_provider = remote.connect()
-    _run_monitor_ui(
-        state_provider,
-        state_provider.local_cache_dir,
-        not web,
-        port,
-        title=remote.host,
-        events_viewer=events_viewer,
-        events_format=events_format,
-        events_show_progress=not no_progress,
-    )
-
-
-#: Old ``experiments monitor`` (it reads the workspace from the group options)
-experiments_monitor = deprecated_alias(monitor, "monitor")

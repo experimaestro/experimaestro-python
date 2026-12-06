@@ -1,13 +1,11 @@
 """Command line layout: root workspace options and the old command names"""
 
-import json
 import re
 
 import pytest
 from click.testing import CliRunner
 
-import experimaestro.run
-from experimaestro.cli import _is_task_parameters, cli
+from experimaestro.cli import cli
 
 
 @pytest.fixture
@@ -53,47 +51,42 @@ def test_inspect_shortcut():
 
 
 @pytest.mark.parametrize(
-    "old,new",
+    "alias,command",
     [
-        (["run-experiment"], ["run"]),
         (["dag"], ["experiments", "dag"]),
-        (["parameters-difference"], ["jobs", "diff"]),
-        (["cleanup"], ["workspace", "cleanup"]),
-        (["workspaces", "list"], ["workspace", "list"]),
-        (["migrate", "v1-to-v2"], ["workspace", "migrate", "v1-to-v2"]),
-        (["check-documentation"], ["tools", "check-documentation"]),
-        (["find-launchers"], ["tools", "find-launchers"]),
-        (["install-skill"], ["tools", "install-skill"]),
-        (["refactor", "default-values"], ["tools", "refactor", "default-values"]),
-        (["deprecated", "list"], ["tools", "deprecated", "list"]),
-        (["experiments", "history"], ["experiments", "runs", "list"]),
-        (["experiments", "history-prune"], ["experiments", "runs", "prune"]),
-        (["experiments", "tag"], ["experiments", "runs", "tag"]),
-        (["experiments", "monitor"], ["monitor"]),
-        (["jobs", "stray"], ["workspace", "stray"]),
         (["xp", "list"], ["experiments", "list"]),
         (["ws", "list"], ["workspace", "list"]),
     ],
 )
-def test_old_names_have_the_same_options(old, new):
-    old_help = invoke(*old, "--help")
-    new_help = invoke(*new, "--help")
-    assert old_help.exit_code == 0, old_help.output
-    assert new_help.exit_code == 0, new_help.output
+def test_short_names_have_the_same_options(alias, command):
+    alias_help = invoke(*alias, "--help")
+    command_help = invoke(*command, "--help")
+    assert alias_help.exit_code == 0, alias_help.output
+    assert command_help.exit_code == 0, command_help.output
     options = lambda text: [line for line in text.splitlines() if "--" in line]  # noqa: E731
-    assert options(old_help.output) == options(new_help.output)
+    assert options(alias_help.output) == options(command_help.output)
 
 
-def test_deprecated_alias_warns(workspace):
-    result = invoke("migrate", "v1-to-v2", workspace, "--dry-run")
-    assert result.exit_code == 0, result.output
-    assert "use `experimaestro workspace migrate`" in result.output
-
-
-def test_old_orphans_takes_a_path(workspace):
-    result = invoke("orphans", workspace)
-    assert result.exit_code == 0, result.output
-    assert "No orphan jobs found" in result.output
+@pytest.mark.parametrize(
+    "old",
+    [
+        ["run-experiment"],
+        ["parameters-difference"],
+        ["cleanup"],
+        ["workspaces"],
+        ["orphans"],
+        ["ssh-monitor"],
+        ["check-documentation"],
+        ["experiments", "history"],
+        ["experiments", "monitor"],
+        ["jobs", "stray"],
+    ],
+)
+def test_old_names_are_removed(old):
+    """The old command names were removed in 3.0"""
+    result = invoke(*old, "--help")
+    assert result.exit_code != 0
+    assert "No such command" in result.output
 
 
 @pytest.mark.parametrize(
@@ -102,7 +95,6 @@ def test_old_orphans_takes_a_path(workspace):
         ["workspace", "orphans"],
         ["jobs", "list"],
         ["experiments", "list"],
-        ["workspace", "migrate", "v1-to-v2", "--dry-run"],
     ],
 )
 def test_root_workdir(workspace, args):
@@ -117,40 +109,12 @@ def test_group_workdir_still_accepted(workspace):
     assert result.exit_code == 0, result.output
     result = invoke("experiments", "--workdir", workspace, "monitor-server", "--help")
     assert result.exit_code == 0, result.output
-    result = invoke("jobs", "--workdir", workspace, "list")
-    assert result.exit_code == 0, result.output
 
 
 def test_bad_root_workdir(tmp_path):
     result = invoke("--workdir", tmp_path, "workspace", "orphans")
     assert result.exit_code != 0
     assert "not an experimaestro working directory" in result.output
-
-
-def test_is_task_parameters(tmp_path):
-    params = tmp_path / "params.json"
-    params.write_text(json.dumps({"workspace": "/ws", "objects": []}))
-    assert _is_task_parameters(str(params))
-
-    experiment = tmp_path / "experiment.json"
-    experiment.write_text(json.dumps({"id": "my-xp", "file": "xp.py"}))
-    assert not _is_task_parameters(str(experiment))
-
-    assert not _is_task_parameters(str(tmp_path / "experiment.yaml"))
-    assert not _is_task_parameters(str(tmp_path / "missing.json"))
-
-
-def test_run_task_parameters(tmp_path, monkeypatch):
-    """`experimaestro run PARAMS.json` still runs a single task"""
-    params = tmp_path / "params.json"
-    params.write_text(json.dumps({"workspace": "/ws", "objects": []}))
-    calls = []
-    monkeypatch.setattr(experimaestro.run, "run", calls.append)
-
-    result = invoke("run", params)
-    assert result.exit_code == 0, result.output
-    assert calls == [params]
-    assert "Deprecated" in result.output
 
 
 @pytest.mark.parametrize("flags,console", [(["--web"], False), (["--console"], True)])

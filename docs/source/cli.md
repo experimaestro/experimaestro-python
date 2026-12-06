@@ -29,13 +29,13 @@ experimaestro --ssh user@cluster:/scratch/experiments jobs list
 ```
 
 :::{note}
-Commands were reorganized in experimaestro 2.x. The old names
-(`run-experiment`, `experiments ssh-monitor`, `experiments history`,
-`orphans`, `cleanup`, `dag`, `workspaces`, `migrate`,
-`refactor`, …) still work but print a deprecation warning.
-`experimaestro inspect` is kept as a shortcut for `experimaestro jobs inspect`.
-`experimaestro run PARAMS.json` (running a single task from its
-`params.json`) is also still supported.
+Commands were reorganized in experimaestro 2.x, and the old names
+(`run-experiment`, `ssh-monitor`, `experiments history`, `orphans`,
+`cleanup`, `workspaces`, `refactor`, …) were removed in 3.0, as was
+`experimaestro run PARAMS.json` (running a single task from its `params.json`).
+`experimaestro inspect` (for `experimaestro jobs inspect`), `xp`
+(`experiments`), `ws` (`workspace`) and `dag` (`experiments dag`) are
+shortcuts.
 :::
 
 (remote-workspaces)=
@@ -742,8 +742,7 @@ copied into a local cache for the duration of the command.
 ### Options
 
 The workspace is selected with the root options
-`experimaestro [-w WORKSPACE | --workdir PATH | --ssh HOST:PATH] jobs inspect [TARGET]`
-(the former `jobs inspect -w WORKSPACE` still works but is deprecated).
+`experimaestro [-w WORKSPACE | --workdir PATH | --ssh HOST:PATH] jobs inspect [TARGET]`.
 
 | Option | Description |
 |--------|-------------|
