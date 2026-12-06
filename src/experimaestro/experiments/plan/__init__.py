@@ -1,6 +1,9 @@
 """Experimental plans: composable patches of a specification
 
 See the documentation (Experiments > Patches and plans).
+
+.. warning::
+    This feature is in **alpha**. The API may change in future releases.
 """
 
 from .builders import arange, geometric, geomspace, grid, linspace

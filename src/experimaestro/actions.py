@@ -1,11 +1,11 @@
-"""Experiment actions (alpha feature).
+"""Experiment actions (beta feature).
 
 Actions are user-defined operations that can be registered during experiment
 submission and executed after completion. They support interactive user input
 via the :class:`Interaction` abstraction.
 
 .. warning::
-    This feature is in **alpha**. The API may change in future releases.
+    This feature is in **beta**. The API may change in future releases.
 """
 
 from abc import ABC, abstractmethod
@@ -122,7 +122,7 @@ class CLIInteraction(Interaction):
 
 
 class Action(Config):
-    """Base class for experiment actions (alpha feature).
+    """Base class for experiment actions (beta feature).
 
     Actions are Config subclasses that describe operations to perform on
     experiment results. They are registered during task submission and can

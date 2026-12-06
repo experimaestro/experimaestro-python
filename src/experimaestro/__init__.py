@@ -209,7 +209,7 @@ __all__ = [
     "DirectoryContext",
     "documentation",
     "DirtyGitAction",
-    # Actions (alpha)
+    # Actions (beta)
     "Action",
     "Interaction",
     "CLIInteraction",

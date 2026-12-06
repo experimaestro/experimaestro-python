@@ -1,4 +1,4 @@
-"""A YAML grid search expanded by generate_grid (deprecated, test_plan_cli)"""
+"""A YAML grid search expanded by generate_grid (test_plan_cli)"""
 
 from experimaestro.experiments import generate_grid
 

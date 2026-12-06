@@ -34,9 +34,10 @@ with experiment("/path/to/workspace", "my-experiment", python_path=["src"]) as x
 ```
 
 or through the command line. The runs of an experiment are written as a
-[plan](experiments/grid_search.md#plans) in a Python file (a grid of
+[plan](experiments/grid_search.md#plans) (alpha) in a Python file (a grid of
 learning rates, ablations, several seeds), and a YAML file gives a single
-configuration:
+configuration (YAML files can also still declare a
+[grid search](experiments/grid_search.md#grid-search-in-yaml-files)):
 
 ```sh
 # The experiment of myproject/xps/penalties.py: all its runs, or one of them

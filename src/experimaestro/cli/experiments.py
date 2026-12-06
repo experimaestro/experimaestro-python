@@ -1071,12 +1071,12 @@ def copy_experiment_cmd(experiment_id, run_id, from_ws, to_ws, yes):
         console.print("[green]Copy completed successfully.[/green]")
 
 
-# === Action commands (alpha) ===
+# === Action commands (beta) ===
 
 
 @experiments.group("actions")
 def actions_group():
-    """Manage experiment actions (alpha feature)"""
+    """Manage experiment actions (beta feature)"""
     pass
 
 

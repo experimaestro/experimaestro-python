@@ -307,14 +307,13 @@ def test_list_patches_of_a_yaml_file(run, tmp_path):
     assert "unknown patch nope" in result.output
 
 
-def test_yaml_grid_search_is_deprecated(run, tmp_path):
-    # Still expanded by generate_grid in a run(helper, spec) function
+def test_yaml_grid_search(run, tmp_path):
+    # Expanded by generate_grid in a run(helper, spec) function
     config = tmp_path / "grid.yaml"
     config.write_text(
         "id: grid\nmodule: plans_grid_fixture\nmodel:\n  layers: [2, 4]\n"
     )
-    with pytest.warns(FutureWarning, match="grid search in YAML files"):
-        result = run(str(config))
+    result = run(str(config))
     assert result.exit_code == 0, result.output
     assert result.output.count("GRID ") == 2
 

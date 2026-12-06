@@ -1,5 +1,11 @@
 # Grid search
 
+:::{warning} Alpha Feature
+Patches and plans are currently in **alpha**. The API may change in future
+releases. [Grid search in YAML files](#grid-search-in-yaml-files) remains the
+supported way to declare sweeps until plans are beta.
+:::
+
 Most experiments run the same code on several sets of parameters. In
 experimaestro, the runs are declared as a [plan](#plans): *patches* (what
 each run changes) written in Python and combined with operators (`+` for
@@ -9,8 +15,10 @@ and gets shared values written once, ablations that change one thing,
 coupled values, typed paths checked at import, readable run ids, and what
 runs share built only once.
 
-A YAML file gives [a single configuration](#single-configurations-in-yaml-files),
-e.g. to train again the best system of a plan.
+With a plan, a YAML file gives [a single configuration](#single-configurations-in-yaml-files),
+e.g. to train again the best system of the plan. Sweeps can also still be
+declared in the YAML file itself: see
+[Grid search in YAML files](#grid-search-in-yaml-files).
 
 A rule of thumb: when the experiment code loops over a list field of its
 specification to train one model per value (`learning_rates: [0.001, 0.01,
@@ -247,7 +255,7 @@ The fields can be changed with these options:
 | `include` | `None` | Only include these parameters |
 | `exclude` | `None` | Do not include these parameters |
 | `defaults` | `None` | Default values of parameters (`{"lr": 1e-4}`) |
-| `grid` | `None` | Deprecated (write the runs as a [plan](#plans)): parameters accepting a YAML grid search (`GridSearch[T]`) |
+| `grid` | `None` | Parameters accepting a [YAML grid search](#grid-search-in-yaml-files) (`GridSearch[T]`) |
 
 They are given either to `spec_field(...)` (other keyword arguments go to
 `attr.field`), or as class keyword arguments of a subclass, which can also
@@ -674,14 +682,15 @@ The id is the plan's, followed by the patch id, so that these runs are
 another experiment. The specification is the same as in the plan, hence the
 same job identifiers: jobs already run by the plan are reused.
 
-### Grid search in YAML files (deprecated)
+### Grid search in YAML files
 
-Earlier versions declared sweeps in the YAML file: a field typed
+Sweeps can also be declared in the YAML file: a field typed
 `GridSearch[T]` given a list or a range (`values_range`, `range_mult`), a
 `grid_search:` block of dotted paths with optional `config_dicts`, expanded
-by `generate_grid(spec)` in a `run(helper, spec)` function. They still
-work, with a `FutureWarning`, and will be removed (a `run(helper, plan:
-Plan[S])` function refuses them). To migrate:
+by `generate_grid(spec)` in a `run(helper, spec)` function (a `run(helper,
+plan: Plan[S])` function refuses them). Plans are meant to replace this
+form, which will be deprecated once plans are beta. Moving a YAML grid
+search to a plan:
 
 | YAML grid search | Plan |
 | --- | --- |

@@ -1,7 +1,7 @@
 # Experiment Actions
 
-:::{warning} Alpha Feature
-Actions are currently in **alpha**. The API may change in future releases.
+:::{warning} Beta Feature
+Actions are currently in **beta**. The API may change in future releases.
 :::
 
 Actions are user-defined operations that can be registered during experiment

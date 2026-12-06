@@ -125,6 +125,7 @@ maxdepth: 1
 caption: "Misc"
 ---
 serialization
+stability
 settings
 services
 interfaces

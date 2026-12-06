@@ -3,7 +3,8 @@
 The `experimaestro.experiments` module factorizes the boilerplate of launching
 an experiment: your code provides a `run(helper, spec)` entry point, and the
 experimental parameters come from `YAML` files: the experiment specification.
-A YAML file gives a single configuration.
+A YAML file gives a single configuration, or a
+[grid search](grid_search.md#grid-search-in-yaml-files) expanded by `run`.
 
 The experiment is then started with
 
@@ -12,7 +13,7 @@ experimaestro run full.yaml
 ```
 
 To run the experiment on several configurations (a grid of learning rates,
-ablations, several seeds), write a plan in a Python file
+ablations, several seeds), you can also write a plan (alpha) in a Python file
 (`experimaestro run myproject/xps/penalties.py`): see
 [Grid search](grid_search.md). A YAML file can also name such a definition
 with `experiment: myproject.xps.penalties:xp` and give one configuration of

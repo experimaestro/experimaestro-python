@@ -335,7 +335,7 @@ experimaestro experiments [OPTIONS] COMMAND
 | `runs list` / `runs prune` | History of the runs of an experiment, and pruning |
 | `runs tag` / `runs untag` / `runs tags` | Tag runs of an experiment |
 | `services list` / `services start` | Inspect and start experiment services |
-| `actions list` / `actions run` | Experiment actions (alpha) |
+| `actions list` / `actions run` | Experiment actions (beta) |
 | `carbon summary` / `carbon stats` | Carbon footprint (see [below](#carbon-summary-command)) |
 
 A run's status is `completed`, `failed`, `running` (its experiment is still

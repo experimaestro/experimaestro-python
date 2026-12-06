@@ -123,7 +123,7 @@ computed. See
 
 ### How do I run code after my experiment finishes?
 
-Use {py:class}`~experimaestro.Action` (alpha). An Action is a Config whose
+Use {py:class}`~experimaestro.Action` (beta). An Action is a Config whose
 `execute(interaction)` runs after the experiment completes — for picking
 the best model, pushing to HF Hub, copying artefacts to a results folder,
 sending Slack notifications, etc.

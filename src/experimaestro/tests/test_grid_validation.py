@@ -6,9 +6,6 @@ from experimaestro.experiments.specification import (
 from experimaestro.utils.config import validate_attrs
 import pytest
 
-# Deprecated (plans replace grid search in YAML files)
-pytestmark = pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
-
 
 @specification()
 class SubConfig:

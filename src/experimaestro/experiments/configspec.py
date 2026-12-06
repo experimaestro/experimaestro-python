@@ -13,7 +13,7 @@ from experimaestro.core import types as xpmtypes
 from experimaestro.core.arguments import Argument
 from experimaestro.generators import Generator
 
-from .grid import GenericParams, GridSearch, warn_grid_deprecated
+from .grid import GenericParams, GridSearch
 from .specification import MISSING
 
 # Type of the objects returned by attr.field()
@@ -110,8 +110,6 @@ class _Options:
     grid: tuple[str, ...] = ()
 
     def update(self, meta, include, exclude, defaults, grid) -> "_Options":
-        if grid:
-            warn_grid_deprecated("the grid option of ConfigSpec", stacklevel=4)
         return _Options(
             meta=self.meta if meta is None else meta,
             include=self.include if include is None else tuple(include),
@@ -195,24 +193,24 @@ class ConfigSpec(Generic[T]):
     - ``include``: only include these parameters;
     - ``exclude``: do not include these parameters;
     - ``defaults``: default values of the parameters;
-    - ``grid`` (deprecated: write the runs as a plan): parameters accepting
+    - ``grid``: parameters accepting
       a grid search (``GridSearch[T]``).
 
     Fields declared in the class body of a subclass replace the generated ones
     and can add new fields.
 
-    ```python
-    @specification
-    class Specification(ExperimentSpecification):
-        model: ConfigSpec[Model]
-        encoder: ConfigSpec[Encoder] = spec_field(
-            defaults={"size": 128}
-        )
+    .. code-block:: python
+
+        @specification
+        class Specification(ExperimentSpecification):
+            model: ConfigSpec[Model]
+            encoder: ConfigSpec[Encoder] = spec_field(
+                defaults={"size": 128}
+            )
 
 
-    def run(helper, spec: Specification):
-        model = spec.model.to_config(encoder=spec.encoder.to_config())
-    ```
+        def run(helper, spec: Specification):
+            model = spec.model.to_config(encoder=spec.encoder.to_config())
     """
 
     __xpm_config_class__: ClassVar[Any]

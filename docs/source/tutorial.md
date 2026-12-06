@@ -254,9 +254,8 @@ MNIST, and introduces what this page leaves out:
   GPU memory.
 - **Declarative grid search**: hyper-parameters declared as `GridSearch[int]`
   in the configuration, given as lists or ranges in the YAML file, and
-  expanded with `generate_grid(cfg)` instead of nested loops. This form is
-  deprecated: new projects write the runs as a plan, see
-  [Grid search](experiments/grid_search.md).
+  expanded with `generate_grid(cfg)` instead of nested loops. Plans (alpha)
+  are the upcoming alternative, see [Grid search](experiments/grid_search.md).
 - **Post-experiment actions**: an `ExportBestModel` action, registered by the
   experiment and run afterwards from the CLI or the TUI, which copies the best
   model. See [Actions](experiments/actions.md).

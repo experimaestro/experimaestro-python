@@ -1,7 +1,4 @@
 import logging
-
-import pytest
-
 from experimaestro.experiments.grid import (
     GenericParams,
     GridSearch,
@@ -12,10 +9,6 @@ from experimaestro.experiments.specification import (
     ExperimentSpecification,
     specification,
 )
-
-
-# Deprecated (plans replace grid search in YAML files)
-pytestmark = pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
 
 
 @specification()
@@ -405,8 +398,3 @@ def test_grid_search_duplicate_values_are_ignored(caplog):
 
     assert [c.lr for c in specs] == [0.01, 0.05]
     assert "parameter 'lr' in grid search (at index 2, same as index 0)" in caplog.text
-
-
-def test_generate_grid_is_deprecated():
-    with pytest.warns(FutureWarning, match="generate_grid"):
-        generate_grid(MySpec(id="test"))

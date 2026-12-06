@@ -1,4 +1,4 @@
-"""Actions list widget for the TUI (alpha feature)"""
+"""Actions list widget for the TUI (beta feature)"""
 
 import logging
 import threading
@@ -230,7 +230,7 @@ class ActionsList(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "Actions (alpha) - Enter to execute",
+            "Actions (beta) - Enter to execute",
             id="actions-header",
             classes="section-title",
         )

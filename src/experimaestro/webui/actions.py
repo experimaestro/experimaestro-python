@@ -1,6 +1,6 @@
 """Web-driven action interaction.
 
-Actions (alpha) gather their inputs through an :class:`Interaction`. The TUI uses
+Actions (beta) gather their inputs through an :class:`Interaction`. The TUI uses
 modal dialogs; the CLI uses ``--set key=value`` prefills. For the web we reuse
 the prefill idea: the frontend submits the answers it has, and whenever the
 action asks for a field it doesn't yet have, we raise :class:`ActionInputRequired`
