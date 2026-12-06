@@ -159,8 +159,8 @@ with experiment(
 ```
 
 The product of lists above can also be declared rather than looped over, with
-[Grid search](grid_search.md): the experiment code then receives one
-specification per run.
+[Grid search](grid_search.md): the experiment code then receives the
+resolved plan, and iterates over its runs.
 
 ## Event handlers
 

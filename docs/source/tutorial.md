@@ -147,8 +147,9 @@ whose configuration (`cfg`) is read from a YAML file:
 - **`learning_rates`** is a list looped over by `run`, one model per value:
   this is a parameter sweep. A [plan](experiments/grid_search.md) declares
   it instead (`grid(p.lr, [0.001, 0.01, 0.1])`), combined with other runs,
-  seeds and ablations; the experiment code then receives one specification
-  per run, and a YAML file keeps a single configuration.
+  seeds and ablations; the experiment code then receives the resolved plan
+  (`run(helper, plan: Plan[Specification])`), and a YAML file keeps a single
+  configuration.
 - **`find_launcher("cpu(cores=1)")`** turns a resource requirement into a way
   to run the task (locally, on a SLURM cluster, …), as described by a
   `launchers.py` file. Without that file, tasks run as local processes, which

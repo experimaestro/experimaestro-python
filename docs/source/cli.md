@@ -104,13 +104,14 @@ The general command to launch experiments is:
 
 ```bash
 experimaestro run [OPTIONS] YAML_FILE [ARGS]
-experimaestro run [OPTIONS] MODULE:NAME      # a definition of a plan module
-experimaestro run MODULE                     # lists the definitions of a plan module
+experimaestro run [OPTIONS] FILE.py[:NAME]   # the experiment definition of a Python file
+experimaestro run [OPTIONS] MODULE[:NAME]    # the same, from a module
 ```
 
-See [Plans](experiments/grid_search.md#plans) for plan modules. A YAML file
-gives a single configuration (`experiment: MODULE:NAME` to run one of a
-definition, see
+See [Plans](experiments/grid_search.md#plans) for experiment definitions (a
+module with several of them and no `NAME` lists them). A YAML file gives a
+single configuration (`experiment: MODULE:NAME` to run one of a definition,
+see
 [Single configurations in YAML files](experiments/grid_search.md#single-configurations-in-yaml-files)).
 
 ### run Options
@@ -132,7 +133,7 @@ definition, see
 | `--env KEY VALUE` | Set environment variable (can be repeated) |
 | `--xpm-config-dir PATH` | Custom experimaestro config directory |
 | `--show` | Print merged configuration and exit (with a plan: the shared fields, then each patch; with a single patch, a YAML file running it alone) |
-| `--list-patches` | Print the patches of the plan and their ids, and exit |
+| `--list-patches` | Print the patches of the plan and their ids, and exit (a YAML file: `default`) |
 | `--patch ID` | Run only this patch of the plan (can be repeated) |
 | `--debug` | Enable debug logging |
 

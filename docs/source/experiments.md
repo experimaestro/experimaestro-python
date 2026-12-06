@@ -9,7 +9,7 @@ serves the monitoring interfaces.
 
 |  | {py:class}`~experimaestro.experiment` context manager | `experimaestro run` |
 |---|---|---|
-| Parameters | Written in Python | A plan (`module:name`), or a `YAML` file (one configuration) |
+| Parameters | Written in Python | A plan (`xps/penalties.py`), or a `YAML` file (one configuration) |
 | Workspace | Given explicitly | Selected from the [settings](settings.md) |
 | Best for | Notebooks, one-off scripts, tests | Projects, reproducible runs, parameter sweeps |
 
@@ -34,17 +34,17 @@ with experiment("/path/to/workspace", "my-experiment", python_path=["src"]) as x
 ```
 
 or through the command line. The runs of an experiment are written as a
-[plan](experiments/grid_search.md#plans) in a Python module (a grid of
+[plan](experiments/grid_search.md#plans) in a Python file (a grid of
 learning rates, ablations, several seeds), and a YAML file gives a single
 configuration:
 
 ```sh
-# The plan `study` of myproject/plans.py: all its runs, or one of them
-experimaestro run myproject.plans:study
-experimaestro run myproject.plans:study --patch penalty=0.05
+# The experiment of myproject/xps/penalties.py: all its runs, or one of them
+experimaestro run myproject/xps/penalties.py
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05
 
 # One configuration, e.g. the best one of the plan, exported as a YAML file
-experimaestro run myproject.plans:study --patch penalty=0.05 --show > best.yaml
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
 experimaestro run best.yaml
 ```
 

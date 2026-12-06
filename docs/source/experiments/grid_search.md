@@ -2,12 +2,12 @@
 
 Most experiments run the same code on several sets of parameters. In
 experimaestro, the runs are declared as a [plan](#plans): *patches* (what
-each run changes) written in Python and combined with operators (`grid`,
-`variants`, `*`, `>>`, ...). The experiment code then receives finished
-specifications instead of looping over lists itself, and gets shared values
-written once, ablations that change one thing, coupled values, typed paths
-checked at import, readable run ids, and a study that builds what runs share
-only once.
+each run changes) written in Python and combined with operators (`+` for
+alternatives, `*` for products, `>>` for shared values). The experiment code
+then receives finished specifications instead of looping over lists itself,
+and gets shared values written once, ablations that change one thing,
+coupled values, typed paths checked at import, readable run ids, and what
+runs share built only once.
 
 A YAML file gives [a single configuration](#single-configurations-in-yaml-files),
 e.g. to train again the best system of a plan.
@@ -29,27 +29,38 @@ code that runs them:
   what it is combined with, or from the specification's defaults;
 - a **plan** (`Plan[S]`) is an ordered sequence of patches (a patch is a plan
   of one patch);
-- an **experiment definition** (`ExperimentDef`) binds an experiment id, the
-  experiment code and a plan;
-- a **study** (`Study[S]`) is experiment code that receives the whole
-  resolved plan, and iterates over it scope by scope.
+- the **experiment** is a function: `run(helper, spec: S)` is called with one
+  specification, `run(helper, plan: Plan[S])` with the whole resolved plan,
+  which it iterates over scope by scope;
+- an **experiment definition** (`ExperimentDef`) binds the experiment and a
+  plan; `experimaestro run` runs it.
 
 Everything is in `experimaestro.experiments.plan`.
+
+### Project layout
+
+The layout used below (nothing enforces the names):
+
+```text
+myproject/
+├── experiment.py      # the specification class and the run function(s)
+└── xps/
+    ├── penalties.py   # one experiment: xp = ExperimentDef(...)
+    └── penalties_seeds.py
+```
+
+`experiment.py` holds the specification and the code that runs it side by
+side, as a configuration class next to its model. Each file of `xps/` is one
+experiment, run with `experimaestro run myproject/xps/penalties.py` (or
+`experimaestro run myproject.xps.penalties`) from the folder containing
+`myproject/`; its id is the file name (`penalties`).
 
 ### A first plan
 
 ```python
-# myproject/plans.py
+# myproject/experiment.py
 from experimaestro.experiments import ExperimentSpecification, specification
-from experimaestro.experiments.plan import (
-    ExperimentDef,
-    Study,
-    fields,
-    grid,
-    named,
-    patch,
-    variants,
-)
+from experimaestro.experiments.plan import Plan, fields
 
 
 @specification
@@ -70,6 +81,27 @@ class Training(ExperimentSpecification):
 p = fields(Training)
 
 
+def run(helper, plan: Plan[Training]):
+    """Trains sparse encoders
+
+    One training per patch of the plan.
+    """
+    # One sub-scope per distinct encoder; what is built here is shared
+    # by its trainings
+    for encoder in plan.each(p.encoder):
+        built = build_encoder(encoder.spec.encoder)
+        # each() without argument: one sub-scope per patch
+        for training in encoder.each():
+            train(built, training.spec, tags=training.tags)
+```
+
+```python
+# myproject/xps/penalties.py
+from experimaestro.experiments.plan import ExperimentDef, grid, named, patch
+
+from myproject.experiment import Training, p, run
+
+
 # @patch calls the function once, at import, with a recorder of Training;
 # `base` is bound to the resulting Patch
 @patch
@@ -79,51 +111,31 @@ def base(s: Training):
         e.features = 32768
 
 
-penalties = grid(p.penalty, [0.02, 0.05, 0.1])  # 3 patches
-checks = variants(  # 2 patches
-    named("normalized", {p.encoder.normalized: True}),
-    named("low-lr", {p.lr: 5e-4}),
-)
-
-
-class TrainingStudy(Study[Training]):
-    def run(self, helper, plan):
-        """Penalties of the sparse encoder
-
-        Five trainings: three penalties, a normalized encoder and a lower
-        learning rate.
-        """
-        # One sub-scope per distinct encoder; what is built here is shared
-        # by its trainings
-        for encoder in plan.each(p.encoder):
-            built = build_encoder(encoder.spec.encoder)
-            # each() without argument: one sub-scope per patch
-            for training in encoder.each():
-                train(built, training.spec, tags=training.tags)
-
-
-study = ExperimentDef(
-    id="penalties",
-    experiment=TrainingStudy,
-    plan=base >> penalties + checks,  # 5 runs
+xp = ExperimentDef(
+    experiment=run,
+    title="Penalties of the sparse encoder",
+    plan=base
+    >> (
+        grid(p.penalty, [0.02, 0.05, 0.1])  # 3 patches
+        + named("normalized", {p.encoder.normalized: True})
+        + named("low-lr", {p.lr: 5e-4})
+    ),  # 5 runs
 )
 ```
 
 ```console
-$ experimaestro run myproject.plans                  # lists the definitions
-$ experimaestro run myproject.plans:study --list-patches
+$ experimaestro run myproject/xps/penalties.py --list-patches
 penalty=0.02
 penalty=0.05
 penalty=0.1
-normalized  normalized=True
-low-lr      lr=0.0005
-$ experimaestro run myproject.plans:study --patch penalty=0.05
-$ experimaestro run myproject.plans:study -c seed=3   # a last patch
-$ experimaestro run myproject.plans:study --show      # shared fields, then each patch
-$ experimaestro run myproject.plans:study --patch low-lr --show > low-lr.yaml
+normalized    normalized=True
+low-lr        lr=0.0005
+$ experimaestro run myproject/xps/penalties.py --patch penalty=0.05
+$ experimaestro run myproject/xps/penalties.py -c seed=3   # a last patch
+$ experimaestro run myproject/xps/penalties.py --show      # shared fields, then each patch
+$ experimaestro run myproject/xps/penalties.py --patch low-lr --show > low-lr.yaml
 ```
 
-The module is imported from the current directory (and the Python path).
 The other options of `experimaestro run` (workspace, `--run-mode`, `--web`,
 `--console`, ...) are the same as with a YAML file.
 
@@ -131,13 +143,18 @@ The other options of `experimaestro run` (workspace, `--run-mode`, `--web`,
 
 `p = fields(S)` returns a proxy of typed paths: `p.encoder.features` is a
 `FieldPath`. An unknown field raises `UnknownField` when the path is created,
-that is when the plan module is imported. Paths are the keys of dict patches
+that is when the module is imported. Paths are the keys of dict patches
 (`{p.lr: 1e-4}`) and the axes of `grid`, `group` and `each`; they can be kept
 in variables (`v = p.training.variant`).
 
 For type checkers, `fields(S)` and the recorders are typed as `S`: this gives
 completion and checks the assigned values. `with nested(s.encoder) as e:` is
 the typed form of `with s.encoder as e:`.
+
+A [`ConfigSpec[Model]`](cli-runner.md#specifications-from-configurations)
+field mirrors the parameters of a configuration in the specification, so
+that plans reach them with typed paths too (`p.model.hidden_dim`), and
+`spec.model.to_config()` builds the configuration in the experiment.
 
 ### Patches
 
@@ -172,14 +189,29 @@ Other ways to make a patch:
 
 ### Building plans
 
+Patches are combined with three operators:
+
 | Expression | Meaning |
 | --- | --- |
-| `grid(path, values)` | one patch `{path: v}` per value; repeated values are dropped with a warning |
-| `grid({p.a: [...], p.b: [...]})` | the product of the grids (the last axis varies fastest) |
-| `variants(q1, q2, ...)` | the given patches in order; `{}` is the patch it is combined with, unchanged |
+| `a + b` | the patches of `a`, then those of `b`: alternatives (ablations, values to compare). The assignments of an operand that is a patch are tags |
 | `a * b` | every patch of `a` combined with every patch of `b`; an error if both assign the same field (or a field and its prefix) |
 | `a >> b` | the same, but the right side wins (as for Python dicts): the usual way to apply shared values |
-| `a + b` | the patches of `a`, then those of `b` |
+
+`named("reference", {})`, in a sum, is the run with the shared values alone.
+Plans are immutable: `plan += {...}`, `plan *= ...` and `plan >>= {...}` bind
+`plan` to a new plan (`plan = plan + {...}`, ...).
+
+`grid` is a shortcut for a sum of patches of one field:
+
+| Expression | Meaning |
+| --- | --- |
+| `grid(path, [v1, v2, ...])` | `{path: v1} + {path: v2} + ...` (same tags and ids); repeated values are dropped with a warning; a single value is also a tag |
+| `grid({p.a: [...], p.b: [...]})` | `grid(p.a, [...]) * grid(p.b, [...])` (the last axis varies fastest) |
+
+Plans are also transformed by methods:
+
+| Expression | Meaning |
+| --- | --- |
 | `a.unset(*paths)` | removes the assignments to these paths (and below) |
 | `a.where(pred)` | keeps the patches whose specification satisfies `pred(spec)` |
 | `a.map(fn)` | combines each patch with the patch `fn(spec)`, right side winning; a patch stays a patch |
@@ -190,8 +222,8 @@ Other ways to make a patch:
 
 Python precedence applies: `*` binds tighter than `+`, which binds tighter
 than `>>`, so `base >> a + b * c` is `base >> (a + (b * c))`.
-`{...} >> {...}` is a `TypeError` (dicts do not define `>>`): start the chain
-with `patch({...})`.
+`{...} >> {...}` and `{...} + {...}` are `TypeError`s (dicts do not define
+these operators): start the chain with `patch({...})`.
 
 `map`, `where` and `expand` are applied when the plan is resolved, at their
 place in the expression: their function sees the specification built so far,
@@ -215,13 +247,26 @@ digits, so that `arange(0.1, 0.5, 0.1)` gives `0.3` and not
 
 ### Tags and ids
 
-The tags of a patch are the fields its `grid` values and `variants` entries
-assign, not those of the shared parts it is combined with. Each tag is named
-by the shortest suffix of its path that is unique among the plan's tags
-(`lr`, `encoder.features` if another `features` is a tag). A patch's id is its
-name (`named`), otherwise `k=v,...` in order of assignment; values containing
-`,`, `=`, `/` or spaces are quoted. Two patches with the same id are an
-error: name one of them.
+The tags of a patch are the fields assigned by the patches listed by `+` (and
+so by `grid`), not those of the shared parts they are combined with: in
+`base >> (a + b)`, the fields `a` and `b` assign are tags, those of `base` are
+not. A patch is a single operand however it was written: in
+`(base >> a) + b`, `base >> a` is one patch, and all its fields are tags. An
+operand of several patches (a grid, a product, ...) keeps its own tags, and
+the values set by pending functions (`.map`) are never tags.
+
+Each tag is named by the shortest suffix of its path that is unique among the
+plan's tags (`lr`, `encoder.features` if another `features` is a tag). A
+patch's id is its name (`named`), otherwise `k=v,...` in order of
+assignment, and `default` without tag; values containing `,`, `=`, `/` or
+spaces are quoted. Two patches with the same id are an error: name one of
+them.
+
+```python
+named("small", {p.encoder.features: 1024}) + named("big", {p.encoder.features: 32768})
+# ids: small, big
+patch({p.lr: 1e-3}) + {p.lr: 1e-4}  # ids: lr=0.001, lr=0.0001
+```
 
 `.tag(path)` makes a field a tag wherever it differs from the default, even
 when a shared part sets it; a nested specification path tags all its fields;
@@ -229,10 +274,11 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
 
 ### Resolution
 
-`experimaestro run module:name`:
+`experimaestro run myproject/xps/penalties.py`:
 
-1. imports the module and gets the definition (`id` defaults to
-   `<module>.<variable>`);
+1. imports the file as a module and gets its definition (see
+   [Experiment definitions](#experiment-definitions) for the module name and
+   the default id);
 2. makes the `-c path=value` options a last patch (`plan >> c`); a `-c` on a
    field the plan varies is an error (use `--patch`);
 3. resolves the plan: starting from the specification's defaults, with the
@@ -242,16 +288,19 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
    optional `__validate__()` method); duplicate specifications are dropped
    with a warning;
 4. computes the tags and ids;
-5. runs one experiment, with the id of the definition: a `Study` receives the
-   resolved plan; a plain `run(helper, spec)` function is called once, with
-   the specification of the plan's only patch;
+5. runs one experiment, with the id of the definition: `run(helper, plan:
+   Plan[S])` is called once with the resolved plan; `run(helper, spec: S)` is
+   called once with the specification of the plan's only patch (a plan of
+   several patches is an error: use `--patch`);
 6. writes `plan.json` in the run folder: the title and description (when not
    empty), the fields shared by all patches, the patches (id, tags,
    assignments) and the command line.
 
 ### Scopes
 
-The study receives a `ResolvedPlan`, the root *scope*:
+`run(helper, plan: Plan[S])` receives a `ResolvedPlan`, the root *scope*
+(annotating `plan` with `ResolvedPlan[S]` also works, and lets type checkers
+see its methods):
 
 - `scope.each(path_or_group)` gives one sub-scope per distinct value, in
   order of first appearance; `scope.each()` one sub-scope per patch (use it
@@ -279,9 +328,9 @@ across branches can be built in each branch.
 ```python
 @dataclass(frozen=True, kw_only=True)
 class ExperimentDef:
-    experiment: type[Study] | Callable | str  # "module:name" is imported when running
-    plan: Plan = variants({})  # the specification's defaults alone
-    id: str | None = None  # default: <module>.<variable>
+    experiment: Callable | str  # "module:name" is imported when running
+    plan: Plan = patch({})  # the specification's defaults alone
+    id: str | None = None  # default: see below
     title: str = ""  # default: the summary line of the docstring
     subtitle: str = ""
     description: str = ""  # default: the rest of the docstring
@@ -291,41 +340,70 @@ class ExperimentDef:
     pre_experiment: str | None = None
 ```
 
+`experiment` is a function `run(helper, spec: S)` or `run(helper, plan:
+Plan[S])` (also wrapped in an `ExperimentHelper`): the annotation of its
+second parameter gives the specification class, and tells whether it
+receives one specification or the whole plan. A plan of several patches
+needs the second form (or `--patch ID`).
+
+`experimaestro run` takes the experiment as:
+
+| Argument | Runs |
+| --- | --- |
+| `path/to/xp.py` | the only definition of a Python file (`path/to/xp.py:NAME` picks one of several) |
+| `module` | the only definition of a module; with several, lists them |
+| `module:NAME` | the definition bound to `NAME` |
+
+A Python file is imported as a module: in a package (folders with
+`__init__.py`), from its top package; otherwise, under the current folder,
+by its path (`myproject/xps/penalties.py` is `myproject.xps.penalties`, so
+that `from myproject.experiment import ...` works when run from the project
+root); otherwise by its file name. The definitions of a module are the
+`ExperimentDef` values it creates, not those it imports: a file can import a
+definition to derive its own. The default id of the only definition of a
+module is the module's last name component (`penalties`); with several
+definitions, `<module>.<variable>`. Two definitions with the same id are an
+error.
+
 `d.replace(id=..., plan=...)` derives another definition (same keywords as
-the constructor; as `dataclasses.replace`, an explicit `id` is copied, so
-leaving it out gives another run of the same experiment). A module can hold
-several definitions; two with the same id are an error.
-The docstring of the experiment (of the `run` method of a study, else of its
-class; of a `run(helper, spec)` function) gives the default `title` (its
-summary line) and `description` (the rest); explicit values replace them
-field by field. The fields hold the explicit values only
-(`d.effective_title` and `d.effective_description` are the values used), so
-`d.replace(title=...)` keeps the description of the docstring. An experiment
-given as `"module:name"` has its docstring once imported, when running.
-`pre_experiment` runs after the plan module is imported: give `experiment` as
-`"module:name"` so that the experiment code is imported after it.
+the constructor; as `dataclasses.replace`, an explicit `id` is copied).
+The docstring of the run function gives the default `title` (its summary
+line) and `description` (the rest); explicit values replace them field by
+field. The fields hold the explicit values only (`d.effective_title` and
+`d.effective_description` are the values used), so `d.replace(title=...)`
+keeps the description of the docstring. An experiment given as
+`"module:name"` has its docstring once imported, when running.
+`pre_experiment` runs after the definition's module is imported: give
+`experiment` as `"module:name"` so that the experiment code is imported
+after it.
 
 ### Tutorial: from one seed to several
 
-The study of [A first plan](#a-first-plan) uses a single seed, set by `base`.
-To check that its results hold, the same runs are needed with three seeds. In
-the same module:
+The experiment of [A first plan](#a-first-plan) uses a single seed, set by
+`base`. To check that its results hold, the same runs are needed with three
+seeds. In a new file:
 
 ```python
+# myproject/xps/penalties_seeds.py
+from experimaestro.experiments.plan import grid
+
+from myproject.experiment import p
+from myproject.xps import penalties
+
 # >> : the right side wins, so the grid replaces the seed set by base
-study_seeds = study.replace(
-    id="penalties-seeds",
-    title="Penalties, 3 seeds",  # the description is still the docstring's
-    plan=study.plan >> grid(p.seed, [12, 13, 14]),
+xp = penalties.xp.replace(
+    title="Penalties, 3 seeds",
+    plan=penalties.xp.plan >> grid(p.seed, [12, 13, 14]),
 )
 ```
 
 `d.replace(...)` derives a definition from another one: here the same
-experiment code and plan, a new id and title, and the seed grid applied to every patch
-(5 × 3 = 15 runs):
+experiment code and plan, a new title, and the seed grid applied to every
+patch (5 × 3 = 15 runs). The id is the file's, `penalties_seeds`: another
+experiment.
 
 ```console
-$ experimaestro run myproject.plans:study_seeds --list-patches
+$ experimaestro run myproject/xps/penalties_seeds.py --list-patches
 penalty=0.02,seed=12
 penalty=0.02,seed=13
 penalty=0.02,seed=14
@@ -337,59 +415,58 @@ normalized,seed=14    normalized=True
 low-lr,seed=12        lr=0.0005
 low-lr,seed=13        lr=0.0005
 low-lr,seed=14        lr=0.0005
-$ experimaestro run myproject.plans:study_seeds --patch low-lr,seed=13
+$ experimaestro run myproject/xps/penalties_seeds.py --patch low-lr,seed=13
 ```
 
 What happens:
 
-- **The study does not change.** `plan.each(p.encoder)` still gives two
-  encoders, each built once, since the seed is not an encoder field;
-  `encoder.each()` now gives 12 trainings for the first one and 3 for the
-  normalized one.
+- **The experiment code does not change.** `plan.each(p.encoder)` still
+  gives two encoders, each built once, since the seed is not an encoder
+  field; `encoder.each()` now gives 12 trainings for the first one and 3 for
+  the normalized one.
 - **Nothing is computed twice.** The seed 12 runs have the same parameters as
-  those of `study`, hence the same job identifiers: their jobs are reused,
-  and only seeds 13 and 14 run.
+  those of `penalties`, hence the same job identifiers: their jobs are
+  reused, and only seeds 13 and 14 run.
 - **Code that assumed a single seed fails instead of being silently wrong.**
-  Say the study shuffled its data once, outside the loops:
+  Say `run` shuffled its data once, outside the loops:
 
   ```python
-  class TrainingStudy(Study[Training]):
-      def run(self, helper, plan):
-          data = shuffle(load_data(), seed=plan.spec.seed)
-          ...
+  def run(helper, plan: Plan[Training]):
+      data = shuffle(load_data(), seed=plan.spec.seed)
+      ...
   ```
 
-  With `study`, `plan.spec.seed` is 12. With `study_seeds`, it raises
+  With `penalties`, `plan.spec.seed` is 12. With `penalties_seeds`, it raises
   `VaryingField: seed has 3 values in this scope: iterate over the patches
   (or a group with p.seed) with each()`: the shuffle must move into a loop
   over the seeds (`for seeded in plan.each(p.seed):`).
 - **The command line cannot undo the extension.** `-c seed=1` is refused
-  (`seed varies in the plan (3 values): use --patch`).
+  (`seed varies in the plan (3 values): use --patch to run some of the
+  patches`).
 
-Two variants:
+Two other ways:
 
 - To make the replacement explicit, remove the seed first and combine with
   `*`, which raises an error on a field both sides set instead of silently
   keeping the right one:
 
   ```python
-  plan = study.plan.unset(p.seed) * grid(p.seed, [12, 13, 14])
+  plan = penalties.xp.plan.unset(p.seed) * grid(p.seed, [12, 13, 14])
   ```
 
-- Without `id=...`, `replace` copies the explicit id: the result is another
-  run of the `penalties` experiment instead of a new experiment.
+- With `id="penalties"`, the result is another run of the `penalties`
+  experiment instead of a new experiment.
 
 ## Single configurations in YAML files
 
 A YAML file with an `experiment: module:name` key runs one configuration of
 an experiment. `name` is a definition (its metadata is kept, and its plan is
-replaced by the file's values), a `Study` or a `run(helper, spec)` function;
-the other keys are fields of its specification (`imports:` and `-c` work as
-usual).
+replaced by the file's values) or a run function; the other keys are fields
+of its specification (`imports:` and `-c` work as usual).
 
 ```yaml
 # best.yaml
-experiment: myproject.plans:study
+experiment: myproject.xps.penalties:xp
 id: penalties-best
 penalty: 0.05
 encoder:
@@ -400,9 +477,12 @@ encoder:
 $ experimaestro run best.yaml
 ```
 
-The plan is a single patch (id `default`): a `Study` iterates over it as
-over any plan. Lists and ranges of the grid search below are refused: the
-runs to compare belong in the plan.
+The plan is a single patch (id `default`, the only one listed by
+`--list-patches`): `run(helper, plan: Plan[S])` iterates over it as over any
+plan; the same holds for a YAML file naming the run function with `module:`
+or `file:` (see [The CLI experiment runner](cli-runner.md)). Lists and
+ranges of the grid search below are refused: the runs to compare belong in a
+plan.
 
 ### Exporting a patch of a plan
 
@@ -412,11 +492,13 @@ from, and the whole specification (the metadata fields, `title` and so on,
 only when they are set):
 
 ```console
-$ experimaestro run myproject.plans:study --patch penalty=0.05 --show > best.yaml
+$ experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
 $ cat best.yaml
-# Patch penalty=0.05 of myproject.plans:study
-experiment: myproject.plans:study
+# Patch penalty=0.05 of myproject.xps.penalties:xp
+experiment: myproject.xps.penalties:xp
 id: penalties.penalty_0.05
+title: Penalties of the sparse encoder
+description: One training per patch of the plan.
 encoder:
   features: 32768
   normalized: false
@@ -435,9 +517,9 @@ same job identifiers: jobs already run by the plan are reused.
 Earlier versions declared sweeps in the YAML file: a field typed
 `GridSearch[T]` given a list or a range (`values_range`, `range_mult`), a
 `grid_search:` block of dotted paths with optional `config_dicts`, expanded
-by `generate_grid(spec)` in the `run` function, or by the runner when `run`
-is a `Study` (`module: ...` key). They still work, with a `FutureWarning`,
-and will be removed. To migrate:
+by `generate_grid(spec)` in a `run(helper, spec)` function. They still
+work, with a `FutureWarning`, and will be removed (a `run(helper, plan:
+Plan[S])` function refuses them). To migrate:
 
 | YAML grid search | Plan |
 | --- | --- |
@@ -446,7 +528,7 @@ and will be removed. To migrate:
 | `range_mult: [1e-4, 4, 10]` | `grid(p.lr, geometric(1e-4, 4, 10))` |
 | `grid_search: {sub.param: [10, 20]}` | `grid(p.sub.param, [10, 20])` |
 | several lists | `grid({p.a: [...], p.b: [...]})`, or `grid(...) * grid(...)` |
-| `config_dicts: [{lr: 2e-5}, {lr: 1e-5, batch_size: 16}]` | `variants({p.lr: 2e-5}, {p.lr: 1e-5, p.batch_size: 16})` |
+| `config_dicts: [{lr: 2e-5}, {lr: 1e-5, batch_size: 16}]` | `patch({p.lr: 2e-5}) + {p.lr: 1e-5, p.batch_size: 16}` |
 | the other values of the YAML file | a `@patch` (`base`), applied with `base >> ...` |
-| `generate_grid(spec)` in `run` | a `Study`, iterating with `plan.each(...)` |
+| `generate_grid(spec)` in `run` | `run(helper, plan: Plan[S])`, iterating with `plan.each(...)` |
 | the `grid` option of `ConfigSpec` | a plain field, swept with `grid(...)` |
