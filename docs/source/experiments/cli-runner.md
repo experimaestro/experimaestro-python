@@ -195,9 +195,11 @@ decorators (`@torch.compile`, `@torch.no_grad()`), as base classes
 
 ## Dirty git check
 
-Experimaestro can check whether your project's git repository has uncommitted
-changes when an experiment starts, so that a result can always be traced back
-to a commit:
+Experimaestro can check whether the git repository of your project, or of a
+library installed in editable mode (such as a
+[local clone](projects.md#developing-a-project-and-its-libraries-together)), has
+uncommitted changes when an experiment starts, so that a result can always be
+traced back to commits. Untracked files count, unless ignored by git:
 
 | Value | Description |
 |-------|-------------|

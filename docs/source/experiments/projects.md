@@ -290,12 +290,32 @@ start or go on after it.
 :::
 
 :::{note}
-Each run saves the commit of the editable packages, and whether they had
-uncommitted changes, in its
+Each run saves the commit of the pinned and editable packages, and whether the
+latter had uncommitted changes, in its
 [`environment.json`](workspace.md#environment-information). The
-[dirty git check](cli-runner.md#dirty-git-check) only looks at the project, not
-at the clones of its libraries. For results that matter, run with the pins.
+[dirty git check](cli-runner.md#dirty-git-check) also looks at the clones
+installed in editable mode: with `dirty_git: error`, commit your changes to the
+library before running. For results that matter, run with the pins.
 :::
+
+### Alternative: git submodules
+
+Some projects hold the library as a git submodule, with its path as committed
+source:
+
+```toml
+[tool.uv.sources]
+mylibrary = { path = "mylibrary", editable = true }
+```
+
+There is nothing to switch: the commit of the submodule is the pin. In exchange,
+everyone has to clone with `git clone --recurse-submodules` and run `git submodule
+update` after pulling, or uv fails or uses another commit than the pinned one,
+and a library cannot be used without its clone. Prefer the pin above for a new
+project.
+
+With a submodule, push the library *before* the commit of the project that uses
+it: `git push --recurse-submodules=check` refuses to push otherwise.
 
 ### Before releasing
 
@@ -316,6 +336,8 @@ tagging the version used in a paper, uploading to PyPI).
    ```sh
    grep -E 'source = \{ (editable|directory|path|virtual)' uv.lock
    ```
+
+   (or the submodules, if you use them)
 
 3. **Each pinned commit is on a branch or tag of the remote.** For each commit
    given by `grep 'source = { git' uv.lock` (after the `#`), in a clone of the

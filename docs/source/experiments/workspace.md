@@ -104,6 +104,14 @@ experiment starts:
       }
     }
   },
+  "git_packages": {
+    "my-library": {
+      "version": "0.3.0",
+      "url": "https://github.com/myorg/my-library",
+      "commit": "def456...",
+      "requested_revision": "def456..."
+    }
+  },
   "projects": [...],
   "run": {
     "hostname": "compute-node-01",
@@ -113,6 +121,9 @@ experiment starts:
   }
 }
 ```
+
+`editable_packages` gives the state of the packages installed in editable mode,
+and `git_packages` the commit of those installed from a git repository.
 
 This information is essential for **reproducibility** - you can recreate the
 exact environment that was used for any experiment run.

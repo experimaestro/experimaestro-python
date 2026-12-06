@@ -21,6 +21,7 @@ def get_git_info(cwd: Path | None = None) -> dict | None:
     Returns:
         Dictionary with git info if in a git repository, None otherwise.
         The dictionary contains:
+        - path: Root of the repository
         - commit: Full commit hash (40 characters)
         - commit_short: Short commit hash (7 characters)
         - branch: Current branch name (None if detached HEAD)
@@ -44,6 +45,15 @@ def get_git_info(cwd: Path | None = None) -> dict | None:
         if result.returncode != 0:
             logger.debug("Not a git repository: %s", cwd)
             return None
+
+        # Get the root of the repository
+        path = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            check=True,
+        ).stdout.strip()
 
         # Get full commit hash
         commit = subprocess.run(
@@ -111,6 +121,7 @@ def get_git_info(cwd: Path | None = None) -> dict | None:
         ).stdout.strip()
 
         return {
+            "path": path,
             "commit": commit,
             "commit_short": commit_short,
             "branch": branch,

@@ -30,6 +30,7 @@ from experimaestro.settings import WorkspaceSettings, get_settings, HistorySetti
 from experimaestro.experiments.specification import DirtyGitAction
 
 if TYPE_CHECKING:
+    from experimaestro.utils.environment import ExperimentEnvironment
     from experimaestro.scheduler.dynamic_outputs import TaskOutputsReader
     from experimaestro.scheduler.interfaces import ExperimentStatus
     from experimaestro.scheduler.state_status import ExperimentEventWriter, EventBase
@@ -211,7 +212,8 @@ class experiment(BaseExperiment):
             submitting, and the counterpart of the ``pythonpath`` YAML key of
             ``experimaestro run``.
 
-        :param dirty_git: Action when git repository has uncommitted changes:
+        :param dirty_git: Action when the git repository of the project, or of a
+            package installed in editable mode, has uncommitted changes:
             DirtyGitAction.IGNORE (don't check), DirtyGitAction.WARN (log warning,
             default), or DirtyGitAction.ERROR (raise exception).
 
@@ -861,6 +863,33 @@ class experiment(BaseExperiment):
         The token is the default token of the workspace connector"""
         return self.workspace.connector.createtoken(name, count)
 
+    def _check_dirty_git(self, env: "ExperimentEnvironment") -> None:
+        """Handles the uncommitted changes of the project and of the libraries
+        installed in editable mode, following ``dirty_git``"""
+        if self._dirty_git == DirtyGitAction.IGNORE:
+            return
+
+        # The project itself is usually an editable package: one message by
+        # repository
+        dirty = {
+            git["path"]: f"Project repository has uncommitted changes: {git['path']}"
+            for git in env.projects
+            if git["dirty"]
+        }
+        for name, package in env.editable_packages.items():
+            git = package["git"]
+            if git and git["dirty"]:
+                dirty.setdefault(
+                    git["path"],
+                    f"Repository of the editable package {name} "
+                    f"has uncommitted changes: {git['path']}",
+                )
+
+        if dirty and self._dirty_git == DirtyGitAction.ERROR:
+            raise DirtyGitError("\n".join(dirty.values()))
+        for message in dirty.values():
+            logger.warning("%s", message)
+
     def __enter__(self):
         from experimaestro.scheduler.workspace_state_provider import (
             check_not_v1_workspace,
@@ -942,29 +971,12 @@ class experiment(BaseExperiment):
             env = get_current_environment()
 
             # Capture project git info from project paths
-            dirty_repos = []
             for project_path in self._project_paths:
                 project_git = get_git_info(project_path)
                 if project_git:
                     env.projects.append(project_git)
-                    # Track dirty repositories
-                    if project_git.get("dirty"):
-                        dirty_repos.append(project_git.get("path", str(project_path)))
 
-            # Handle dirty git repositories based on configured action
-            if dirty_repos and self._dirty_git != DirtyGitAction.IGNORE:
-                for repo_path in dirty_repos:
-                    if self._dirty_git == DirtyGitAction.WARN:
-                        logger.warning(
-                            "Project repository has uncommitted changes: %s",
-                            repo_path,
-                        )
-                    elif self._dirty_git == DirtyGitAction.ERROR:
-                        # Release the lock before raising the error
-                        raise DirtyGitError(
-                            f"Project repository has uncommitted changes: {repo_path}"
-                        )
-
+            self._check_dirty_git(env)
             env.save(env_info_path)
         else:
             # Non-NORMAL mode: use placeholder run_id and workdir (no directories created)

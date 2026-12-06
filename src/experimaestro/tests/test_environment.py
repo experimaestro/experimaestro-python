@@ -1,8 +1,13 @@
 """Tests for environment capture utilities"""
 
 import json
+import subprocess
+from importlib.metadata import PathDistribution
+
 import pytest
 
+from experimaestro import DirtyGitAction, DirtyGitError, experiment
+from experimaestro.utils import environment
 from experimaestro.utils.git import get_git_info
 from experimaestro.utils.environment import (
     get_environment_info,
@@ -211,3 +216,116 @@ class TestExperimentEnvironmentSaving:
         assert "python_version" in env_info
         assert "packages" in env_info
         assert "editable_packages" in env_info
+
+
+def _git(path, *args):
+    subprocess.run(
+        ["git", "-c", "user.name=A", "-c", "user.email=a@example.org", *args],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def repository(tmp_path):
+    """A git repository without uncommitted changes"""
+    path = tmp_path / "my library"
+    path.mkdir()
+    _git(path, "init")
+    _git(path, "commit", "--allow-empty", "-m", "first")
+    return path
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """Simulates the installed packages, given their `direct_url.json`"""
+
+    def install(**direct_urls):
+        dists = []
+        for name, direct_url in direct_urls.items():
+            info = tmp_path / "site-packages" / f"{name}-1.0.dist-info"
+            info.mkdir(parents=True)
+            (info / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n")
+            if direct_url is not None:
+                (info / "direct_url.json").write_text(json.dumps(direct_url))
+            dists.append(PathDistribution(info))
+        monkeypatch.setattr(environment, "distributions", lambda: dists)
+
+    return install
+
+
+def _editable(path):
+    return {"url": path.as_uri(), "dir_info": {"editable": True}}
+
+
+@pytest.mark.parametrize(
+    "url,saved",
+    [
+        ("https://example.org/lib.git", "https://example.org/lib.git"),
+        ("https://user:token@example.org/lib.git", "https://example.org/lib.git"),
+        ("ssh://git@example.org/lib.git", "ssh://git@example.org/lib.git"),
+    ],
+)
+def test_git_packages(installed, url, saved):
+    """The commit of a pinned package is saved, but no credentials"""
+    vcs_info = {"vcs": "git", "commit_id": "0" * 40, "requested_revision": "main"}
+    installed(released=None, pinned={"url": url, "vcs_info": vcs_info})
+
+    env = environment.get_current_environment()
+    assert env.packages == {"released": "1.0", "pinned": "1.0"}
+    assert env.editable_packages == {}
+    assert env.git_packages == {
+        "pinned": {
+            "version": "1.0",
+            "url": saved,
+            "commit": "0" * 40,
+            "requested_revision": "main",
+        }
+    }
+    assert ExperimentEnvironment.from_dict(env.to_dict()) == env
+
+
+def test_editable_package_path(installed, repository):
+    """The path of an editable package may hold escaped characters"""
+    installed(lib=_editable(repository))
+    info = get_editable_packages_git_info()["lib"]
+    assert info["path"] == str(repository)
+    assert info["git"]["dirty"] is False
+
+
+class TestDirtyGit:
+    """The dirty git check of the project and of the editable packages"""
+
+    def run(self, xpmdirectory, action, *project_paths):
+        with experiment(
+            xpmdirectory, "dirty", dirty_git=action, project_paths=list(project_paths)
+        ):
+            pass
+
+    def test_clean(self, xpmdirectory, installed, repository):
+        installed(lib=_editable(repository))
+        self.run(xpmdirectory, DirtyGitAction.ERROR)
+
+    def test_error(self, xpmdirectory, installed, repository):
+        installed(lib=_editable(repository))
+        (repository / "new.py").touch()
+        with pytest.raises(DirtyGitError, match="editable package lib"):
+            self.run(xpmdirectory, DirtyGitAction.ERROR)
+
+    @pytest.mark.parametrize("action", [DirtyGitAction.WARN, DirtyGitAction.IGNORE])
+    def test_no_error(self, xpmdirectory, installed, repository, action):
+        installed(lib=_editable(repository))
+        (repository / "new.py").touch()
+        self.run(xpmdirectory, action)
+
+    def test_project_once(self, xpmdirectory, installed, repository):
+        """The project is an editable package: only one message"""
+        package = repository / "package"
+        package.mkdir()
+        (package / "new.py").touch()
+        installed(project=_editable(repository))
+        with pytest.raises(DirtyGitError) as e:
+            self.run(xpmdirectory, DirtyGitAction.ERROR, package)
+        assert str(e.value).startswith("Project repository")
+        assert "\n" not in str(e.value)

@@ -3,6 +3,7 @@
 This module provides functions to capture the full Python environment state
 when experiments are run, including:
 - Git information for editable (development) packages
+- Commit of the packages installed from a git repository
 - Version information for all installed Python packages
 - Run information (hostname, start time) for experiment runs
 """
@@ -14,7 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from importlib.metadata import distributions
+from importlib.metadata import Distribution, distributions
+from urllib.parse import urlsplit, urlunsplit
+from urllib.request import url2pathname
 
 from experimaestro.utils.git import get_git_info
 from experimaestro.utils.atomic import atomic_write_json
@@ -61,6 +64,7 @@ class ExperimentEnvironment:
     python_version: str | None = None
     packages: dict[str, str] = field(default_factory=dict)
     editable_packages: dict[str, Any] = field(default_factory=dict)
+    git_packages: dict[str, Any] = field(default_factory=dict)
     run: ExperimentRunInfo | None = None
     projects: list[dict[str, Any]] = field(
         default_factory=list
@@ -72,6 +76,7 @@ class ExperimentEnvironment:
             "python_version": self.python_version,
             "packages": self.packages,
             "editable_packages": self.editable_packages,
+            "git_packages": self.git_packages,
         }
         if self.run is not None:
             result["run"] = self.run.to_dict()
@@ -88,6 +93,7 @@ class ExperimentEnvironment:
             python_version=data.get("python_version"),
             packages=data.get("packages", {}),
             editable_packages=data.get("editable_packages", {}),
+            git_packages=data.get("git_packages", {}),
             run=run,
             projects=data.get("projects", []),
         )
@@ -110,6 +116,56 @@ class ExperimentEnvironment:
         atomic_write_json(path, self.to_dict(), indent=2)
 
 
+def _direct_url(dist: Distribution) -> dict[str, Any]:
+    """Where a package was installed from (PEP 610), empty if from an index"""
+    content = dist.read_text("direct_url.json")
+    if content is None:
+        return {}
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as e:
+        logger.debug(
+            "Error reading direct_url.json for %s: %s", dist.metadata["Name"], e
+        )
+        return {}
+
+
+def _without_credentials(url: str) -> str:
+    """Removes the user and password of an HTTP(S) URL (might be a token)"""
+    parts = urlsplit(url)
+    if not parts.scheme.endswith(("http", "https")):
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def _editable_info(dist: Distribution, direct_url: dict[str, Any]) -> dict | None:
+    """Version, path and git state of a package in editable mode (otherwise None)"""
+    url = direct_url.get("url", "")
+    if not direct_url.get("dir_info", {}).get("editable", False):
+        return None
+    if not url.startswith("file://"):
+        return None
+    path = Path(url2pathname(url.removeprefix("file://")))
+    return {
+        "version": dist.metadata["Version"],
+        "path": str(path),
+        "git": get_git_info(path),
+    }
+
+
+def _git_package_info(dist: Distribution, direct_url: dict[str, Any]) -> dict | None:
+    """Version, repository and commit of a package from git (otherwise None)"""
+    vcs_info = direct_url.get("vcs_info", {})
+    if vcs_info.get("vcs") != "git":
+        return None
+    return {
+        "version": dist.metadata["Version"],
+        "url": _without_credentials(direct_url.get("url", "")),
+        "commit": vcs_info.get("commit_id"),
+        "requested_revision": vcs_info.get("requested_revision"),
+    }
+
+
 def get_environment_info() -> dict:
     """Capture complete environment information for reproducibility
 
@@ -119,47 +175,28 @@ def get_environment_info() -> dict:
         - packages: Dict of package_name -> version for all installed packages
         - editable_packages: Dict of package_name -> {version, path, git_info}
           for packages installed in editable mode
+        - git_packages: Dict of package_name -> {version, url, commit,
+          requested_revision} for packages installed from a git repository
     """
-    python_version = (
-        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    )
-
     packages = {}
     editable_packages = {}
+    git_packages = {}
 
     for dist in distributions():
         name = dist.metadata["Name"]
-        version = dist.metadata["Version"]
-        packages[name] = version
+        packages[name] = dist.metadata["Version"]
 
-        # Check if this is an editable install by looking for direct_url.json
-        # PEP 610 specifies that editable installs have a direct_url.json
-        # with "dir_info": {"editable": true}
-        direct_url_file = dist._path / "direct_url.json"  # type: ignore
-        if direct_url_file.exists():
-            try:
-                import json
-
-                direct_url = json.loads(direct_url_file.read_text())
-                dir_info = direct_url.get("dir_info", {})
-                if dir_info.get("editable", False):
-                    # Get the source path from the URL
-                    url = direct_url.get("url", "")
-                    if url.startswith("file://"):
-                        source_path = Path(url[7:])  # Remove "file://"
-                        git_info = get_git_info(source_path)
-                        editable_packages[name] = {
-                            "version": version,
-                            "path": str(source_path),
-                            "git": git_info,
-                        }
-            except (json.JSONDecodeError, OSError) as e:
-                logger.debug("Error reading direct_url.json for %s: %s", name, e)
+        direct_url = _direct_url(dist)
+        if editable := _editable_info(dist, direct_url):
+            editable_packages[name] = editable
+        elif git_package := _git_package_info(dist, direct_url):
+            git_packages[name] = git_package
 
     return {
-        "python_version": python_version,
+        "python_version": ".".join(str(x) for x in sys.version_info[:3]),
         "packages": packages,
         "editable_packages": editable_packages,
+        "git_packages": git_packages,
     }
 
 
@@ -173,34 +210,11 @@ def get_editable_packages_git_info() -> dict:
         Dictionary mapping package_name -> {version, path, git}
         for packages installed in editable mode
     """
-    editable_packages = {}
-
-    for dist in distributions():
-        name = dist.metadata["Name"]
-        version = dist.metadata["Version"]
-
-        # Check for editable install via direct_url.json
-        direct_url_file = dist._path / "direct_url.json"  # type: ignore
-        if direct_url_file.exists():
-            try:
-                import json
-
-                direct_url = json.loads(direct_url_file.read_text())
-                dir_info = direct_url.get("dir_info", {})
-                if dir_info.get("editable", False):
-                    url = direct_url.get("url", "")
-                    if url.startswith("file://"):
-                        source_path = Path(url[7:])
-                        git_info = get_git_info(source_path)
-                        editable_packages[name] = {
-                            "version": version,
-                            "path": str(source_path),
-                            "git": git_info,
-                        }
-            except (json.JSONDecodeError, OSError) as e:
-                logger.debug("Error reading direct_url.json for %s: %s", name, e)
-
-    return editable_packages
+    return {
+        dist.metadata["Name"]: info
+        for dist in distributions()
+        if (info := _editable_info(dist, _direct_url(dist)))
+    }
 
 
 def get_current_environment() -> ExperimentEnvironment:
@@ -214,6 +228,7 @@ def get_current_environment() -> ExperimentEnvironment:
         python_version=current_info["python_version"],
         packages=current_info["packages"],
         editable_packages=current_info["editable_packages"],
+        git_packages=current_info["git_packages"],
     )
 
 
