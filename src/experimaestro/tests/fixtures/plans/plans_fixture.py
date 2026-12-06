@@ -51,8 +51,25 @@ class Training(Study[Spec]):
                 )
 
 
+class Documented(Training):
+    """A documented study (the documented run method wins)"""
+
+    def run(self, helper, plan):
+        """Trains the models
+
+        Each model is trained
+        twice.
+        """
+        print(f"TITLE {plan.spec.title} / {plan.spec.description}")  # noqa: T201
+        super().run(helper, plan)
+
+
 def run(helper, spec: Spec):
-    print(f"PLAIN lr={spec.lr} seed={spec.seed}")  # noqa: T201
+    """Runs one configuration
+
+    Prints the learning rate.
+    """
+    print(f"PLAIN lr={spec.lr} seed={spec.seed} title={spec.title}")  # noqa: T201
 
 
 training = ExperimentDef(
@@ -67,3 +84,5 @@ ablation = ExperimentDef(
 )
 single = ExperimentDef(experiment=run, plan=base)
 several = ExperimentDef(experiment=run, plan=grid(p.seed, [1, 2]))
+documented = ExperimentDef(id="documented", experiment=Documented, plan=base)
+retitled = documented.replace(id="retitled", title="Another title")

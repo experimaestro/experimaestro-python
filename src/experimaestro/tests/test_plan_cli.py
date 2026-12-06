@@ -34,8 +34,10 @@ def test_list_definitions(run):
     result = run("plans_fixture")
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    assert "training  plans_fixture.training  A training" in lines
-    assert "ablation  ablation" in lines
+    assert "training    plans_fixture.training  A training" in lines
+    assert "ablation    ablation" in lines
+    assert "documented  documented  Trains the models" in lines
+    assert "retitled    retitled  Another title" in lines
 
 
 def test_list_patches(run):
@@ -182,3 +184,47 @@ def test_yaml_experiment(run, tmp_path):
     result = run(str(config))
     assert result.exit_code != 0
     assert "plans_fixture has no 'nothing'" in result.output
+
+
+def test_title_and_description_from_the_docstring(run, tmp_path):
+    result = run("plans_fixture:retitled")
+    assert result.exit_code == 0, result.output
+    assert "TITLE Another title / Each model is trained\ntwice." in result.output
+
+    # Recorded in plan.json
+    result = run("plans_fixture:documented", dry_run=False)
+    assert result.exit_code == 0, result.output
+    (record,) = {
+        path.resolve()
+        for path in (tmp_path / "workdir" / "experiments" / "documented").glob(
+            "*/plan.json"
+        )
+    }
+    data = json.loads(record.read_text())
+    assert data["title"] == "Trains the models"
+    assert data["description"] == "Each model is trained\ntwice."
+
+    # experiment: module:name, the YAML values win
+    config = tmp_path / "documented.yaml"
+    config.write_text("experiment: plans_fixture:documented\ntitle: Mine\n")
+    result = run(str(config))
+    assert result.exit_code == 0, result.output
+    assert "TITLE Mine / Each model is trained\ntwice." in result.output
+
+    # A YAML file of a run(helper, spec) function
+    (tmp_path / "plain.yaml").write_text("id: plain\nmodule: plans_fixture\n")
+    result = run(str(tmp_path / "plain.yaml"))
+    assert result.exit_code == 0, result.output
+    assert "title=Runs one configuration" in result.output
+    (tmp_path / "plain.yaml").write_text(
+        "id: plain\nmodule: plans_fixture\ntitle: Set\n"
+    )
+    result = run(str(tmp_path / "plain.yaml"))
+    assert "title=Set" in result.output
+
+
+@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
+def test_yaml_study_title_from_the_docstring(run):
+    result = run(str(FIXTURES / "study.yaml"))
+    assert result.exit_code == 0, result.output
+    assert "TITLE A study run from a YAML file" in result.output

@@ -559,3 +559,87 @@ def test_definition_replace_adds_seeds():
     ]
     with pytest.raises(TypeError):
         one_seed.replace(unknown=1)
+
+
+# --- Title and description from the docstring
+
+
+class DocumentedRun(Study[Spec]):
+    """Not used: run is documented"""
+
+    def run(self, helper, plan):
+        """Compares the penalties
+
+        The penalties are compared
+          on two datasets.
+
+        With three seeds.
+        """
+
+
+class DocumentedClass(Study[Spec]):
+    """Compares the biases
+
+    A longer description.
+    """
+
+    def run(self, helper, plan):
+        pass
+
+
+class InheritedRun(DocumentedRun):
+    pass
+
+
+def run_documented(helper, spec: Spec):
+    """Runs one configuration"""
+
+
+def test_experiment_doc():
+    from experimaestro.experiments import ExperimentHelper
+    from experimaestro.experiments.plan.definition import experiment_doc
+
+    assert experiment_doc(DocumentedRun) == (
+        "Compares the penalties",
+        "The penalties are compared\n  on two datasets.\n\nWith three seeds.",
+    )
+    assert experiment_doc(DocumentedClass) == (
+        "Compares the biases",
+        "A longer description.",
+    )
+    assert experiment_doc(InheritedRun)[0] == "Compares the penalties"
+    assert experiment_doc(SpecStudy) == ("", "")
+    assert experiment_doc(run_documented) == ("Runs one configuration", "")
+    assert experiment_doc(ExperimentHelper(run_documented))[0] == (
+        "Runs one configuration"
+    )
+    assert experiment_doc(run_plain) == ("", "")
+    assert experiment_doc("module:name") == ("", "")
+
+
+def test_definition_title_from_docstring():
+    d = ExperimentDef(id="xp", experiment=DocumentedRun)
+    assert d.title == "" and d.effective_title == "Compares the penalties"
+    spec = d.resolve().spec
+    assert spec.title == "Compares the penalties"
+    assert spec.description.startswith("The penalties are compared")
+    assert ExperimentDef(experiment=run_documented).resolve().spec.title == (
+        "Runs one configuration"
+    )
+
+    # Explicit values win, field by field
+    explicit = ExperimentDef(id="xp", experiment=DocumentedRun, title="Penalties")
+    spec = explicit.resolve().spec
+    assert spec.title == "Penalties"
+    assert spec.description.startswith("The penalties are compared")
+    spec = d.replace(description="Only one").resolve().spec
+    assert (spec.title, spec.description) == ("Compares the penalties", "Only one")
+
+    # replace keeps the docstring for the fields it does not set
+    seeds = d.replace(id="xp-seeds", title="Penalties, 3 seeds")
+    assert seeds.description == ""
+    spec = seeds.resolve().spec
+    assert spec.title == "Penalties, 3 seeds"
+    assert spec.description.startswith("The penalties are compared")
+    other = d.replace(experiment=DocumentedClass)
+    assert other.effective_title == "Compares the biases"

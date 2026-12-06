@@ -20,7 +20,7 @@ from experimaestro.experiments.cli import (
     run_pre_experiment,
 )
 
-from .definition import ExperimentDef, is_study, study_class
+from .definition import ExperimentDef, fill_doc_metadata, is_study, study_class
 from .paths import (
     InvalidValue,
     default_instance,
@@ -116,7 +116,8 @@ def load_definitions(target: PlanTarget):
             raise click.ClickException(f"{target.module} defines no ExperimentDef")
         width = max(len(name) for name in definitions)
         for name, definition in definitions.items():
-            title = f"  {definition.title}" if definition.title else ""
+            title = definition.effective_title
+            title = f"  {title}" if title else ""
             print(f"{name:<{width}}  {definition.id}{title}")  # noqa: T201
         sys.exit(0)
 
@@ -307,9 +308,19 @@ def plan_record(
 ) -> dict:
     """What is written in the run folder (plan.json)"""
     specs = [p.spec for p in resolved.patches]
+    shared = shared_fields(specs)
+    # The specification's values if it holds them (a YAML file may set them)
+    metadata = {
+        key: shared.get(key, default)
+        for key, default in (
+            ("title", definition.effective_title),
+            ("description", definition.effective_description),
+        )
+    }
     return {
         "definition": definition.id,
-        "shared": shared_fields(specs),
+        **{key: value for key, value in metadata.items() if value},
+        "shared": shared,
         "patches": [
             {
                 "id": p.id,
@@ -413,7 +424,10 @@ def _metadata(definition: ExperimentDef, spec: Any):
     if isinstance(spec, ExperimentSpecification):
         return spec
     return ExperimentSpecification(
-        id=definition.id or "", tags=list(definition.tags) or None
+        id=definition.id or "",
+        title=definition.effective_title,
+        description=definition.effective_description,
+        tags=list(definition.tags) or None,
     )
 
 
@@ -490,6 +504,7 @@ def yaml_definition(study: type, configuration: dict) -> ExperimentDef:
         set_nested_attr(base_spec, path, values[0])
     if hasattr(base_spec, "grid_search"):
         base_spec.grid_search = None
+    fill_doc_metadata(base_spec, study)
     finalize_config(base_spec)
     base: Patch = Patch(
         cls,

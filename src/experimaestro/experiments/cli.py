@@ -368,6 +368,11 @@ def load_yaml_experiment(  # noqa: C901
         cprint(f"Error in the experiment specification:\n\n{e}", "red", file=sys.stderr)
         raise click.ClickException("Error in the experiment specification")
 
+    # The docstring of run gives the title and description the YAML omits
+    from experimaestro.experiments.plan.definition import fill_doc_metadata
+
+    fill_doc_metadata(xp_spec, helper)
+
     return LoadedExperiment(
         helper=helper,
         spec=xp_spec,
