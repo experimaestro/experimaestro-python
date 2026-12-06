@@ -57,6 +57,50 @@ This is the recommended form for anything you intend to re-run — see
 Plans are in alpha: their API may still change, but changes will keep backward compatibility as much as possible, or come with upgrade tools. YAML files can also still declare a
 [grid search](experiments/grid_search.md).
 
+## Python, YAML or plan?
+
+**An experiment is a program.** This is the idea experimaestro starts from:
+which models are trained, on what, and what depends on what are written in
+Python, in one place. There is no separate workflow language: loops, conditions
+and functions are those of Python, and the dependencies between tasks follow
+from the objects you pass from one to the next.
+
+```python
+with experiment("/path/to/workspace", "my-experiment") as xp:
+    for lr in [1e-3, 1e-4]:
+        model = Learn.C(lr=lr, epochs=100).submit()
+        Evaluate.C(model=model).submit()
+```
+
+Stay there as long as it is enough. Two needs lead further, and each one takes
+something out of the code:
+
+1. **Trying other values: YAML files.** A debug run with one epoch, the same
+   experiment on another dataset or with the resources of another cluster:
+   editing the code each time is error-prone, and loses the values used before.
+   The experiment becomes a function of a *specification*, `run(helper, spec)`,
+   and each [YAML file](experiments/cli-runner.md) gives its values. YAML is
+   terse, and well suited to *one* configuration.
+
+2. **Comparing configurations: plans.** A paper compares many of them: a grid
+   of learning rates, ablations, several seeds. As loops, they end up mixed with
+   the code that trains and evaluates, which changes with every comparison. As
+   lists in a YAML file, they are limited to products of values, and found to be
+   wrong only when run. A [plan](experiments/plans.md) lists the runs in a Python
+   file of its own: what to compare is separate from how to run it, and is
+   written with the expressiveness of Python.
+
+| What you need | What to use | Where the values are |
+|---|---|---|
+| Run an experiment | The `experiment` context manager | In the experiment code |
+| Run it with other values | A YAML file | One YAML file per configuration |
+| Compare configurations | A plan | One Python file per comparison |
+
+Task identifiers only depend on the parameters of the tasks: moving from one form
+to the next does not run again what is already computed, as long as the tasks get
+the same values. YAML files can be
+[converted to plans](experiments/plans.md#moving-from-yaml-files).
+
 ## Good practices
 
 ### Declare your workspace once

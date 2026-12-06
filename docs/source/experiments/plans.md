@@ -17,6 +17,9 @@ what runs share built only once. With a plan, a YAML file gives
 [a single configuration](#single-configurations-in-yaml-files), e.g. to train
 again the best system of the plan.
 
+See [Python, YAML or plan?](../experiments.md#python-yaml-or-plan) for when to use
+one.
+
 ## Concepts
 
 A *plan* lists the runs of an experiment as Python values, separate from the

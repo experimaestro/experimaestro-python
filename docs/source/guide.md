@@ -12,6 +12,7 @@ throughout the documentation are defined in [Concepts](./concepts.md).
 | Describe parameters and nested objects | [Configurations](./experiments/config.md) |
 | Write the code of a task, and its dependencies | [Tasks](./experiments/task.md) |
 | Download or prepare data before the tasks | [Prepare configurations](./experiments/prepare.md) |
+| Choose between Python code, YAML files and plans | [Python, YAML or plan?](./experiments.md#python-yaml-or-plan) |
 | Launch an experiment, and do it right | [Running experiments](./experiments.md) |
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
 | Compare many parameter combinations | [Plans](./experiments/plans.md) (or [grid search in YAML files](./experiments/grid_search.md)) |

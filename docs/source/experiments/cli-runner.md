@@ -4,7 +4,8 @@ The `experimaestro.experiments` module factorizes the boilerplate of launching
 an experiment: your code provides a `run(helper, spec)` entry point, and the
 experimental parameters come from `YAML` files: the experiment specification.
 A YAML file gives a single configuration (or a
-[grid search](grid_search.md), which plans replace).
+[grid search](grid_search.md), which plans replace): see
+[Python, YAML or plan?](../experiments.md#python-yaml-or-plan).
 
 The experiment is then started with
 
