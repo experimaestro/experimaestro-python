@@ -234,7 +234,9 @@ experimaestro --workdir /path/to/workspace workspace orphans
   the fields shared by all of them and what each one changes (or the merged
   YAML configuration), which usually explains an unexpected parameter
 - keep `dirty_git: error` on experiments meant to be reproducible, so that a
-  result can always be traced back to a commit
+  result can always be traced back to a commit (and
+  [pin the libraries](experiments/projects.md#developing-a-project-and-its-libraries-together) you develop
+  along with the project)
 - a plan tags the parameters its runs vary (see
   [Tags and ids](experiments/plans.md#tags-and-ids)); the
   [analysis](experiments/analysis.md) tools then group results by tag rather

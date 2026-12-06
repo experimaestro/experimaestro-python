@@ -17,6 +17,7 @@ throughout the documentation are defined in [Concepts](./concepts.md).
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
 | Compare many parameter combinations | [Plans](./experiments/plans.md) (or [grid search in YAML files](./experiments/grid_search.md)) |
 | Lay out a project | [Experimaestro projects](./experiments/projects.md) |
+| Develop a project and its libraries, and release it | [Developing a project and its libraries together](./experiments/projects.md#developing-a-project-and-its-libraries-together) |
 | Run on a cluster | [Launchers](./launchers/index.md) |
 | Follow a cluster's experiments from my laptop | [Connectors and remote machines](./connectors/index.md) |
 | Limit how many jobs run at the same time | [Tokens](./experiments/tokens.md) |

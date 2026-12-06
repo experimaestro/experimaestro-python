@@ -204,6 +204,174 @@ A project describes *what* to run; two pieces of per-user configuration describe
 Keeping these outside the project is what lets the *same* experiment code run
 unchanged on a laptop and on a cluster.
 
+## Developing a project and its libraries together
+
+A project often needs changes to a library that are not released yet. Two needs
+then conflict:
+
+- *others* (and the cluster, and yourself in two years) must get the exact
+  version of the library the experiments ran with;
+- *you* want to edit the library and run the experiment right away, without
+  publishing anything.
+
+With [uv](https://docs.astral.sh/uv/), the answer is: **commit a pin, use a local
+clone only while you work**. The committed `pyproject.toml` and `uv.lock` always
+name a git commit that anyone can fetch; your clone of the library is ignored by
+git, and only replaces the pin on your machine.
+
+### Setting it up
+
+In `pyproject.toml`, require a released version as usual, and give the commit in
+`[tool.uv.sources]`, with the reason for the pin:
+
+```toml
+[project]
+dependencies = ["mylibrary>=0.3"]
+
+[tool.uv.sources]
+# Not released yet: the new sampler
+# (to develop: mylibrary = { path = "mylibrary", editable = true })
+mylibrary = { git = "https://github.com/myorg/mylibrary", rev = "<full commit hash>" }
+```
+
+Run `uv lock`, and commit both files. Then clone the library in the project
+folder, and add the clone to `.gitignore`:
+
+```sh
+git clone git@github.com:myorg/mylibrary.git mylibrary
+echo "/mylibrary/" >> .gitignore
+```
+
+- Use an `https` address in `pyproject.toml`: an `ssh` one only works for those
+  who have a key.
+- Prefer `rev` to `branch`. With a branch, `uv.lock` does record the commit, but
+  `uv lock --upgrade` (or `--upgrade-package mylibrary`) moves it.
+- uv also follows the sources of a library that itself comes from git. If it
+  complains about *conflicting URLs for package `mylibrary`*, make your pin win:
+
+  ```toml
+  [tool.uv]
+  override-dependencies = ["mylibrary"]
+  ```
+
+### Daily work
+
+**Switch to the clone** by replacing the source:
+
+```toml
+mylibrary = { path = "mylibrary", editable = true }
+```
+
+`uv run` now uses your files. This changes `pyproject.toml` *and* `uv.lock`: do
+not commit them in that state, since `uv sync` and `uv run` fail for anyone who
+does not have the clone.
+
+**Go back to the pin** when the library works:
+
+1. commit and push the library;
+2. in `pyproject.toml`, restore the `git` source with the new commit (the output
+   of `git -C mylibrary rev-parse HEAD`);
+3. run `uv lock`, then your tests with `uv run`: they now use the pinned commit;
+4. commit `pyproject.toml` and `uv.lock` together.
+
+To try the clone without changing any file, install it in the environment:
+
+```sh
+uv pip install -e ./mylibrary
+uv run --no-sync experimaestro run experiment.yaml
+```
+
+Without `--no-sync`, `uv run` puts the pinned version back.
+
+:::{warning}
+Do not launch experiments with `uv run --with-editable ./mylibrary`: uv runs them
+in a temporary environment, deleted when the command ends, whereas jobs may
+start or go on after it.
+:::
+
+:::{note}
+Each run saves the commit of the editable packages, and whether they had
+uncommitted changes, in its
+[`environment.json`](workspace.md#environment-information). The
+[dirty git check](cli-runner.md#dirty-git-check) only looks at the project, not
+at the clones of its libraries. For results that matter, run with the pins.
+:::
+
+### Before releasing
+
+Check the following before publishing the project (making the repository public,
+tagging the version used in a paper, uploading to PyPI).
+
+1. **The clones hold nothing that is not pushed.** In each of them, both
+   commands print nothing:
+
+   ```sh
+   git status --short
+   git log --oneline HEAD --not --remotes
+   ```
+
+2. **No local path is left.** The only line printed must be the project itself
+   (`"."`):
+
+   ```sh
+   grep -E 'source = \{ (editable|directory|path|virtual)' uv.lock
+   ```
+
+3. **Each pinned commit is on a branch or tag of the remote.** For each commit
+   given by `grep 'source = { git' uv.lock` (after the `#`), in a clone of the
+   library:
+
+   ```sh
+   git fetch --prune origin
+   git branch -r --contains COMMIT
+   ```
+
+   An error, or no branch, means that the commit was not pushed, or that its
+   branch was deleted or rewritten (e.g. a squashed pull request): pin a commit
+   of the main branch, or a release tag, instead. The repository must also be one
+   that your readers can access.
+
+4. **The lock file is up to date**: `uv lock --check`.
+
+5. **It installs from scratch.** From a fresh clone of the *pushed* project:
+
+   ```sh
+   git clone https://github.com/myorg/myproject /tmp/myproject
+   cd /tmp/myproject
+   uv sync --locked --no-cache
+   ```
+
+   `--no-cache` matters: uv keeps the commits it has already fetched, so that on
+   your machine `uv lock --check` and `uv sync` succeed even when a commit is
+   no longer on the remote. It downloads everything again, so do this last.
+
+### Pin, or ask for a release?
+
+Pins are enough for a project that is *cloned* and run with `uv`, such as the
+code of a paper. Ask for a release of the library (or make it), then replace the
+pin by the version, when:
+
+- **the project is published on PyPI**: sources are not part of a package, so
+  that users of `myproject` get any `mylibrary>=0.3`, with or without the pinned
+  commit;
+- **other projects need the same change**: one release is simpler than a pin in
+  each of them;
+- **the code has to last**: a version on PyPI outlives branches.
+
+Once released, require the version that contains the commit (`mylibrary>=0.4`),
+remove the source, and run `uv lock`.
+
+[uv-release-manager](https://github.com/experimaestro/uv-release-manager) helps
+with this case:
+
+```sh
+uvx uv-release-manager check    # is everything pinned to a released version?
+uvx uv-release-manager update   # move the pins to releases containing them
+```
+
+`check` fails on any commit that is not a version published on PyPI, which is
+more than needed for a project that keeps its pins.
+
 ## Building a domain-specific library
 
 A project can also be a **library** that factors common experimental components
