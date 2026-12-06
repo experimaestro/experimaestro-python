@@ -313,9 +313,9 @@ Then reload tmux configuration: `tmux source-file ~/.tmux.conf`
 The TUI can also be launched programmatically:
 
 ```python
-from experimaestro.tui import ExperimentTUI
+from experimaestro.tui import ExperimaestroUI
 
-tui = ExperimentTUI(
+tui = ExperimaestroUI(
     workdir=Path("/path/to/workspace"),
     show_logs=True,
 )

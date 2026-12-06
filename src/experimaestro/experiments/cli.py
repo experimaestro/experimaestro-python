@@ -766,7 +766,7 @@ def experiments_cli(  # noqa: C901
         # Start TUI first, then run experiment in background thread
         # This ensures all logs (including startup) are captured
         import threading
-        from experimaestro.tui import ExperimentTUI
+        from experimaestro.tui import ExperimaestroUI
 
         # Initialize multiprocessing resource tracker before Textual takes over
         # terminal file descriptors. This prevents "bad value(s) in fds_to_keep"
@@ -784,7 +784,7 @@ def experiments_cli(  # noqa: C901
 
         # Create TUI first in deferred mode (no state_provider yet)
         # This allows capturing all logs from experiment startup
-        tui_app = ExperimentTUI(show_logs=True)
+        tui_app = ExperimaestroUI(show_logs=True)
 
         def run_experiment_in_thread():
             """Run experiment and connect state provider to TUI when ready"""

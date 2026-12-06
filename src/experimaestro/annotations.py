@@ -5,45 +5,14 @@ from typing import TypeVar
 from collections.abc import Callable
 from sortedcontainers import SortedDict
 import experimaestro.core.objects as objects
-import experimaestro.core.types as types
 
 from .core.objects import Config, Task
-from .core.types import Any, TypeProxy, Type
+from .core.types import Any
 from .utils import logger
 
 # --- Annotations to define tasks and types
 
 T = TypeVar("T")
-
-
-def configmethod(method):
-    """(deprecated) Annotate a method that should be kept in the configuration object"""
-    return method
-
-
-class Array(TypeProxy):
-    """Array of object"""
-
-    def __init__(self, type):
-        self.type = Type.fromType(type)
-
-    def __call__(self):
-        return types.ArrayType(self.type)
-
-
-class Choice(TypeProxy):
-    """A string with a choice among several alternative"""
-
-    def __init__(self, *args):
-        self.choices = args
-
-    def __call__(self):
-        return types.StringType
-
-
-def config_only(method):
-    """Marks a configuration-only method"""
-    assert inspect.ismethod(method)
 
 
 # --- Path generators for task stdout/stderr

@@ -444,7 +444,7 @@ After run completion, events are archived to permanent storage for replay.
 
 Two parallel notification systems:
 
-1. **Legacy listeners**: {py:class}`~experimaestro.scheduler.base.Listener` callbacks (`job_submitted`, `job_state`)
+1. **Scheduler listeners**: {py:class}`~experimaestro.scheduler.base.Listener` callbacks (`on_job_submitted`, `on_job_state_changed`, `on_service_added`)
 2. **StateProvider listeners**: {py:class}`~experimaestro.scheduler.state_provider.StateProvider` event-based for TUI/Web UI
 
 Notifications run in a thread pool to avoid blocking the scheduler.

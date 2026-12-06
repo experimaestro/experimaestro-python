@@ -141,10 +141,6 @@ class ConfigWrapper:
             config_info._args_properties.setdefault(arg_name, set()).add("stop_tags")
 
 
-# Backwards-compatible alias
-TaggedValue = ConfigWrapper
-
-
 class classproperty(property):
     def __get__(self, owner_self, owner_cls):
         return self.fget(owner_cls)

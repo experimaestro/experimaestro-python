@@ -863,7 +863,7 @@ class SlurmConfig:
     """Main SLURM configuration using Field-based value tracking.
 
     This is the primary interface for accessing and modifying configuration.
-    Replaces the old EffectiveConfig by unifying cluster data and user overrides.
+    Unifies cluster data and user overrides.
     """
 
     def __init__(self, cluster: ClusterData):
@@ -1167,12 +1167,3 @@ class SlurmConfig:
 
         saved_partitions = set(saved_data.get("partitions", {}).keys())
         return [name for name in self.partitions if name not in saved_partitions]
-
-
-# =============================================================================
-# Legacy compatibility aliases (deprecated)
-# =============================================================================
-
-# For backward compatibility with existing code that uses the old API
-EffectiveConfig = SlurmConfig
-EffectivePartition = ConfiguredPartition

@@ -24,7 +24,6 @@ from .config_utils import (
     ObjectStore,
     SealedError,
     ConfigWrapper,
-    TaggedValue,
 )
 
 
@@ -45,7 +44,6 @@ __all__ = [
     "SealedError",
     "DependentMarker",
     "ConfigWrapper",
-    "TaggedValue",
     "getqualattr",
     "copyconfig",
     "setmeta",

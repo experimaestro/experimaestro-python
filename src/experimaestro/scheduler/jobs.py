@@ -439,11 +439,6 @@ class Job(BaseJob, Resource):
         return self.scheduler_state == JobState.READY
 
     @property
-    def jobpath(self) -> Path:
-        """Deprecated, use `path`"""
-        return self.workspace.jobspath / self.relpath
-
-    @property
     def path(self) -> Path:
         return self.workspace.jobspath / self.relpath
 
@@ -521,7 +516,7 @@ class Job(BaseJob, Resource):
     @property
     def pidpath(self):
         """This file contains the file PID"""
-        return self.jobpath / ("%s.pid" % self.name)
+        return self.path / ("%s.pid" % self.name)
 
     @property
     def lockpath(self):
@@ -531,13 +526,13 @@ class Job(BaseJob, Resource):
     @property
     def donepath(self) -> Path:
         """When a job has been successful, this file is written"""
-        return self.jobpath / ("%s.done" % self.name)
+        return self.path / ("%s.done" % self.name)
 
     @property
     def failedpath(self):
         """When a job has been unsuccessful, this file is written with an error
         code inside"""
-        return self.jobpath / ("%s.failed" % self.name)
+        return self.path / ("%s.failed" % self.name)
 
     def is_output_valid(self) -> bool | None:
         """Whether the job output is present, independently of marker files.
@@ -570,11 +565,11 @@ class Job(BaseJob, Resource):
 
     @property
     def stdout(self) -> Path:
-        return self.jobpath / ("%s.out" % self.name)
+        return self.path / ("%s.out" % self.name)
 
     @property
     def stderr(self) -> Path:
-        return self.jobpath / ("%s.err" % self.name)
+        return self.path / ("%s.err" % self.name)
 
     def rotate_logs(self) -> None:
         """Rotate log files before restarting a task.
@@ -602,7 +597,7 @@ class Job(BaseJob, Resource):
 
     @property
     def basepath(self) -> Path:
-        return self.jobpath / self.name
+        return self.path / self.name
 
     def finalState(self) -> "concurrent.futures.Future[JobState]":
         assert self._future is not None

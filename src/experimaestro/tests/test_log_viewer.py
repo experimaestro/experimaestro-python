@@ -5,15 +5,15 @@ from experimaestro.logs.reader import (
     read_log_slice,
     render_terminal,
 )
-from experimaestro.logs.reader import LogFile, _apply_carriage_returns
+from experimaestro.logs.reader import LogFile
 
 
 def test_apply_carriage_returns_keeps_last_segment():
-    assert _apply_carriage_returns(" 10%\r 20%\r 30%") == " 30%"
+    assert apply_carriage_returns(" 10%\r 20%\r 30%") == " 30%"
 
 
 def test_apply_carriage_returns_no_cr():
-    assert _apply_carriage_returns("hello") == "hello"
+    assert apply_carriage_returns("hello") == "hello"
 
 
 def test_log_file_handles_tqdm_progress(tmp_path):

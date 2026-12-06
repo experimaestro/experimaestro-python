@@ -304,7 +304,3 @@ class WarningDialog(ModalScreen[str | None]):
                 self.dismiss(action_key)
         else:
             self.dismiss(None)
-
-
-# Legacy alias for backwards compatibility
-StaleTokenAlertScreen = WarningDialog

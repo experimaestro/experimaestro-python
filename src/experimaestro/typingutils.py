@@ -67,12 +67,6 @@ def get_list_component(typehint):
     return None
 
 
-get_list = get_list_component
-"""
-    :deprecated: use get_list_component
-"""
-
-
 def get_set(typehint):
     """Returns the set component (or None if not a set)."""
     if get_origin(typehint) in (set, set):

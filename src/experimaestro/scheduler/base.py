@@ -86,28 +86,13 @@ class Listener:
         """Called when job is submitted (new preferred method)"""
         pass
 
-    def job_submitted(self, job):
-        """Deprecated: use on_job_submitted instead"""
-        # Backward compatibility: delegate to new method
-        self.on_job_submitted(job)
-
     def on_job_state_changed(self, job):
         """Called when job state changes (new preferred method)"""
         pass
 
-    def job_state(self, job):
-        """Deprecated: use on_job_state_changed instead"""
-        # Backward compatibility: delegate to new method
-        self.on_job_state_changed(job)
-
     def on_service_added(self, service: Service):
         """Called when a new service is added (new preferred method)"""
         pass
-
-    def service_add(self, service: Service):
-        """Deprecated: use on_service_added instead"""
-        # Backward compatibility: delegate to new method
-        self.on_service_added(service)
 
 
 class Scheduler(StateProvider, threading.Thread):
@@ -216,11 +201,10 @@ class Scheduler(StateProvider, threading.Thread):
         return instance
 
     @staticmethod
-    def create(xp: "Experiment" = None, name: str = "Global"):
+    def create(name: str = "Global"):
         """Create or get the scheduler instance
 
         Args:
-            xp: (Deprecated) Experiment reference, ignored
             name: Name for the scheduler (only used on first creation)
 
         Returns:

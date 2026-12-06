@@ -406,24 +406,3 @@ def _load_from_configs_json(configs_path: Path) -> ExperimentInfo:
                 configs[job_id].tag(tag_name, tag_value)
 
     return ExperimentInfo(jobs=configs, actions={})
-
-
-def load_configs(
-    path: str | Path,
-) -> dict[str, Any]:
-    """Load all job configs from an experiment run directory.
-
-    .. deprecated::
-        Use :func:`load_xp_info` instead, which returns both jobs and actions.
-
-    :param path: Path to the experiment run directory
-    :return: Dictionary mapping job identifiers to their Config objects
-    """
-    import warnings
-
-    warnings.warn(
-        "load_configs() is deprecated, use load_xp_info() instead",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return load_xp_info(path).jobs

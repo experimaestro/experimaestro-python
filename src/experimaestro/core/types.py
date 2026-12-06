@@ -177,9 +177,6 @@ class Type:
         if isinstance(key, Type):
             return key
 
-        if isinstance(key, TypeProxy):
-            return key()
-
         if isinstance(key, Config):
             return key.__getxpmtype__()
 
@@ -190,7 +187,7 @@ class Type:
             if issubclass(key, Config):
                 return key.__getxpmtype__()
 
-        t = typingutils.get_list(key)
+        t = typingutils.get_list_component(key)
         if t:
             return ArrayType(Type.fromType(t))
 
@@ -724,12 +721,6 @@ class ObjectType(Type):
     def fullyqualifiedname(self) -> str:
         """Returns the fully qualified (Python) name"""
         return f"{self.value_type.__module__}.{self.value_type.__qualname__}"
-
-
-class TypeProxy:
-    def __call__(self) -> Type:
-        """Returns the real type"""
-        raise NotImplementedError()
 
 
 def definetype(*types):

@@ -287,7 +287,7 @@ class CommandLineJob(Job):
         scriptPath = self.prepare()
 
         # OK, now starts the process
-        logger.debug("Starting job %s", self.jobpath)
+        logger.debug("Starting job %s", self.path)
         processbuilder = self.launcher.processbuilder()
         processbuilder.environ = self.environ
         processbuilder.workingDirectory = self.workspace.path

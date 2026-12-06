@@ -578,23 +578,6 @@ class Derived(ClientSide):
         on the remote host"""
         return self.translate_path(job.path) if job.path else ""
 
-    def load_configs(
-        self, experiment_id: str, run_id: str | None = None
-    ) -> dict[str, Any]:
-        """Load all job configs from a past experiment run.
-
-        .. deprecated::
-            Use :meth:`load_xp_info` instead.
-        """
-        import warnings
-
-        warnings.warn(
-            "load_configs() is deprecated, use load_xp_info() instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.load_xp_info(experiment_id, run_id).jobs
-
     @staticmethod
     def get_resolved_state(
         job: BaseJob, experiment: BaseExperiment | None

@@ -49,10 +49,6 @@ def apply_carriage_returns(line: str) -> str:
     return line
 
 
-# Backwards-compatible alias (previously a private helper in tui/log_viewer.py)
-_apply_carriage_returns = apply_carriage_returns
-
-
 #: CSI sequences (``ESC [ parameters final``), a CSI sequence cut at the end of
 #: the data (completed by a later read), other escape sequences and the
 #: control characters (but tabulations)

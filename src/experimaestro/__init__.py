@@ -28,7 +28,6 @@ __lazy_modules__ = [
 from pathlib import Path
 from .annotations import (
     cache,
-    Array,
     TagDict,
     tag,
     tags,
@@ -38,12 +37,10 @@ from .annotations import (
     STDERR,
     deprecate,
     initializer,
-    config_only,
 )
 from .core.types import Identifier
 from .core.serialization import (
     load,
-    load_configs,
     load_xp_info,
     ExperimentInfo,
     save,
@@ -127,7 +124,6 @@ __all__ = [
     "__version__",
     # Annotations
     "cache",
-    "Array",
     "TagDict",
     "tag",
     "tags",
@@ -137,7 +133,6 @@ __all__ = [
     "STDERR",
     "deprecate",
     "initializer",
-    "config_only",
     # Types
     "Identifier",
     "Param",
@@ -152,7 +147,6 @@ __all__ = [
     "SubmitHook",
     # Serialization
     "load",
-    "load_configs",
     "load_xp_info",
     "ExperimentInfo",
     "save",

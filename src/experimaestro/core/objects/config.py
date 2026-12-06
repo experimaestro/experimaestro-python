@@ -2301,7 +2301,7 @@ class ConfigMixin:
     @property
     def jobpath(self):
         if self.__xpm__.job:
-            return self.__xpm__.job.jobpath
+            return self.__xpm__.job.path
         raise AssertionError("Cannot ask the job path of a non submitted task")
 
     def copy(self):

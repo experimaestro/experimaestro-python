@@ -20,7 +20,6 @@ Example usage in a pre_experiment.py file:
 """
 
 import sys
-import warnings
 from importlib.abc import MetaPathFinder
 from importlib.machinery import ModuleSpec
 from types import ModuleType
@@ -121,8 +120,6 @@ class _FakeClass:
         if name.startswith("_"):
             raise AttributeError(name)
         full_path = f"{self._path}.{name}"
-        if self._finder and full_path in self._finder.decorators:
-            return noop_decorator
         return (
             self._finder._make_class(full_path, name) if self._finder else _FakeClass()
         )
@@ -192,8 +189,6 @@ class _FakeClassProxy:
             finder = getattr(fake_class, "_finder", None)
             path = getattr(fake_class, "_path", "")
             full_path = f"{path}.{name}" if path else name
-            if finder and full_path in finder.decorators:
-                return noop_decorator
             if finder:
                 return finder._make_class(full_path, name)
             return noop_decorator
@@ -242,9 +237,6 @@ class FakeModule(ModuleType):
 
         full_path = f"{self.__name__}.{name}"
 
-        if full_path in self._finder.decorators:
-            return noop_decorator
-
         if name not in self._cache:
             self._cache[name] = self._finder._make_class(full_path, name)
 
@@ -261,16 +253,11 @@ class FakeModuleFinder(MetaPathFinder):
     Args:
         modules: List of module names to mock (e.g., ['torch', 'transformers']).
             Submodules are automatically included (e.g., 'torch' includes 'torch.nn').
-        decorators: List of full paths to treat as decorators (e.g., ['torch.compile']).
-            These will return noop_decorator when accessed.
 
     Example:
         >>> import sys
         >>> from experimaestro.experiments.mockmodule import FakeModuleFinder
-        >>> finder = FakeModuleFinder(
-        ...     ['torch', 'transformers'],
-        ...     decorators=['torch.compile', 'torch.no_grad']
-        ... )
+        >>> finder = FakeModuleFinder(['torch', 'transformers'])
         >>> sys.meta_path.insert(0, finder)
         >>> import torch  # Now returns a fake module
         >>> @torch.no_grad()  # Works as a no-op decorator
@@ -278,9 +265,8 @@ class FakeModuleFinder(MetaPathFinder):
         ...     pass
     """
 
-    def __init__(self, modules: list[str], decorators: list[str] | None = None):
+    def __init__(self, modules: list[str]):
         self.modules = set(modules)
-        self.decorators = set(decorators or [])
         self._class_cache: dict[str, _FakeClassProxy] = {}
 
     def find_spec(self, fullname, path, target=None):
@@ -317,9 +303,7 @@ class FakeModuleFinder(MetaPathFinder):
         return f"FakeModuleFinder({self.modules})"
 
 
-def mock_modules(
-    modules: list[str], decorators: list[str] | None = None
-) -> FakeModuleFinder:
+def mock_modules(modules: list[str]) -> FakeModuleFinder:
     """Mock specified modules so they can be imported without the actual dependencies.
 
     This is a convenience function that creates a FakeModuleFinder and registers it
@@ -336,8 +320,6 @@ def mock_modules(
     Args:
         modules: List of module names to mock (e.g., ['torch', 'transformers']).
             Submodules are automatically included (e.g., 'torch' includes 'torch.nn').
-        decorators: Deprecated. No longer needed as all mocked objects now
-            automatically work as decorators.
 
     Returns:
         The FakeModuleFinder instance that was registered.
@@ -353,13 +335,6 @@ def mock_modules(
         ... def my_other_func():
         ...     pass
     """
-    if decorators is not None:
-        warnings.warn(
-            "The 'decorators' parameter is deprecated and will be removed in a future "
-            "version. All mocked objects now automatically work as decorators.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-    finder = FakeModuleFinder(modules, decorators)
+    finder = FakeModuleFinder(modules)
     sys.meta_path.insert(0, finder)
     return finder

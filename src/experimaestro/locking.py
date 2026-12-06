@@ -1168,10 +1168,6 @@ class EventLoopThread(threading.Thread):
         return asyncio.run_coroutine_threadsafe(coro, self._loop)
 
 
-# Backward compatibility alias
-LockManagerThread = EventLoopThread
-
-
 class _WeakAsyncFSHandler:
     """Weak-reference async handler for filesystem events.
 
@@ -1527,7 +1523,7 @@ class TrackedDynamicResource(DynamicResource, ABC):
         """Refresh state from disk.
 
         This is a fallback for when file system notifications are missed.
-        Called by ResourcePoller periodically from the LockManagerThread loop.
+        Called by ResourcePoller periodically from the EventLoopThread loop.
 
         Optimization: only does a full update if the jobs_folder has been modified
         since the last update.

@@ -159,27 +159,8 @@ class TestAutomaticDecorators:
         assert model.forward() == "fullgraph"
 
 
-class TestDeprecationWarning:
-    """Test that using decorators parameter raises deprecation warning."""
-
-    def test_decorators_param_warns(self, clean_torch_modules):
-        """Test that passing decorators parameter raises DeprecationWarning."""
-        import warnings
-        from experimaestro.experiments import mock_modules
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            finder = mock_modules(
-                ["torch"],
-                decorators=["torch.no_grad"],
-            )
-            # Clean up
-            if finder in sys.meta_path:
-                sys.meta_path.remove(finder)
-
-            assert len(w) == 1
-            assert issubclass(w[0].category, DeprecationWarning)
-            assert "decorators" in str(w[0].message)
+class TestNoWarning:
+    """mock_modules emits no deprecation warning"""
 
     def test_no_warning_without_decorators(self, clean_torch_modules):
         """Test that no warning is raised without decorators parameter."""

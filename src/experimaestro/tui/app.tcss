@@ -460,13 +460,6 @@ RunsList.hidden {
     min-height: 3;
 }
 
-/* Stray Jobs Tab */
-StrayJobsTab {
-    height: 100%;
-    width: 100%;
-    padding: 1;
-}
-
 #stray-title {
     text-align: center;
     text-style: bold;

@@ -47,9 +47,9 @@ def _run_monitor_ui(
             )
         elif console:
             # Use Textual TUI
-            from experimaestro.tui import ExperimentTUI
+            from experimaestro.tui import ExperimaestroUI
 
-            app = ExperimentTUI(
+            app = ExperimaestroUI(
                 workdir, state_provider=state_provider, watch=True, show_logs=True
             )
             app.run()

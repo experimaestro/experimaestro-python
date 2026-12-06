@@ -421,11 +421,6 @@ class OrphanJobsTab(Vertical):
         """Number of orphan jobs"""
         return len(self.orphan_panel.jobs)
 
-    @property
-    def orphan_count(self) -> int:
-        """Total count for backwards compat"""
-        return self.running_count + self.finished_count
-
     def refresh_orphan_jobs(self, *, refresh: bool = False) -> None:
         """Refresh both panels"""
         self.stray_panel.refresh_jobs(refresh=refresh)
@@ -465,7 +460,3 @@ class OrphanJobsTab(Vertical):
                 panel._sort_column = "size"
                 panel._sort_reverse = True
             panel._rebuild_table()
-
-
-# Keep old name for backwards compatibility
-StrayJobsTab = OrphanJobsTab

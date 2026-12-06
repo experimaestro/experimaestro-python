@@ -72,7 +72,7 @@ class PythonScriptBuilder:
         assert job.workspace, "No workspace defined for the job"
         assert job.launcher is not None, "No launcher defined for the job"
 
-        directory = job.jobpath
+        directory = job.path
         connector = job.launcher.connector
         ws = job.workspace
         context = ShCommandContext(
@@ -90,7 +90,7 @@ class PythonScriptBuilder:
         # which is all what we need for now, but this might not be true in the future
         with open(os.devnull, "w") as fpnull:
             self.command.output(context, fpnull)
-        scriptpath = job.jobpath / ("%s.py" % job.name)
+        scriptpath = job.path / ("%s.py" % job.name)
 
         logger.debug("Writing script %s", scriptpath)
         with scriptpath.open("wt") as out:

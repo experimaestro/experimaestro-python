@@ -1036,7 +1036,7 @@ class SlurmScriptBuilder(PythonScriptBuilder):
             return shquote(self.launcher.connector.resolve(path, main_path))
 
         # Writes the sbatch shell script containing all the options
-        sh_path = job.jobpath / ("%s.sh" % job.name)
+        sh_path = job.path / ("%s.sh" % job.name)
         with sh_path.open("wt") as out:
             out.write("""#!/bin/sh\n\n""")
 
