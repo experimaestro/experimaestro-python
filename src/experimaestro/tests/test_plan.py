@@ -537,3 +537,25 @@ def test_extending_a_pending_patch():
 
     (r2,) = resolve(override, Spec)
     assert r2.spec.recipe.bias == 7.0
+
+
+def test_definition_replace_adds_seeds():
+    one_seed = ExperimentDef(
+        id="xp",
+        experiment=SpecStudy,
+        plan=patch({p.seed: 12}) >> grid(p.recipe.lr, [0.1, 0.2]),
+    )
+    seeds = one_seed.replace(plan=one_seed.plan >> grid(p.seed, [12, 13, 14]))
+    assert seeds.id == "xp" and one_seed.plan is not seeds.plan
+    assert [x.id for x in seeds.resolve().patches] == [
+        f"lr={lr},seed={seed}" for lr in (0.1, 0.2) for seed in (12, 13, 14)
+    ]
+    strict = one_seed.replace(
+        id="xp-seeds", plan=one_seed.plan.unset(p.seed) * grid(p.seed, [12, 13, 14])
+    )
+    assert strict.id == "xp-seeds"
+    assert [x.id for x in strict.resolve().patches] == [
+        x.id for x in seeds.resolve().patches
+    ]
+    with pytest.raises(TypeError):
+        one_seed.replace(unknown=1)

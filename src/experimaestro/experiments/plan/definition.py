@@ -62,7 +62,7 @@ def _default_plan():
 class ExperimentDef:
     """What ``experimaestro run module:name`` runs: an experiment and a plan
 
-    A frozen value: ``dataclasses.replace(d, plan=..., id=...)`` derives
+    A frozen value: ``d.replace(plan=..., id=...)`` derives
     another definition. Without ``id``, the runner uses
     ``<module>.<variable>``.
     """
@@ -102,6 +102,15 @@ class ExperimentDef:
                 f"the plan is for {plan_cls.__qualname__}, but the experiment"
                 f" takes {cls.__qualname__}"
             )
+
+    def replace(self, **changes: Any) -> "ExperimentDef":
+        """Another definition, with some fields changed
+
+        Same keywords as the constructor; ``dataclasses.replace`` semantics
+        (an explicit ``id`` is copied: leave it out for another run of the
+        same experiment).
+        """
+        return dataclasses.replace(self, **changes)
 
     @property
     def spec_class(self) -> type | None:

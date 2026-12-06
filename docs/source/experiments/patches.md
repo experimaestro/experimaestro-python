@@ -265,10 +265,63 @@ class ExperimentDef:
     pre_experiment: str | None = None
 ```
 
-`dataclasses.replace(d, id=..., plan=...)` derives another definition. A
-module can hold several definitions; two with the same id are an error.
+`d.replace(id=..., plan=...)` derives another definition (same keywords as
+the constructor; as `dataclasses.replace`, an explicit `id` is copied, so
+leaving it out gives another run of the same experiment). A module can hold
+several definitions; two with the same id are an error.
 `pre_experiment` runs after the plan module is imported: give `experiment` as
 `"module:name"` so that the experiment code is imported after it.
+
+## Example: from one seed to several
+
+A study written for a single seed:
+
+```python
+@patch
+def base(s: Training):
+    s.seed = 12
+    with nested(s.encoder) as e:
+        e.features = 32768
+
+
+lr = grid(p.lr, [7e-5, 3e-5])
+
+lr_study = ExperimentDef(id="lr-study", experiment=TrainingStudy, plan=base >> lr)
+```
+
+Running it with three seeds is one more definition; neither the plan nor the
+study changes:
+
+```python
+# >> : the right side wins, so the grid replaces base's seed
+lr_study_seeds = lr_study.replace(
+    id="lr-study-seeds",
+    plan=lr_study.plan >> grid(p.seed, [12, 13, 14]),
+)
+```
+
+```console
+$ experimaestro run myproject.plans:lr_study_seeds --list-patches
+lr=7e-05,seed=12
+lr=7e-05,seed=13
+lr=7e-05,seed=14
+lr=3e-05,seed=12
+lr=3e-05,seed=13
+lr=3e-05,seed=14
+$ experimaestro run myproject.plans:lr_study_seeds --patch lr=7e-05,seed=13
+```
+
+- `each()` in the study now gives six patches instead of two; what is built
+  in an outer loop (`plan.each(p.encoder)`) is still built once, since the
+  seed is not an encoder field.
+- The seed 12 runs have the same parameters as before, so their jobs (same
+  identifiers) are reused; only seeds 13 and 14 run.
+- Code of the study that read the seed outside the patch loop
+  (`plan.spec.seed`) now raises `VaryingField` instead of silently using one
+  seed for all; `-c seed=1` is refused, since `seed` varies.
+- To state which field the grid replaces, and have `*` report any other
+  overlap: `plan=lr_study.plan.unset(p.seed) * grid(p.seed, [12, 13, 14])`.
+- Without `id=...`, the result is another run of `lr-study`.
 
 ## YAML files
 
