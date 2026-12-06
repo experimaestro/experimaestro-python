@@ -76,6 +76,7 @@ docs = [
     "sphinx-rtd-theme>=2.0",
     "sphinx-codeautolink>=0.15",
     "sphinx-copybutton>=0.5",
+    "sphinx-autobuild>=2024.2",
 ]
 huggingface = [
     "huggingface-hub>0.17",
