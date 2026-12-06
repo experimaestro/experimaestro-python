@@ -527,6 +527,6 @@ class Legacy(Config):
 """
     _, stdout, _ = run_mypy(code)
     errors = [line for line in stdout.splitlines() if ": error:" in line]
-    # Wrong default types, and the deprecated legacy form
+    # Wrong default types, and the removed legacy form
     assert [line.split(":")[1] for line in errors] == ["13", "14", "17"], stdout
-    assert "deprecated" in errors[2], stdout
+    assert "No overload variant" in errors[2], stdout

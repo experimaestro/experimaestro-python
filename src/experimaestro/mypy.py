@@ -70,12 +70,10 @@ PARAM_FULLNAMES = {
     "experimaestro.Param",
 }
 
-# Full names for Meta/Option annotations (always optional, ignored in identifier)
+# Full names for Meta annotations (always optional, ignored in identifier)
 META_FULLNAMES = {
     "experimaestro.core.arguments.Meta",
     "experimaestro.Meta",
-    "experimaestro.core.arguments.Option",
-    "experimaestro.Option",
 }
 
 # Full names for Constant annotations (excluded from __init__)
@@ -183,7 +181,7 @@ def _is_constant_field(name: str, base: TypeInfo) -> bool:
 
 
 def _is_meta_field(name: str, base: TypeInfo) -> bool:
-    """Check if a field is declared as Meta[T] or Option[T].
+    """Check if a field is declared as Meta[T].
 
     Meta fields should always be optional in __init__.
     """
@@ -195,7 +193,7 @@ def _is_meta_field(name: str, base: TypeInfo) -> bool:
     # mypy represents types like "Meta?[Path?]"
     type_lower = type_str.lower().replace("?", "")
 
-    # Check for Meta/Option annotation in the type string
+    # Check for Meta annotation in the type string
     if "meta[" in type_lower or "option[" in type_lower:
         return True
     for fullname in META_FULLNAMES:

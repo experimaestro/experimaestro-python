@@ -1,6 +1,5 @@
 """Management of the arguments (params, options, etc) associated with the XPM objects"""
 
-import warnings
 from typing import Optional, TypeVar, TYPE_CHECKING, Any, overload
 from collections.abc import Callable
 from experimaestro.typingutils import get_optional
@@ -8,20 +7,9 @@ from pathlib import Path
 from typing import Annotated
 
 if TYPE_CHECKING:
-    from typing_extensions import deprecated
-
     import experimaestro.core.types
     from experimaestro.core.partial import ParameterGroup
     from experimaestro.generators import Generator
-else:
-
-    def deprecated(message):
-        return lambda function: function
-
-
-# Track deprecation warnings per module (max 10 per module)
-_deprecation_warning_counts: dict[str, int] = {}
-_MAX_WARNINGS_PER_MODULE = 10
 
 
 class Argument:
@@ -133,7 +121,7 @@ class Argument:
                             field_or_default.ignore_default
                         )
             else:
-                # Bare default: backwards compatible, ignore in identifier
+                # Constant value
                 self.default = field_or_default
                 self.ignore_default_in_identifier = True
 
@@ -190,35 +178,23 @@ class ArgumentOptions:
             defaultvalue = getattr(originaltype, name, None)
             self.kwargs["field_or_default"] = defaultvalue
 
-            # Emit deprecation warning for bare default values (not wrapped in field)
-            # Skip warning for Constant parameters - they are inherently constant, not defaults
+            # Bare default values (`x: Param[int] = 23`) are ambiguous: is the
+            # default part of the identifier or not? (Constant values are not
+            # defaults)
             if (
                 defaultvalue is not None
                 and not isinstance(defaultvalue, FieldSpec)
                 and not self.kwargs.get("constant")
             ):
-                module = originaltype.__module__
-                count = _deprecation_warning_counts.get(module, 0)
-                if count < _MAX_WARNINGS_PER_MODULE:
-                    _deprecation_warning_counts[module] = count + 1
-                    class_name = originaltype.__qualname__
-                    remaining = _MAX_WARNINGS_PER_MODULE - count - 1
-                    limit_msg = (
-                        f" ({remaining} more warnings for this module)"
-                        if remaining > 0
-                        else " (no more warnings for this module)"
-                    )
-                    warnings.warn(
-                        f"Deprecated: parameter `{name}` in {module}.{class_name} "
-                        f"has an ambiguous default value. Use "
-                        f"`field(default=..., ignore_default=True)` "
-                        f"to keep current behavior (default ignored in identifier) or "
-                        f"`field(default=...)` to include default in identifier. "
-                        f"Run `experimaestro tools refactor default-values` to fix automatically."
-                        f"{limit_msg}",
-                        DeprecationWarning,
-                        stacklevel=6,
-                    )
+                raise TypeError(
+                    f"Parameter `{name}` of {originaltype.__module__}."
+                    f"{originaltype.__qualname__} has a bare default value: use "
+                    f"`field(default=..., ignore_default=True)` (the default is "
+                    f"left out of the identifier, as bare defaults were) or "
+                    f"`field(default=...)` (always in the identifier). "
+                    f"`experimaestro tools refactor default-values` rewrites "
+                    f"them."
+                )
 
         self.kwargs["required"] = (optionaltype is None) and not has_default_value(
             self.kwargs["field_or_default"]
@@ -267,9 +243,6 @@ Example::
 """
 
 optionHint = _Param(ignored=True)
-Option = Annotated[T, optionHint]
-"""Deprecated alias for Meta. Use Meta instead."""
-
 Meta = Annotated[T, optionHint]
 """Type annotation for meta-parameters (ignored in identifier computation).
 
@@ -361,7 +334,7 @@ class FieldSpec:
         *,
         default: Any = None,
         default_factory: Callable | None = None,
-        ignore_default: bool | Any = None,
+        ignore_default: bool | None = None,
         ignore_generated=False,
         overrides=False,
         groups: list["ParameterGroup"] | None = None,
@@ -379,10 +352,6 @@ class FieldSpec:
         :param ignore_default: When ``True``, the default value is excluded
             from identifier computation when the actual value equals the
             default. Must be used with ``default`` or ``default_factory``.
-            For backwards compatibility, passing a non-bool value (without
-            ``default`` or ``default_factory``) is treated as
-            ``field(default=value, ignore_default=True)`` but emits a
-            deprecation warning.
         :param ignore_generated: If ``True``, the generated value is not
             tracked as a "generated value", suppressing reproducibility
             warnings. Controls whether context-dependent generator values
@@ -406,17 +375,11 @@ class FieldSpec:
                 "default or default_factory"
             )
         elif ignore_default is not None and not isinstance(ignore_default, bool):
-            # Legacy path: field(ignore_default=<value>) without default/default_factory
-            # Treat as field(default=<value>, ignore_default=True)
-            warnings.warn(
-                f"Deprecated: field(ignore_default={ignore_default!r}) should be "
-                f"field(default={ignore_default!r}, ignore_default=True). "
-                f"The old syntax still works but will be removed in a future version.",
-                DeprecationWarning,
-                stacklevel=3,  # caller of field()
+            raise TypeError(
+                f"field(ignore_default={ignore_default!r}): the default value is "
+                f"given with `default`, i.e. "
+                f"field(default={ignore_default!r}, ignore_default=True)"
             )
-            default = ignore_default
-            ignore_default = True
 
         self.default_factory = default_factory
         self.default = default
@@ -450,17 +413,6 @@ def field(
     *,
     default_factory: "Callable[[], _T] | Generator[_T]",
     ignore_default: bool | None = None,
-    ignore_generated: bool = False,
-    overrides: bool = False,
-    groups: list["ParameterGroup"] | None = None,
-) -> _T: ...
-
-
-@overload
-@deprecated("use field(default=X, ignore_default=True)")
-def field(
-    *,
-    ignore_default: _T,
     ignore_generated: bool = False,
     overrides: bool = False,
     groups: list["ParameterGroup"] | None = None,

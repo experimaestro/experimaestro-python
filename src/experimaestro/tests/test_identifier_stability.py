@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 from experimaestro import (
+    Meta,
     Param,
     Config,
     field,
     InstanceConfig,
     Task,
     LightweightTask,
-    Option,
     sealed_set,
 )
 from experimaestro.scheduler.workspace import RunMode
@@ -134,7 +134,7 @@ class ConfigWithOption(Config):
 
     __xpmid__ = "test.stability.ConfigWithOption"
     required: Param[int]
-    optional: Option[int] = field(default=42, ignore_default=True)
+    optional: Meta[int] = field(default=42, ignore_default=True)
 
 
 class ConfigWithDefault(Config):

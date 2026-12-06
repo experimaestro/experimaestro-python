@@ -1,7 +1,6 @@
 """Refactoring commands for experimaestro codebase patterns"""
 
 import ast
-import re
 import sys
 from pathlib import Path
 from collections.abc import Iterator
@@ -12,7 +11,7 @@ from termcolor import cprint
 
 
 class DefaultValueFinder(ast.NodeVisitor):
-    """AST visitor to find class definitions with Param/Meta/Option annotations"""
+    """AST visitor to find class definitions with Param/Meta annotations"""
 
     def __init__(self, source_lines: list[str]):
         self.source_lines = source_lines
@@ -32,19 +31,19 @@ class DefaultValueFinder(ast.NodeVisitor):
         self.current_class = old_class
 
     def _check_annotation(self, node: ast.AnnAssign, _class_node: ast.ClassDef):
-        """Check if an annotated assignment uses Param/Meta/Option with bare default"""
+        """Check if an annotated assignment uses Param/Meta with bare default"""
         if not isinstance(node.target, ast.Name):
             return
 
         param_name = node.target.id
 
-        # Check if annotation is Param[...], Meta[...], or Option[...]
+        # Check if annotation is Param[...] or Meta[...]
         annotation = node.annotation
         is_param_type = False
 
         if isinstance(annotation, ast.Subscript):
             if isinstance(annotation.value, ast.Name):
-                if annotation.value.id in ("Param", "Meta", "Option"):
+                if annotation.value.id in ("Param", "Meta"):
                     is_param_type = True
 
         if not is_param_type:
@@ -89,6 +88,45 @@ def find_bare_defaults(file_path: Path) -> list[dict]:
     finder = DefaultValueFinder(source_lines)
     finder.visit(tree)
     return finder.findings
+
+
+def add_field_import(source: str) -> str:
+    """Imports ``field`` from experimaestro in ``source`` if it is not already
+
+    ``field`` is added to the first ``from experimaestro import ...`` statement
+    (on one line or between parentheses), or imported on a new line after the
+    last top-level import.
+    """
+    tree = ast.parse(source)
+    experimaestro_imports = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module in ("experimaestro", "experimaestro.core.arguments")
+        and node.level == 0
+    ]
+    for node in experimaestro_imports:
+        if any(alias.name == "field" and alias.asname is None for alias in node.names):
+            return source
+
+    lines = source.splitlines(keepends=True)
+    for node in experimaestro_imports:
+        if node.module != "experimaestro" or any(a.name == "*" for a in node.names):
+            continue
+        # Insert before the first imported name (works with parentheses)
+        first = node.names[0]
+        line = lines[first.lineno - 1]
+        lines[first.lineno - 1] = (
+            line[: first.col_offset] + "field, " + line[first.col_offset :]
+        )
+        return "".join(lines)
+
+    imports = [
+        node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
+    ]
+    position = (imports[-1].end_lineno or 0) if imports else 0
+    lines.insert(position, "from experimaestro import field\n")
+    return "".join(lines)
 
 
 def refactor_file(file_path: Path, perform: bool) -> int:
@@ -160,26 +198,7 @@ def refactor_file(file_path: Path, perform: bool) -> int:
             changes_made += 1
 
     if perform and changes_made > 0:
-        # Check if we need to add 'field' import
-        new_source = "".join(source_lines)
-
-        # Simple check for field import
-        if "from experimaestro" in new_source or "import experimaestro" in new_source:
-            # Check if field is already imported
-            if not re.search(
-                r"from\s+experimaestro[^\n]*\bfield\b", new_source
-            ) and not re.search(
-                r"from\s+experimaestro\.core\.arguments[^\n]*\bfield\b", new_source
-            ):
-                # Try to add field to existing import
-                new_source = re.sub(
-                    r"(from\s+experimaestro\s+import\s+)([^\n]+)",
-                    r"\1field, \2",
-                    new_source,
-                    count=1,
-                )
-
-        file_path.write_text(new_source)
+        file_path.write_text(add_field_import("".join(source_lines)))
 
     return changes_made
 

@@ -11,7 +11,6 @@ from experimaestro import (
     InstanceConfig,
     Constant,
     Meta,
-    Option,
     PathGenerator,
     field,
     Task,
@@ -212,7 +211,7 @@ def test_identifier_option():
     class OptionConfig(Config):
         __xpmid__ = "test.identifier.option"
         a: Param[int]
-        b: Option[int] = field(default=1, ignore_default=True)
+        b: Meta[int] = field(default=1, ignore_default=True)
 
     assert_notequal(OptionConfig.C(a=2), OptionConfig.C(a=1))
     assert_equal(OptionConfig.C(a=1, b=2), OptionConfig.C(a=1))
@@ -736,7 +735,7 @@ def test_instanceconfig_serialization():
 
 
 def test_identifier_field_ignore_default():
-    """Test that field(ignore_default=X) ignores value in identifier when value == X"""
+    """Test that field(default=X, ignore_default=True) ignores value in identifier when value == X"""
 
     class ConfigWithIgnoreDefault(Config):
         __xpmid__ = "test.identifier.field_ignore_default"
@@ -751,7 +750,7 @@ def test_identifier_field_ignore_default():
     assert_equal(
         ConfigWithIgnoreDefault.C(a=1, b=2),
         ConfigWithIgnoreDefault.C(b=2),
-        "field(ignore_default=1) should ignore a=1 in identifier",
+        "field(default=1, ignore_default=True) should ignore a=1 in identifier",
     )
     assert_equal(
         ConfigWithIgnoreDefault.C(a=1, b=2),
@@ -763,7 +762,7 @@ def test_identifier_field_ignore_default():
     assert_notequal(
         ConfigWithIgnoreDefault.C(a=2, b=2),
         ConfigWithIgnoreDefault.C(b=2),
-        "field(ignore_default=1) should include a=2 in identifier",
+        "field(default=1, ignore_default=True) should include a=2 in identifier",
     )
 
 
@@ -796,7 +795,7 @@ def test_identifier_field_default():
 
 
 def test_identifier_field_default_vs_ignore_default():
-    """Test difference between field(default=X) and field(ignore_default=X)"""
+    """Test difference between field(default=X) and field(default=X, ignore_default=True)"""
 
     class ConfigWithDefault(Config):
         __xpmid__ = "test.identifier.field_default_vs_ignore"
@@ -812,14 +811,14 @@ def test_identifier_field_default_vs_ignore_default():
     assert_notequal(
         ConfigWithDefault.C(a=1, b=2),
         ConfigWithIgnoreDefault.C(a=1, b=2),
-        "field(default=1) vs field(ignore_default=1) should differ when a=1",
+        "field(default=1) vs field(default=1, ignore_default=True) should differ when a=1",
     )
 
     # Both with a=2 (not matching default), should be the same
     assert_equal(
         ConfigWithDefault.C(a=2, b=2),
         ConfigWithIgnoreDefault.C(a=2, b=2),
-        "field(default=1) vs field(ignore_default=1) should be same when a!=1",
+        "field(default=1) vs field(default=1, ignore_default=True) should be same when a!=1",
     )
 
 

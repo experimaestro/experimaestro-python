@@ -56,7 +56,6 @@ from .core.serialization import (
 from .actions import Action, Interaction, CLIInteraction
 from .core.arguments import (
     Param,
-    Option,
     Meta,
     DataPath,
     OptionalDataPath,
@@ -142,7 +141,6 @@ __all__ = [
     # Types
     "Identifier",
     "Param",
-    "Option",
     "Meta",
     "DataPath",
     "OptionalDataPath",

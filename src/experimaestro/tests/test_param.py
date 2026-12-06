@@ -12,7 +12,6 @@ from experimaestro.core.types import DictType, IntType, StrType
 from enum import Enum
 import pytest
 from experimaestro import (
-    Option,
     Constant,
     Param,
     Task,
@@ -91,7 +90,7 @@ def test_type_hinting():
         w: Param[int]
         opt: Param[int | None]
         path: Annotated[Path, pathgenerator("world")]
-        option: Option[str]
+        option: Meta[str]
 
     ot = MyConfig.__getxpmtype__()
 
