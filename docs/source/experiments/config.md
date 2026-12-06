@@ -210,9 +210,10 @@ class MyConfig(Config):
     - `field(default_factory=callable)`: A callable that produces the default value, always included in the signature computation (like `default`).
     - `field(default_factory=callable, ignore_default=True)`: Factory default excluded from identifier when value equals the default.
 
-:::{warning} Bare default values are deprecated
-Using bare default values like `x: Param[int] = 23` is deprecated. This syntax is
-ambiguous because it's unclear whether the default should be ignored in identifier
+:::{warning} Bare default values are refused
+Bare default values like `x: Param[int] = 23` raise an error since
+experimaestro 3.0 (they were deprecated in 2.x). This syntax is ambiguous
+because it's unclear whether the default should be ignored in identifier
 computation or not.
 
 Use `field(default=23, ignore_default=True)` to keep the backwards-compatible behavior
@@ -222,10 +223,9 @@ identifier.
 Run `experimaestro tools refactor default-values` to automatically convert bare defaults.
 :::
 
-:::{warning} `field(ignore_default=<value>)` syntax is deprecated
-Passing the default value directly to `ignore_default` is deprecated.
-Use `field(default=23, ignore_default=True)` instead. The old syntax still works
-but will emit a `DeprecationWarning`.
+:::{warning} `field(ignore_default=<value>)` syntax is refused
+Passing the default value directly to `ignore_default` raises an error since
+experimaestro 3.0. Use `field(default=23, ignore_default=True)` instead.
 :::
 
 ### Default Values

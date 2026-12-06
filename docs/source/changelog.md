@@ -2,28 +2,47 @@
 
 ## Version 3.0 (2026)
 
-**Nothing breaks**: an experiment that runs with 2.12 runs with 3.0 unchanged,
-and task identifiers are computed as before, so the jobs already run are
-reused. The major version marks how much the recommended way of doing things
-changed during 2.x; the former ways keep working:
+New in 3.0: [plans](experiments/plans.md) (alpha), the recommended way to
+declare parameter sweeps; the file browser of the web UI (previews of the files
+of a job folder, also on remote workspaces); a reorganised documentation
+([installation](installation.md), [concepts](concepts.md),
+[troubleshooting](troubleshooting.md)).
 
-- **Parameter sweeps** are declared with [plans](experiments/plans.md)
-  (alpha): patches combined in Python, one file per experiment. Grid search in
-  YAML files still works, and will be deprecated once plans are beta.
-- **Default values** are written `field(default=X, ignore_default=True)` (or
-  `field(default=X)`); bare defaults and `field(ignore_default=X)` are
-  deprecated (`experimaestro tools refactor default-values` rewrites them).
-- **Results** are loaded with `load_xp_info()`, which also returns the actions
-  (`load_configs()` is deprecated).
+Task identifiers are computed as before: the jobs already run are reused.
 
-New in 3.0: [plans](experiments/plans.md), the file browser of the web UI
-(previews of the files of a job folder, also on remote workspaces), and a
-reorganised documentation ([installation](installation.md),
-[concepts](concepts.md), [troubleshooting](troubleshooting.md)).
+### Breaking changes
 
-The only incompatibility is between versions: monitoring a remote workspace
-over SSH requires experimaestro 3.0 on both sides (protocol 3.0); with the
-default setup, the cluster runs the same version as the local machine.
+What 2.x deprecated is removed:
+
+- **Bare defaults** (`x: Param[int] = 23`) and `field(ignore_default=X)` raise
+  a `TypeError`: write `field(default=X, ignore_default=True)` (same
+  identifiers); `experimaestro tools refactor default-values PATH --perform`
+  rewrites them.
+- `Option`: use `Meta`.
+- `experiment(host=, port=, token=, wait_for_quit=, no_db=)`, which did nothing:
+  use `experimaestro run --web` or `experimaestro monitor --web`.
+- `load_configs()`: use `load_xp_info()`.
+- The `alt_workspaces` setting (refused): use `folders` with `mode: use`.
+- The old command names (`run-experiment`, `ssh-monitor`, `orphans`,
+  `cleanup`, `workspaces`, `parameters-difference`, `experiments history`,
+  `jobs stray`, …), the hidden options (`run --host/--port/--no-db`,
+  `monitor --sync`, the workspace options of `jobs`, `workspace cleanup` and
+  `jobs inspect`), and `experimaestro run PARAMS.json`.
+- Workspaces of experimaestro 1.x (`xp/` folder) are refused, and
+  `workspace migrate v1-to-v2` is removed: migrate with experimaestro 2.x first
+  (see [the workspace layout](experiments/workspace.md#workspaces-of-experimaestro-1x)).
+- `Job.jobpath` (`Job.path`), `Listener.job_submitted`/`job_state`/`service_add`
+  (the `on_*` methods), `mock_modules(decorators=)`, `Array`, `Choice`,
+  `configmethod`, `config_only`, `typingutils.get_list`, and the aliases
+  `ExperimentTUI`, `TaggedValue`, `LockManagerThread`, `EffectiveConfig` and
+  `EffectivePartition`.
+- Monitoring a remote workspace over SSH requires experimaestro 3.0 on both
+  sides (protocol 3.0); the default setup runs the same version on the cluster.
+
+Still deprecated (and working): `@configuration` / `ConfigurationBase` (use
+`@specification` / `ExperimentSpecification`) and the `parent:` key of YAML
+files (use `imports:`). Grid search in YAML files still works, and will be
+deprecated once plans are beta.
 
 ---
 

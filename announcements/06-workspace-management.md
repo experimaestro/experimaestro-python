@@ -31,8 +31,8 @@ workspaces:
 
 Copies are atomic and made in the background, so the scheduler is never
 blocked. `experimaestro jobs recover TASK/HASH` restores a job by hand, and
-`.submit(backup=False)` opts a job out. `use` folders replace the deprecated
-`alt_workspaces` setting. This is **beta**: the YAML keys may still change.
+`.submit(backup=False)` opts a job out. `use` folders replace the
+`alt_workspaces` setting (removed in 3.0). This is **beta**: the YAML keys may still change.
 
 ## Copying experiments between workspaces (2.3)
 

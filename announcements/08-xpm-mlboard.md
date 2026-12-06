@@ -20,7 +20,7 @@ uv add "xpm-mlboard[tensorboard,tables]"
 ```python
 from xpm_mlboard import TensorboardService
 
-with experiment(workdir, "my-experiment", port=12345) as xp:
+with experiment(workdir, "my-experiment") as xp:
     board = xp.add_service(TensorboardService())  # under xp.resultspath / "runs"
     for lr in [1e-3, 1e-4]:
         task = Learn.C(lr=tag(lr)).submit()

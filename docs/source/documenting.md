@@ -1,6 +1,7 @@
 # Documenting Configurations
 
-There are two documentation plugins, one for for Sphinx (recommended) and mkdocs (deprecated).
+There are two documentation plugins, one for Sphinx and one for MkDocs: both
+are supported.
 
 ## Sphinx
 

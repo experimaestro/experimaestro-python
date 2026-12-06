@@ -534,7 +534,7 @@ See {ref}`slurm-python-environments`.
 
 ### Fix Bare Default Values
 
-The `refactor default-values` command helps migrate from deprecated bare default values
+The `refactor default-values` command rewrites bare default values (refused since 3.0)
 to the explicit `field(default=..., ignore_default=True)` syntax:
 
 ```bash

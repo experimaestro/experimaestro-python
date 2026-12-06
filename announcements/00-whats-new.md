@@ -16,11 +16,11 @@ of a project can be added up. 3.0 gathers all of this, and adds:
 - **a reorganised documentation**, with an installation page, a glossary and a
   troubleshooting guide (see below).
 
-**3.0 does not break anything**: an experiment that runs with 2.12 runs with
-3.0, unchanged, and reuses the jobs it already ran. The major version marks how
-much the *recommended way of doing things* changed since 2.0: sweeps are
-declared with plans, defaults are written with `field(...)`, results are loaded
-with `load_xp_info()`, and so on. The former ways keep working.
+**3.0 removes what 2.x deprecated.** Your results are kept (task identifiers
+are computed as before, so the jobs already run are reused), but code that
+still uses a deprecated form has to be updated: see
+[Upgrading from 2.x](#upgrading-from-2x) below. Most changes are mechanical,
+and the most common one is done by a command.
 
 This post opens a short series, one post per topic, published over the coming
 weeks. Features that arrived during 2.x are marked with the version that
@@ -80,26 +80,48 @@ documentation is built.
 pip install -U experimaestro   # or: uv add "experimaestro>=3"
 ```
 
-Nothing has to change in your code:
+**Your results are kept**: task identifiers are computed as in 2.x, so the jobs
+already run are found and reused. What 2.x deprecated is removed, which can
+require changes:
 
-- **Your experiments run unchanged.** No API was removed: code written for
-  2.12 runs with 3.0.
-- **Your results are kept.** Task identifiers are computed as in 2.x: the jobs
-  already run are found and reused.
-- **Remote workspaces need the same major version on both sides.** The protocol used to monitor a
+- **Bare default values** (`x: Param[int] = 23`) and `field(ignore_default=23)`
+  are refused: write `field(default=23, ignore_default=True)` (same
+  identifiers). `experimaestro tools refactor default-values PATH --perform`
+  rewrites them for you.
+- **`Option`** is removed: use `Meta`.
+- **`experiment(..., port=...)`** (and `host`, `token`, `wait_for_quit`,
+  `no_db`) no longer exist: they did nothing since the web server stopped
+  being started by `experiment()`. Use `experimaestro run --web`, or follow
+  any workspace with `experimaestro monitor --web`.
+- **`load_configs()`** is removed: use `load_xp_info()` (its `jobs`), which
+  also returns the actions.
+- **Settings**: `alt_workspaces` is refused, use `folders` entries with
+  `mode: use`.
+- **Command line**: the old command names (`run-experiment`, `ssh-monitor`,
+  `orphans`, `cleanup`, `experiments history`, …), the hidden options
+  (`run --host/--port/--no-db`, `monitor --sync`) and
+  `experimaestro run PARAMS.json` are removed. `experimaestro --help` lists the
+  commands; the workspace is given before the command
+  (`experimaestro -w ID …`, `--workdir PATH`, `--ssh HOST:PATH`).
+- **Workspaces of experimaestro 1.x** (an `xp/` folder) are refused: migrate
+  them with experimaestro 2.x first,
+  `uvx --from 'experimaestro<3' experimaestro --workdir PATH workspace migrate v1-to-v2`.
+- **Remote workspaces need 3.0 on both sides.** The protocol used to monitor a
   workspace over SSH changed: a 3.0 client refuses a 2.x server (and the
   reverse) with a message saying which side to upgrade. Nothing to do with the
   default setup, which runs the same version on the cluster
   (`uv tool run experimaestro==<local version>`); if you point to an installed
   experimaestro (`xpm_path`, `--remote-xpm`), upgrade it too.
-- **The former ways of doing things keep working.** When you have time, move
-  to the new ones:
-  - bare defaults (`x: Param[int] = 23`) and `field(ignore_default=23)`: write
-    `field(default=23, ignore_default=True)`, or let
-    `experimaestro tools refactor default-values` rewrite them;
-  - `load_configs()`: use `load_xp_info()`, which also returns the actions;
-  - grid search in YAML files keeps working, and will be deprecated once plans
-    are beta.
+- Less used names are gone too: `Job.jobpath` (`Job.path`), the
+  `job_submitted`/`job_state`/`service_add` listener methods (the `on_*`
+  ones), `mock_modules(decorators=...)`, `Array`, `Choice`, `configmethod`,
+  `config_only`, and the aliases `ExperimentTUI` (`ExperimaestroUI`),
+  `EffectiveConfig` and `EffectivePartition`.
+
+Still deprecated, and still working in 3.0: `@configuration` and
+`ConfigurationBase` (use `@specification` and `ExperimentSpecification`), and
+the `parent:` key of YAML files (use `imports:`). Grid search in YAML files
+keeps working, and will be deprecated once plans are beta.
 
 The full list of changes is in the notes of the
 [GitHub releases](https://github.com/experimaestro/experimaestro-python/releases).

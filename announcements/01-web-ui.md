@@ -12,8 +12,8 @@ logs, files and graphs.
 
 ![Web UI: the jobs of an experiment](https://raw.githubusercontent.com/experimaestro/experimaestro-python/master/docs/source/img/webui-tasks.png)
 
-Start it during an experiment (`experiment(workdir, "my-xp", port=12345)`,
-or `experimaestro run --web`), or on any workspace, local or
+Start it with an experiment (`experimaestro run --web`), or on any workspace,
+local or
 [remote](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html):
 
 ```bash
