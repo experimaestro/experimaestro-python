@@ -1,0 +1,33 @@
+# Opens an issue when a GitHub issue or pull request linked from the code (e.g.
+# next to a workaround) is closed. See "Workarounds" in CONTRIBUTING.md; the
+# files that are not scanned are listed in .reference-ignore
+
+name: Closed references
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  closed-references:
+    if: github.repository == 'experimaestro/experimaestro-python'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: ory/closed-reference-notifier@e389079345c8c974f59bd8ee2869539b41de8252  # v1.4.0
+        with:
+          token: ${{ github.token }}

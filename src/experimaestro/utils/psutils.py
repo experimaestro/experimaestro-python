@@ -6,6 +6,10 @@ Provides true async process waiting using OS-native mechanisms:
 - Fallback: polling with psutil
 """
 
+# Needed until psutil can wait for a process asynchronously (since 7.2.2,
+# Process.wait is event-driven, but still blocking):
+# https://github.com/giampaolo/psutil/issues/2703
+
 __lazy_modules__ = ["psutil"]  # PEP 810 (Python 3.15+)
 
 import asyncio

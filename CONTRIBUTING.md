@@ -74,6 +74,21 @@ module clean, remove it from the list.
 uv run mypy src/experimaestro
 ```
 
+## Workarounds
+
+When the code works around a problem of another project, link the upstream
+GitHub issue in a comment next to it:
+
+```python
+# Needed until <what is missing>: https://github.com/<owner>/<repo>/issues/<number>
+```
+
+A weekly workflow (`.github/workflows/closed-references.yml`) opens an issue
+when a linked issue or pull request is closed, so do not link one that is
+already closed. Write `!!` right after a link to ignore it (a link that no
+longer exists makes the workflow fail), or list the file in
+`.reference-ignore`.
+
 ## Tests
 
 ```bash

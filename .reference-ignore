@@ -1,0 +1,12 @@
+# Files not scanned by .github/workflows/closed-references.yml (.gitignore syntax)
+
+# Informational links
+/docs/
+/app/README.md
+/src/experimaestro/tests/tasks/test_dynamic.py
+
+# Generated files
+CHANGELOG.md
+/uv.lock
+/app/package-lock.json
+/src/experimaestro/webui/data/
