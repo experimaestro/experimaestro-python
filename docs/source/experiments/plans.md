@@ -1,10 +1,10 @@
 # Plans
 
-:::{warning} Alpha Feature
-Plans are currently in **alpha** (see [Feature stability](../stability.md)):
-their API may change without a deprecation period. [Grid search in YAML
-files](grid_search.md) remains the supported way to declare sweeps until
-plans are beta.
+:::{note} Alpha feature, recommended for sweeps
+Plans are the recommended way to declare the runs of an experiment. They are
+still in **alpha** (see [Feature stability](../stability.md)): their API may still change, but changes will keep backward compatibility as much as possible, or come with upgrade tools.
+[Grid search in YAML files](grid_search.md) still works, and will be
+deprecated once plans are beta.
 :::
 
 A *plan* lists the runs of an experiment as Python values, separate from the

@@ -3,7 +3,7 @@
 :::{note}
 This page is about writing the experiment code by hand. To declare the runs of
 an experiment (a grid of learning rates, seeds, ablations) rather than loop
-over them, see [Grid search](grid_search.md) (or [Plans](plans.md), alpha).
+over them, see [Plans](plans.md).
 :::
 
 ## Building and submitting tasks
@@ -158,8 +158,8 @@ with experiment(
 ```
 
 The product of lists above can also be declared rather than looped over, with
-[Grid search](grid_search.md): the experiment code then receives one
-specification per combination of values.
+a [plan](plans.md): the experiment code then receives one specification per
+run.
 
 ## Event handlers
 

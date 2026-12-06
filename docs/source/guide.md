@@ -14,7 +14,7 @@ throughout the documentation are defined in [Concepts](./concepts.md).
 | Download or prepare data before the tasks | [Prepare configurations](./experiments/prepare.md) |
 | Launch an experiment, and do it right | [Running experiments](./experiments.md) |
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
-| Compare many parameter combinations | [Grid search](./experiments/grid_search.md) (or [Plans](./experiments/plans.md), alpha) |
+| Compare many parameter combinations | [Plans](./experiments/plans.md) (or [grid search in YAML files](./experiments/grid_search.md)) |
 | Lay out a project | [Experimaestro projects](./experiments/projects.md) |
 | Run on a cluster | [Launchers](./launchers/index.md) |
 | Follow a cluster's experiments from my laptop | [Connectors and remote machines](./connectors/index.md) |
@@ -57,8 +57,8 @@ points to a complete project.
   code, and tagging the values that vary.
 - [The CLI experiment runner](./experiments/cli-runner.md): the `YAML`
   configuration format and `experimaestro run`.
-- [Grid search](./experiments/grid_search.md) and [Plans](./experiments/plans.md)
-  (alpha): declare the runs of an experiment.
+- [Plans](./experiments/plans.md): declare the runs of an experiment (alpha,
+  recommended); [grid search in YAML files](./experiments/grid_search.md) still works.
 - [Experimaestro projects](./experiments/projects.md): how to lay out a project.
 - [Settings](./settings.md): workspaces, auxiliary folders, remote workspaces,
   and lock file permissions.

@@ -1,9 +1,16 @@
-# Grid search
+# Grid search in YAML files
 
-Most experiments run the same code on several sets of parameters. With
-[`experimaestro run`](cli-runner.md), the values to try are declared in the
-YAML file, and `generate_grid(spec)` gives the experiment code one finished
-specification per combination, instead of nested loops over lists.
+:::{tip}
+For new experiments, declare the runs with a [plan](plans.md): plans are the
+recommended way to write sweeps (shared values, ablations, coupled values,
+seeds), and will replace grid search in YAML files. Grid search in YAML files
+still works, and will only be deprecated once plans are beta; see
+[Moving to plans](#moving-to-plans).
+:::
+
+With [`experimaestro run`](cli-runner.md), the values to try can be declared
+in the YAML file, and `generate_grid(spec)` gives the experiment code one
+finished specification per combination, instead of nested loops over lists.
 
 A rule of thumb: when the experiment code loops over a list field of its
 specification to train one model per value (`learning_rates: [0.001, 0.01,
@@ -11,16 +18,7 @@ specification to train one model per value (`learning_rates: [0.001, 0.01,
 When every run is measured on the whole list (evaluation datasets, generation
 budgets), it stays a list field.
 
-:::{note}
-[Plans](plans.md) (alpha) declare the runs in Python instead, with shared
-values, ablations and coupled values, and will eventually replace grid search
-in YAML files. Grid search in YAML files is the supported way until plans are
-beta.
-:::
-
-## Grid search in YAML files
-
-### Defining Search Spaces
+## Defining Search Spaces
 
 To enable grid search for a specification field, use the `GridSearch[T]` type hint. This allows the field to accept either a single value (of type `T`) or a search space definition.
 
@@ -35,7 +33,7 @@ class MySpec(ExperimentSpecification):
     batch_size: GridSearch[int] = 32
 ```
 
-#### Inline Lists
+### Inline Lists
 
 You can define a list of values directly in your YAML specification:
 
@@ -48,7 +46,7 @@ batch_size:
   - 32
 ```
 
-#### Value Ranges and Steps
+### Value Ranges and Steps
 
 You can also define a range of values using a dictionary with `values_range` or its shorthand alias `range`. An optional third argument defines the step size:
 
@@ -66,7 +64,7 @@ hidden_dim:
 
 The range lists are expanded using Python's native `range(start, stop, [step])` logic.
 
-#### Multiplier-Based Ranges (Geometric Progression)
+### Multiplier-Based Ranges (Geometric Progression)
 
 For sweeps where parameters scale geometrically (like learning rates), you can define a multiplier-based range using `range_mult` (or `values_mult`). It accepts a list of `[start, n_iter, multiplier]`:
 
@@ -78,7 +76,7 @@ learning_rate:
   range_mult: [1e-4, 4, 10]
 ```
 
-### Explicit Grid Search Block
+## Explicit Grid Search Block
 
 Sometimes you want to define a grid search for parameters that are deeply nested or when you want to keep the search space definition separate from the main specification values. You can use the `grid_search` block in your YAML:
 
@@ -100,7 +98,7 @@ Duplicate values (e.g. `lr: [0.1, 0.01, 0.1]`), and duplicate dictionaries in
 Values are compared after conversion to the field type, so `"0.1"` and `0.1`
 are duplicates.
 
-#### Coupled Parameters (`config_dicts`)
+### Coupled Parameters (`config_dicts`)
 
 When you want to evaluate specific combinations of parameters together rather than computing their full Cartesian product, you can use `config_dicts` inside the `grid_search` block:
 
@@ -156,7 +154,7 @@ grid_search:
 ```
 This generates 3 x 2 = 6 specifications.
 
-### Generating Permutations
+## Generating Permutations
 
 The grid search is managed manually in your `run` function. This gives you full control over how to manage experiment IDs, logging, and task submission.
 
@@ -194,7 +192,7 @@ def run(helper: ExperimentHelper, spec: MySpec):
         ...
 ```
 
-### How it Works
+## How it Works
 
 1.  **Validation**: When Experimaestro loads your YAML, the `GridSearch[T]` type hint uses a Pydantic validator to coerce the input (scalar, list, or range dict) into a `GenericParams` object.
 2.  **Discovery**: The `generate_grid` function recursively scans your specification to find all `GenericParams` that define a search space.

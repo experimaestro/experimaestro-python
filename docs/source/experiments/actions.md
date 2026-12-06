@@ -83,17 +83,22 @@ class MyTask(Task):
 
 ### CLI
 
+An action is identified by its ID, the identifier (hash) of its configuration,
+shown by `actions list` with its description and class:
+
 ```bash
-# List actions for an experiment
+# List the actions of an experiment (ID, description, class)
 experimaestro experiments actions list my-experiment
 
-# Run an action interactively
-experimaestro experiments actions run my-experiment ExportToHub
+# Run an action, chosen from a list
+experimaestro experiments actions run my-experiment
 
-# Pre-fill answers to skip prompts
-experimaestro experiments actions run my-experiment ExportToHub \
+# Run an action given by its ID, pre-filling answers to skip prompts
+experimaestro experiments actions run my-experiment ACTION_ID \
     --set target="HF Hub" --set name="my-model" --set private=true
 ```
+
+Without an experiment ID, both commands first ask for the experiment.
 
 ### TUI and web UI
 

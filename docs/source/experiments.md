@@ -9,7 +9,7 @@ serves the monitoring interfaces.
 
 |  | {py:class}`~experimaestro.experiment` context manager | `experimaestro run` |
 |---|---|---|
-| Parameters | Written in Python | A `YAML` file (or a [plan](experiments/plans.md), alpha) |
+| Parameters | Written in Python | A [plan](experiments/plans.md) in a Python file, or a `YAML` file (one configuration) |
 | Workspace | Given explicitly | Selected from the [settings](settings.md) |
 | Best for | Notebooks, one-off scripts, tests | Projects, reproducible runs, parameter sweeps |
 
@@ -33,35 +33,25 @@ with experiment("/path/to/workspace", "my-experiment", python_path=["src"]) as x
     ...
 ```
 
-With `experimaestro run`, the experiment is a `run(helper, cfg)` function and
-its parameters are given by a YAML file, which can also declare a
-[grid search](experiments/grid_search.md#grid-search-in-yaml-files) over
-some of them:
+With `experimaestro run`, the experiment is a function receiving its
+parameters. The runs to compare (a grid of learning rates, ablations, several
+seeds) are declared by a [plan](experiments/plans.md) in a Python file, and a
+YAML file gives a single configuration:
 
 ```sh
-# Runs the experiment described by params.yaml (see the tutorial)
-experimaestro run params.yaml
+# The experiment of myproject/xps/penalties.py: all its runs, or one of them
+experimaestro run myproject/xps/penalties.py
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05
 
-# Overrides a value from the command line
-experimaestro run -c learning_rate=0.01 params.yaml
+# One configuration, given by a YAML file (see the tutorial)
+experimaestro run params.yaml
+experimaestro run -c learning_rate=0.01 params.yaml   # overriding a value
 ```
 
 This is the recommended form for anything you intend to re-run — see
-[The CLI experiment runner](experiments/cli-runner.md).
-
-:::{note} Plans (alpha)
-[Plans](experiments/plans.md) declare the runs of an experiment in
-a Python file (a grid of learning rates, ablations, several seeds) and will
-eventually replace grid search in YAML files; the YAML file then gives a
-single configuration:
-
-```sh
-experimaestro run myproject/xps/penalties.py                        # all the runs
-experimaestro run myproject/xps/penalties.py --patch penalty=0.05   # one of them
-```
-
-They are in alpha: try them, but expect their API to change.
-:::
+[Plans](experiments/plans.md) and [The CLI experiment runner](experiments/cli-runner.md).
+Plans are in alpha: their API may still change, but changes will keep backward compatibility as much as possible, or come with upgrade tools. YAML files can also still declare a
+[grid search](experiments/grid_search.md).
 
 ## Good practices
 

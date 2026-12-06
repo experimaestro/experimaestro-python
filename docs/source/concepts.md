@@ -57,11 +57,12 @@ Specification
   class (`ExperimentSpecification`) whose fields are read from a YAML file.
   See [The CLI experiment runner](experiments/cli-runner.md).
 
-Grid search, plan
-: Two ways to declare that an experiment runs several specifications: a
-  **grid search** gives lists of values in the YAML file; a **plan** (alpha)
-  combines *patches* (what each run changes) in Python. See
-  [Grid search](experiments/grid_search.md) and [Plans](experiments/plans.md).
+Plan, patch
+: A **plan** declares the runs of an experiment (the specifications it runs)
+  by combining **patches**, what each run changes, in Python. It is the
+  recommended way to write sweeps (alpha). The older **grid search** gives
+  lists of values in the YAML file. See [Plans](experiments/plans.md) and
+  [Grid search in YAML files](experiments/grid_search.md).
 
 Job
 : A submitted task, run in its own folder,

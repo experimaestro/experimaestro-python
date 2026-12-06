@@ -113,17 +113,18 @@ with experiment(workdir, "grid-search") as xp:
 ```
 
 With the [CLI runner](cli-runner.md), such loops can be declared instead
-([Grid search](grid_search.md)): the tags are then the values that
-differ between the runs.
+with a [plan](plans.md): the tags are then the values that differ between the
+runs.
 
 ### Analyze in a notebook
 
 ```python
-from experimaestro import load_xp_info
+from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
 import pandas as pd
 
-info = load_xp_info(workdir / "experiments" / "grid-search" / "20260319_120000")
-tags_map = ...  # from provider.get_tags_map()
+provider = WorkspaceStateProvider(workdir)
+info = provider.load_xp_info("grid-search")  # the latest run
+tags_map = provider.get_tags_map("grid-search")
 
 rows = []
 for job_id, config in info.jobs.items():
