@@ -115,6 +115,7 @@ def test_plan_is_recorded(run, tmp_path):
     assert data["patches"][2]["tags"] == {"dim": 64}
 
 
+@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
 def test_yaml_study(run):
     yaml_file = str(FIXTURES / "study.yaml")
     result = run(yaml_file, "--list-patches")
@@ -135,3 +136,49 @@ def test_list_patches_needs_a_plan(run, tmp_path):
     result = run(str(tmp_path / "plain.yaml"), "--list-patches")
     assert result.exit_code != 0
     assert "need a plan" in result.output
+
+
+def test_yaml_grid_search_is_deprecated(run):
+    with pytest.warns(FutureWarning, match="grid search in YAML files"):
+        result = run(str(FIXTURES / "study.yaml"), "--list-patches")
+    assert result.exit_code == 0, result.output
+
+
+def test_export_a_patch_as_a_yaml_file(run, tmp_path):
+    result = run("plans_fixture:training", "--patch", "layers=4,lr=0.001", "--show")
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[:3] == [
+        "# Patch layers=4,lr=0.001 of plans_fixture:training",
+        "experiment: plans_fixture:training",
+        "id: plans_fixture.training.layers_4_lr_0.001",
+    ]
+    assert "model:\n  layers: 4\n  dim: 32\nlr: 0.001" in result.output
+
+    best = tmp_path / "best.yaml"
+    best.write_text(result.output)
+    result = run(str(best))
+    assert result.exit_code == 0, result.output
+    assert "RUN default layers=4 lr=0.001 decay=0.0 seed=12" in result.output
+    assert result.output.count("RUN ") == 1
+    assert "plans_fixture.training.layers_4_lr_0.001" in result.output
+
+
+def test_yaml_experiment(run, tmp_path):
+    # A run(helper, spec) function, and -c
+    config = tmp_path / "plain.yaml"
+    config.write_text("experiment: plans_fixture:run\nid: plain\nlr: 0.5\n")
+    result = run(str(config), "-c", "seed=7")
+    assert result.exit_code == 0, result.output
+    assert "PLAIN lr=0.5 seed=7" in result.output
+
+    # A single configuration: no grid search
+    config.write_text("experiment: plans_fixture:training\nmodel:\n  layers: [2, 4]\n")
+    result = run(str(config))
+    assert result.exit_code != 0
+    assert "gives a single configuration" in result.output
+
+    config.write_text("experiment: plans_fixture:nothing\n")
+    result = run(str(config))
+    assert result.exit_code != 0
+    assert "plans_fixture has no 'nothing'" in result.output

@@ -23,6 +23,7 @@ from experimaestro.experiments.cli import (
 from .definition import ExperimentDef, is_study, study_class
 from .paths import (
     InvalidValue,
+    default_instance,
     UnknownField,
     convert,
     get_value,
@@ -95,16 +96,19 @@ def module_definitions(module: Any) -> dict[str, ExperimentDef]:
     return result
 
 
-def load_definitions(target: PlanTarget):
-    """Imports the plan module, and gives the definition to run"""
+def _import_module(name: str):
+    """Imports a plan module (the current directory is in the Python path)"""
     if "" not in sys.path and str(Path.cwd()) not in sys.path:
         sys.path.insert(0, str(Path.cwd()))
     try:
-        module = importlib.import_module(target.module)
+        return importlib.import_module(name)
     except ModuleNotFoundError as e:
-        raise click.ClickException(
-            f"{target.module} is neither a YAML file nor a module: {e}"
-        )
+        raise click.ClickException(f"{name} is neither a YAML file nor a module: {e}")
+
+
+def load_definitions(target: PlanTarget):
+    """Imports the plan module, and gives the definition to run"""
+    module = _import_module(target.module)
     definitions = module_definitions(module)
 
     if target.names is None:
@@ -131,6 +135,7 @@ def load_definitions(target: PlanTarget):
     return LoadedExperiment(
         definition=definition,
         from_yaml=False,
+        reference=f"{target.module}:{name}",
         python_path=[p.resolve() for p in definition.pythonpath],
         module=module,
     )
@@ -260,6 +265,43 @@ def format_show(resolved: ResolvedPlan) -> str:
     return "\n".join(out)
 
 
+#: Fields of the YAML files that are not given to the experiment
+_LOADER_FIELDS = ("file", "module", "parent", "imports", "grid_search")
+
+
+def format_yaml_file(reference: str, patch: ResolvedPatch) -> str:
+    """A YAML file running this patch alone (``experiment: module:name``)"""
+    import yaml
+
+    from experimaestro.experiments.specification import ExperimentSpecification
+
+    defaults = _jsonable(default_instance(type(patch.spec)))
+    # The metadata fields are only written when they are not the default
+    # (null is also not a valid value of some of them in a YAML file)
+    metadata = (
+        {f.name for f in attr.fields(cast(Any, ExperimentSpecification))}
+        if isinstance(patch.spec, ExperimentSpecification)
+        else set()
+    )
+    values = {
+        key: value
+        for key, value in _jsonable(patch.spec).items()
+        if key not in _LOADER_FIELDS
+        and not ((key in metadata or value is None) and value == defaults[key])
+    }
+    if values.get("id") and patch.id != "default":
+        # Another experiment: a run of the same one would become its latest run
+        suffix = re.sub(r"[^\w.-]+", "_", patch.id)
+        values["id"] = f"{values['id']}.{suffix}"
+    return "\n".join(
+        [
+            f"# Patch {patch.id} of {reference}",
+            yaml.safe_dump({"experiment": reference}, sort_keys=False).rstrip(),
+            yaml.safe_dump(values, sort_keys=False).rstrip(),
+        ]
+    )
+
+
 def plan_record(
     definition: ExperimentDef, resolved: ResolvedPlan, argv: list[str]
 ) -> dict:
@@ -329,7 +371,10 @@ def prepare_definition(loaded, options: PlanOptions):
         print(format_patches(resolved))  # noqa: T201
         sys.exit(0)
     if options.show:
-        print(format_show(resolved))  # noqa: T201
+        if len(resolved) == 1 and loaded.reference is not None:
+            print(format_yaml_file(loaded.reference, resolved.patches[0]))  # noqa: T201
+        else:
+            print(format_show(resolved))  # noqa: T201
         sys.exit(0)
 
     record = plan_record(definition, resolved, options.argv)
@@ -400,8 +445,8 @@ def yaml_definition(study: type, configuration: dict) -> ExperimentDef:
     """The definition of a YAML file whose experiment is a study
 
     Field values (and imports) give a patch ``base``, the grid search (the
-    ``grid_search:`` block and ``GridSearch[T]`` values) a plan ``axes``,
-    and the plan is ``base >> axes``.
+    ``grid_search:`` block and ``GridSearch[T]`` values, deprecated) a plan
+    ``axes``, and the plan is ``base >> axes``.
     """
     from experimaestro.experiments.grid import (
         GenericParams,
@@ -434,6 +479,11 @@ def yaml_definition(study: type, configuration: dict) -> ExperimentDef:
                 else GenericParams.from_any(value)
             )
             axes[path] = gp.as_list()
+
+    if config_dicts or any(len(values) > 1 for values in axes.values()):
+        from experimaestro.experiments.grid import warn_grid_deprecated
+
+        warn_grid_deprecated("the grid search of a YAML file", stacklevel=2)
 
     base_spec = copy.deepcopy(spec)
     for path, values in axes.items():
@@ -482,3 +532,54 @@ def yaml_definition(study: type, configuration: dict) -> ExperimentDef:
     return ExperimentDef(
         experiment=study, plan=plan, id=getattr(spec, "id", None) or None
     )
+
+
+def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
+    """The definition of a YAML file with an ``experiment: module:name`` key
+
+    The file gives a single configuration: its values make the only patch of
+    the plan. ``name`` is a definition (its plan is replaced, its metadata
+    kept), a :class:`Study` or a ``run(helper, spec)`` function.
+    """
+    from experimaestro.experiments.grid import discover_grid_params, finalize_config
+    from experimaestro.utils.config import validate_attrs
+
+    module_name, _, name = reference.partition(":")
+    if not _MODULE_RE.match(module_name) or not name:
+        raise click.ClickException(
+            f"experiment: {reference!r} is not of the form module:name"
+        )
+    module = _import_module(module_name)
+    if not hasattr(module, name):
+        raise click.ClickException(f"experiment: {module_name} has no {name!r}")
+    value = getattr(module, name)
+    try:
+        if isinstance(value, ExperimentDef):
+            definition = module_definitions(module)[name]
+        else:
+            definition = ExperimentDef(experiment=value, id=f"{module_name}.{name}")
+        definition = _import_experiment(definition)
+        cls = definition._spec_class()
+    except TypeError as e:
+        raise click.ClickException(f"experiment: {reference}: {e}")
+
+    try:
+        spec: Any = validate_attrs(cls, configuration)
+    except Exception as e:
+        raise click.ClickException(f"Error in the experiment specification:\n\n{e}")
+    if discover_grid_params(spec) or getattr(spec, "grid_search", None):
+        raise click.ClickException(
+            "a YAML file with experiment: gives a single configuration:"
+            f" write the grid search in the plan ({reference})"
+        )
+    finalize_config(spec)
+    names = {f.name for f in attr.fields(cls)}
+    patch: Patch = Patch(
+        cls,
+        [
+            Assignment((key,), getattr(spec, key))
+            for key in configuration
+            if key in names
+        ],
+    )
+    return definition.replace(plan=patch)

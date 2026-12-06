@@ -193,6 +193,8 @@ class LoadedExperiment:
     definition: Any = None
     #: True if the definition comes from a YAML file
     from_yaml: bool = True
+    #: The definition as ``module:name`` (to export a patch as a YAML file)
+    reference: str | None = None
     python_path: list[Path] = attr.Factory(list)
     module: Any = None
     xp_file: Path | None = None
@@ -224,8 +226,32 @@ def load_yaml_experiment(  # noqa: C901
     if extra_conf:
         deep_merge(configuration, from_dotlist(extra_conf))
 
-    # --- Get the XP file
+    # --- A single configuration of an experiment (experiment: module:name)
     python_path = list(conf_loader.python_path)
+    reference = configuration.get("experiment")
+    if isinstance(reference, str) and ":" in reference:
+        if module_name or xp_file or "module" in configuration:
+            raise click.UsageError(
+                "experiment: cannot be used with module: or --module-name/--file"
+            )
+        if show:
+            print(json.dumps(configuration))  # noqa: T201
+            sys.exit(0)
+        del configuration["experiment"]
+        configuration.pop("file", None)
+        for path in python_path:
+            sys.path.append(str(path))
+        run_pre_experiment(configuration.get("pre_experiment", None))
+
+        from experimaestro.experiments.plan.runner import yaml_experiment
+
+        return LoadedExperiment(
+            definition=yaml_experiment(reference, configuration),
+            python_path=python_path,
+            reference=reference,
+        )
+
+    # --- Get the XP file
     if module_name is None:
         module_name = configuration.get("module", None)
 
@@ -356,7 +382,7 @@ def load_yaml_experiment(  # noqa: C901
 @click.option(
     "--show",
     is_flag=True,
-    help="Print the merged experiment specification (with a plan: the shared fields and the patches) and exit",
+    help="Print the merged experiment specification and exit (with a plan: the shared fields and the patches; with one patch, a YAML file running it)",
 )
 @click.option(
     "--watcher",

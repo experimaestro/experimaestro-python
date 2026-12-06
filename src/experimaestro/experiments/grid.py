@@ -11,9 +11,23 @@ from pydantic import BeforeValidator
 from itertools import product
 import logging
 import copy
+import warnings
 import attr
 
 logger = logging.getLogger(__name__)
+
+GRID_DEPRECATION = (
+    "grid search in YAML files (GridSearch[T] values, grid_search:,"
+    " config_dicts, generate_grid) is deprecated and will be removed:"
+    " write the runs as a plan (grid(...), variants(...)); a YAML file"
+    " gives a single configuration"
+)
+
+
+def warn_grid_deprecated(what: str, stacklevel: int = 3):
+    """Warns that a grid search feature is used (FutureWarning: shown to users)"""
+    warnings.warn(f"{what}: {GRID_DEPRECATION}", FutureWarning, stacklevel=stacklevel)
+
 
 T = TypeVar("T")
 
@@ -158,6 +172,10 @@ GridSearch = Annotated[
 ]
 """
 Type alias for configuration fields supporting inline grid search.
+
+.. deprecated::
+    Write the runs as a plan (``grid(p.field, [...])``): see the grid search
+    documentation.
 """
 
 
@@ -372,7 +390,11 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
      specs: List of all specifications
      tags: a list of dicts with the same length as specs, where each dict
            contains the parameter values that were set for that specification.
+
+    .. deprecated::
+        Write the runs as a plan (``grid(...)``, ``variants(...)``).
     """
+    warn_grid_deprecated("generate_grid()")
     # 1. Discover inline grid parameters
     grid_params = discover_grid_params(spec)
 

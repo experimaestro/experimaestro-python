@@ -173,6 +173,7 @@ def test_configspec_in_specification():
     assert spec.model.activation is Activation.GELU
 
 
+@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
 def test_configspec_grid_search():
     class GridModelSpec(ConfigSpec[Model]):
         hidden_dim: GridSearch[int] = 4
@@ -258,6 +259,7 @@ def test_configspec_direct():
     )
 
 
+@pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
 def test_configspec_spec_field():
     @specification
     class Spec(ExperimentSpecification):
@@ -276,6 +278,12 @@ def test_configspec_spec_field():
     spec = Spec(id="xp")
     assert (spec.model.hidden_dim, spec.model.layers) == (8, [1])
     assert spec.model.layers is not Spec(id="xp").model.layers
+
+    with pytest.warns(FutureWarning, match="grid option of ConfigSpec"):
+
+        @specification
+        class Grid(ExperimentSpecification):
+            model: ConfigSpec[Model] = spec_field(grid=["lr"])
 
     spec = validate_attrs(Spec, {"id": "xp", "model": {"lr": [0.1, 0.2]}})
     specs, _ = generate_grid(spec)
