@@ -144,7 +144,7 @@ def test_validate_attrs_with_grid_search_annotation():
 
     @specification()
     class CustomConfig(ExperimentSpecification):
-        grid_search: dict[str, GridSearch[Any]] = attr.field(factory=dict)
+        grid_search: dict[str, GridSearch[Any]] | None = attr.field(factory=dict)
         lr: float | None = 0.01
         batch_size: int | None = 32
 
