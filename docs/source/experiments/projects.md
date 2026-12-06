@@ -322,40 +322,27 @@ it: `git push --recurse-submodules=check` refuses to push otherwise.
 Check the following before publishing the project (making the repository public,
 tagging the version used in a paper, uploading to PyPI).
 
-1. **The clones hold nothing that is not pushed.** In each of them, both
-   commands print nothing:
+1. **Others can get what is pinned.** Commit and push the project, then check it
+   with [uv-release-manager](https://github.com/experimaestro/uv-release-manager)
+   (1.1 or later):
 
    ```sh
-   git status --short
-   git log --oneline HEAD --not --remotes
+   uvx uv-release-manager check --allow-git
    ```
 
-2. **No local path is left.** The only line printed must be the project itself
-   (`"."`):
+   It fails if a pinned commit is on no branch or tag of its remote (it was not
+   pushed, or its branch was deleted or rewritten, e.g. by a squashed pull
+   request: pin a commit of the main branch or a release tag instead), if a local
+   path is left, if `uv.lock` is outdated, or if the project itself has
+   uncommitted or unpushed changes. It warns about unreleased commits, `branch`
+   sources, and changes not pushed in the clones of the libraries.
 
-   ```sh
-   grep -E 'source = \{ (editable|directory|path|virtual)' uv.lock
-   ```
+   A project with submodules fails this check, since they are local paths: check
+   that their commits are pushed with `git push --recurse-submodules=check`.
 
-   (or the submodules, if you use them)
+2. **Your readers can access the repositories** of the pinned libraries.
 
-3. **Each pinned commit is on a branch or tag of the remote.** For each commit
-   given by `grep 'source = { git' uv.lock` (after the `#`), in a clone of the
-   library:
-
-   ```sh
-   git fetch --prune origin
-   git branch -r --contains COMMIT
-   ```
-
-   An error, or no branch, means that the commit was not pushed, or that its
-   branch was deleted or rewritten (e.g. a squashed pull request): pin a commit
-   of the main branch, or a release tag, instead. The repository must also be one
-   that your readers can access.
-
-4. **The lock file is up to date**: `uv lock --check`.
-
-5. **It installs from scratch.** From a fresh clone of the *pushed* project:
+3. **It installs from scratch.** From a fresh clone of the *pushed* project:
 
    ```sh
    git clone https://github.com/myorg/myproject /tmp/myproject
@@ -383,16 +370,12 @@ pin by the version, when:
 Once released, require the version that contains the commit (`mylibrary>=0.4`),
 remove the source, and run `uv lock`.
 
-[uv-release-manager](https://github.com/experimaestro/uv-release-manager) helps
-with this case:
+uv-release-manager helps with this case, without `--allow-git`:
 
 ```sh
 uvx uv-release-manager check    # is everything pinned to a released version?
 uvx uv-release-manager update   # move the pins to releases containing them
 ```
-
-`check` fails on any commit that is not a version published on PyPI, which is
-more than needed for a project that keeps its pins.
 
 ## Building a domain-specific library
 
