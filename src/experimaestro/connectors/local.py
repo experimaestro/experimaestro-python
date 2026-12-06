@@ -41,7 +41,7 @@ class PsutilProcess(Process):
         )
         return code
 
-    async def aio_wait(self) -> int:
+    async def aio_wait(self) -> int | None:
         """Asynchronously wait for process to finish (true async on Linux/macOS)"""
         logger.debug(
             "Async waiting (psutil) for process with PID %s", self._process.pid
@@ -72,6 +72,8 @@ class PsutilProcess(Process):
 class LocalProcess(Process):
     def __init__(self, process: subprocess.Popen):
         self._process = process
+        #: Whether the process was waited for (its exit code may be unknown)
+        self._exited = False
 
     def __repr__(self):
         return f"Process({self._process.pid})"
@@ -86,14 +88,22 @@ class LocalProcess(Process):
         )
         return code
 
-    async def aio_wait(self) -> int:
+    async def aio_wait(self) -> int | None:
         """Asynchronously wait for process to finish (true async on Linux/macOS)"""
         logger.debug(
             "Async waiting (python) for process with PID %s", self._process.pid
         )
-        code = await aio_wait_pid(self._process.pid)
-        # Update the Popen returncode
-        self._process.returncode = code
+        code = self._process.returncode
+        if code is None:
+            code = await aio_wait_pid(self._process.pid)
+            if code is not None:
+                # Update the Popen returncode
+                self._process.returncode = code
+            else:
+                # Reaped elsewhere: the code is known if it was through Popen
+                # (no call to poll(), which would then report a success)
+                code = self._process.returncode
+        self._exited = True
         logger.debug(
             "Finished async wait (python) for process with PID %s: %s",
             self._process.pid,
@@ -102,6 +112,9 @@ class LocalProcess(Process):
         return code
 
     async def aio_state(self, timeout: float | None = None) -> ProcessState:
+        if self._exited and self._process.returncode is None:
+            return ProcessState.FINISHED
+
         code = self._process.poll()
         if code is None:
             return ProcessState.RUNNING

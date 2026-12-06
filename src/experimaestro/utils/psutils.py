@@ -23,7 +23,7 @@ import psutil
 logger = logging.getLogger("xpm.psutils")
 
 
-async def _aio_wait_pidfd(pid: int) -> int:
+async def _aio_wait_pidfd(pid: int) -> int | None:
     """Wait for process using pidfd (Linux 5.3+, true async)"""
     loop = asyncio.get_event_loop()
     pidfd = os.pidfd_open(pid)
@@ -37,13 +37,20 @@ async def _aio_wait_pidfd(pid: int) -> int:
         finally:
             loop.remove_reader(pidfd)
 
-        _, status = os.waitpid(pid, os.WNOHANG)
+        try:
+            reaped, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            # Not our child (e.g. a re-attached job) or already reaped: the
+            # process ended, but its exit code cannot be known
+            return None
+        if reaped == 0:
+            return None
         return os.waitstatus_to_exitcode(status)
     finally:
         os.close(pidfd)
 
 
-async def _aio_wait_kqueue(pid: int) -> int:
+async def _aio_wait_kqueue(pid: int) -> int | None:
     """Wait for process using kqueue (macOS/BSD, true async)"""
     loop = asyncio.get_event_loop()
     kq = select.kqueue()
@@ -86,12 +93,12 @@ async def _aio_wait_kqueue(pid: int) -> int:
                 exit_code,
             )
             return exit_code
-        return -1
+        return None
     finally:
         kq.close()
 
 
-async def _aio_wait_polling(pid: int) -> int:
+async def _aio_wait_polling(pid: int) -> int | None:
     """Fallback: wait for process using polling"""
     poll_interval = 0.01
 
@@ -108,7 +115,7 @@ async def _aio_wait_polling(pid: int) -> int:
         # Reap the (possibly zombie) child and return its exit code.
         return proc.wait(timeout=1)
     except (psutil.NoSuchProcess, psutil.TimeoutExpired):
-        return -1
+        return None
 
 
 def _has_pidfd() -> bool:
@@ -121,7 +128,7 @@ def _has_kqueue() -> bool:
     return sys.platform == "darwin" and hasattr(select, "kqueue")
 
 
-async def aio_wait_pid(pid: int) -> int:
+async def aio_wait_pid(pid: int) -> int | None:
     """Cross-platform async wait for process exit (true async when available)
 
     Uses pidfd on Linux 5.3+, kqueue on macOS/BSD, falls back to polling.
@@ -130,7 +137,8 @@ async def aio_wait_pid(pid: int) -> int:
         pid: Process ID to wait for
 
     Returns:
-        Exit code of the process
+        Exit code of the process, or None if it cannot be known (e.g. on Linux,
+        when the process is not a child of this one)
     """
     if _has_pidfd():
         try:

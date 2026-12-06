@@ -180,8 +180,9 @@ class Process:
         """Wait until the process finishes and returns the error code"""
         raise NotImplementedError(f"Not implemented: {self.__class__}.wait")
 
-    async def aio_wait(self) -> int:
-        """Asynchronously wait until the process finishes and returns the error code.
+    async def aio_wait(self) -> int | None:
+        """Asynchronously wait until the process finishes and returns the error code
+        (None if it cannot be known).
 
         Subclasses should override this with a truly async implementation.
         Default implementation uses asyncThreadcheck to run wait() in a thread.

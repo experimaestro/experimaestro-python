@@ -1336,11 +1336,15 @@ class Scheduler(StateProvider, threading.Thread):
         else:
             # Finalize status: load from disk (carbon info), write if different
             # Preserve current scheduler_state since it was already set by aio_submit_inner
-            # (load_from_disk would otherwise overwrite it with stale disk state)
+            # (load_from_disk would otherwise overwrite it with stale disk state).
+            # Same for the exit code, which only the scheduler knows
             current_scheduler_state = job.scheduler_state
+            exit_code = job.exit_code
 
             def preserve_state_callback(j: Job):
                 j.set_scheduler_state(current_scheduler_state)
+                if exit_code is not None:
+                    j.exit_code = exit_code
 
             await job.finalize_status(callback=preserve_state_callback)
 
@@ -1557,6 +1561,9 @@ class Scheduler(StateProvider, threading.Thread):
                             :18
                         ]
 
+                    # Forget the exit code of the previous run
+                    job.exit_code = None
+
                     # Write metadata with submit and start time (after directory creation)
                     job.status_path.parent.mkdir(parents=True, exist_ok=True)
                     atomic_write_json(job.status_path, job.state_dict())
@@ -1659,8 +1666,11 @@ class Scheduler(StateProvider, threading.Thread):
         # Locks are released here after job completes
 
         # Finalize status: load from disk (carbon info), set state, increment retry_count
+        exit_code = job.exit_code
+
         def finalize_callback(j: Job):
             j.set_scheduler_state(state)
+            j.exit_code = exit_code
             # Only a timeout counts as a retry (it is the only failure that
             # restarts the job)
             if (
