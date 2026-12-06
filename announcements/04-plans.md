@@ -44,7 +44,7 @@ One experiment per file, with its plan:
 
 ```python
 # myproject/xps/sweep.py
-from experimaestro.experiments.plan import ExperimentDef, grid, named, patch
+from experimaestro.experiments.plan import ExperimentDefinition, grid, named, patch
 
 from myproject.experiment import Training, p, run
 
@@ -55,7 +55,7 @@ def base(s: Training):  # the values shared by all the runs
 
 
 sweep = grid({p.lr: [1e-3, 1e-4], p.dropout: [0.1, 0.3]})
-xp = ExperimentDef(
+xp = ExperimentDefinition(
     experiment=run,
     plan=base >> sweep + named("no-dropout", {p.dropout: 0.0}),
 )
@@ -110,7 +110,7 @@ $ experimaestro run myproject/xps/sweep.py --show                # shared values
   with `p.model.hidden_dim`, and `to_config()` builds `Model.C(...)`.
 - `python_path` (2.8) adds folders to the import path of the task processes:
   `experiment(..., python_path=["src"])`, or `pythonpath` in a YAML file or an
-  `ExperimentDef`.
+  `ExperimentDefinition`.
 
 ## Status: new in 3.0, alpha
 

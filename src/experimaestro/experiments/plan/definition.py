@@ -113,7 +113,7 @@ def _caller_module() -> str | None:
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class ExperimentDef:
+class ExperimentDefinition:
     """What ``experimaestro run`` runs: an experiment and a plan
 
     A frozen value: ``d.replace(plan=..., id=...)`` derives
@@ -127,8 +127,7 @@ class ExperimentDef:
 
     #: A ``run(helper, spec: S)`` function (called once, with one
     #: specification) or ``run(helper, plan: Plan[S])`` (called once, with the
-    #: resolved plan); ``"module:name"`` imports it when running, after
-    #: ``pre_experiment``
+    #: resolved plan); ``"module:name"`` imports it when running
     experiment: "Callable | ExperimentHelper | str"
     #: The plan expression (default: the empty patch, the specification's defaults alone)
     plan: Any = dataclasses.field(default_factory=lambda: Patch(None))
@@ -143,7 +142,6 @@ class ExperimentDef:
     #: The experiment's tags (YAML ``tags:``)
     tags: tuple[str, ...] = ()
     pythonpath: tuple[Path, ...] = ()
-    pre_experiment: str | None = None
     #: The module where the definition was created (not an import of it)
     origin: str | None = dataclasses.field(
         default=None, init=False, compare=False, repr=False
@@ -171,7 +169,7 @@ class ExperimentDef:
                 f" takes {cls.__qualname__}"
             )
 
-    def replace(self, **changes: Any) -> "ExperimentDef":
+    def replace(self, **changes: Any) -> "ExperimentDefinition":
         """Another definition, with some fields changed
 
         Same keywords as the constructor; ``dataclasses.replace`` semantics
@@ -219,7 +217,6 @@ class ExperimentDef:
             "paper": self.paper,
             "tags": list(self.tags) or None,
             "pythonpath": [str(p) for p in self.pythonpath] or None,
-            "pre_experiment": self.pre_experiment,
         }
         return [
             Assignment((name,), value)

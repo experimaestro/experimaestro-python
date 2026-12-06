@@ -114,13 +114,13 @@ def test_expression_with_variable_names(run, tmp_path):
     # plans they hold
     module = tmp_path / "named_plans_fixture.py"
     module.write_text(
-        "from experimaestro.experiments.plan import ExperimentDef, grid, named\n"
+        "from experimaestro.experiments.plan import ExperimentDefinition, grid, named\n"
         "import named_plans_other as other\n"
         "from plans_fixture import base, p, train\n\n"
         "layers = grid(p.model.layers, [2, 4])\n"
         "checks = named('small', {p.model.dim: 8}) + {p.decay: 0.5}\n"
-        "xp = ExperimentDef(experiment=train, plan=base >> layers + checks)\n"
-        "more = ExperimentDef(\n"
+        "xp = ExperimentDefinition(experiment=train, plan=base >> layers + checks)\n"
+        "more = ExperimentDefinition(\n"
         "    experiment=train,\n"
         "    plan=(xp.plan >> grid(p.seed, [1, 2])) + other.ablation.plan,\n"
         ")\n"
@@ -158,10 +158,10 @@ LIBRARY = (
     "seeds = grid(p.seed, [1, 2])\n"
 )
 EXPERIMENT = (
-    "from experimaestro.experiments.plan import ExperimentDef\n"
+    "from experimaestro.experiments.plan import ExperimentDefinition\n"
     "import fake_library\n"
     "from plans_fixture import p, train\n\n"
-    "xp = ExperimentDef(experiment=train, plan=fake_library.seeds + {p.decay: 1})\n"
+    "xp = ExperimentDefinition(experiment=train, plan=fake_library.seeds + {p.decay: 1})\n"
 )
 
 
@@ -481,9 +481,9 @@ def test_python_file_in_a_package(run, tmp_path):
         (FIXTURES / "proj" / "experiment.py").read_text()
     )
     (package / "xps" / "lr.py").write_text(
-        "from experimaestro.experiments.plan import ExperimentDef, grid\n"
+        "from experimaestro.experiments.plan import ExperimentDefinition, grid\n"
         "from ..experiment import p, run\n\n"
-        "xp = ExperimentDef(experiment=run, plan=grid(p.lr, [0.5, 0.25]))\n"
+        "xp = ExperimentDefinition(experiment=run, plan=grid(p.lr, [0.5, 0.25]))\n"
     )
     assert file_module_name(package / "xps" / "lr.py") == (
         "pkgxp.xps.lr",

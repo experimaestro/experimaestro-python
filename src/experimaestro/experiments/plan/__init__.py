@@ -7,7 +7,7 @@ See the documentation (Experiments > Patches and plans).
 """
 
 from .builders import arange, geometric, geomspace, grid, linspace
-from .definition import ExperimentDef
+from .definition import ExperimentDefinition
 from .patch import Recorder, named, nested, patch
 from .paths import (
     FieldPath,
@@ -23,7 +23,7 @@ from .resolve import PlanError, ResolvedPatch, resolve
 from .scope import Plan, Scope, SpecView, VaryingField
 
 __all__ = [
-    "ExperimentDef",
+    "ExperimentDefinition",
     "FieldPath",
     "Group",
     "InvalidValue",

@@ -6,7 +6,7 @@ import pytest
 
 from experimaestro.experiments import ExperimentSpecification, specification
 from experimaestro.experiments.plan import (
-    ExperimentDef,
+    ExperimentDefinition,
     InvalidValue,
     Patch,
     Plan,
@@ -435,15 +435,15 @@ def run_plain(helper, spec: Spec):
 
 
 def test_definition():
-    d = ExperimentDef(id="xp", experiment=run_plan, plan=grid(p.seed, [1, 2]))
+    d = ExperimentDefinition(id="xp", experiment=run_plan, plan=grid(p.seed, [1, 2]))
     resolved = d.resolve()
     assert [x.spec.id for x in resolved.patches] == ["xp", "xp"]
-    assert ExperimentDef(experiment=run_plan).resolve().spec.id == "test"
-    assert ExperimentDef(experiment=run_plain).spec_class is Spec
-    assert len(ExperimentDef(experiment=run_plain).resolve()) == 1
+    assert ExperimentDefinition(experiment=run_plan).resolve().spec.id == "test"
+    assert ExperimentDefinition(experiment=run_plain).spec_class is Spec
+    assert len(ExperimentDefinition(experiment=run_plain).resolve()) == 1
 
     with pytest.raises(TypeError):
-        ExperimentDef(
+        ExperimentDefinition(
             experiment=run_plan,
             plan=grid(fields(Pair).shared, [1]),
         )
@@ -458,8 +458,8 @@ def test_required_fields():
         pass
 
     with pytest.raises(PlanError, match="value is required"):
-        ExperimentDef(experiment=run_required).resolve()
-    resolved = ExperimentDef(
+        ExperimentDefinition(experiment=run_required).resolve()
+    resolved = ExperimentDefinition(
         experiment=run_required, plan={fields(Required).value: 1}
     ).resolve()
     assert resolved.spec.value == 1
@@ -540,7 +540,7 @@ def test_extending_a_pending_patch():
 
 
 def test_definition_replace_adds_seeds():
-    one_seed = ExperimentDef(
+    one_seed = ExperimentDefinition(
         id="xp",
         experiment=run_plan,
         plan=patch({p.seed: 12}) >> grid(p.recipe.lr, [0.1, 0.2]),
@@ -610,17 +610,19 @@ def test_experiment_doc():
 
 
 def test_definition_title_from_docstring():
-    d = ExperimentDef(id="xp", experiment=run_penalties)
+    d = ExperimentDefinition(id="xp", experiment=run_penalties)
     assert d.title == "" and d.effective_title == "Compares the penalties"
     spec = d.resolve().spec
     assert spec.title == "Compares the penalties"
     assert spec.description.startswith("The penalties are compared")
-    assert ExperimentDef(experiment=run_documented).resolve().spec.title == (
+    assert ExperimentDefinition(experiment=run_documented).resolve().spec.title == (
         "Runs one configuration"
     )
 
     # Explicit values win, field by field
-    explicit = ExperimentDef(id="xp", experiment=run_penalties, title="Penalties")
+    explicit = ExperimentDefinition(
+        id="xp", experiment=run_penalties, title="Penalties"
+    )
     spec = explicit.resolve().spec
     assert spec.title == "Penalties"
     assert spec.description.startswith("The penalties are compared")
@@ -673,17 +675,17 @@ def test_annotation_dispatch():
         assert experiment_class(fn) is cls, fn
         assert takes_plan(fn) is plan, fn
 
-    d = ExperimentDef(experiment=ExperimentHelper(run_plan))
+    d = ExperimentDefinition(experiment=ExperimentHelper(run_plan))
     assert d.spec_class is Spec and d.takes_plan
-    assert not ExperimentDef(experiment=run_plain).takes_plan
+    assert not ExperimentDefinition(experiment=run_plain).takes_plan
     with pytest.raises(TypeError, match="run\\(helper, plan: Plan\\[S\\]\\)"):
-        ExperimentDef(experiment=untyped)
+        ExperimentDefinition(experiment=untyped)
     # Imported when running
-    assert ExperimentDef(experiment="module:name").spec_class is None
+    assert ExperimentDefinition(experiment="module:name").spec_class is None
 
 
 def test_definitions_know_their_module():
-    d = ExperimentDef(experiment=run_plan)
+    d = ExperimentDefinition(experiment=run_plan)
     assert d.origin == __name__
     assert d.replace(id="other").origin == __name__
 

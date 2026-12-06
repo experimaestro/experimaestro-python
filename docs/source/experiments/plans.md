@@ -34,7 +34,7 @@ code that runs them:
 - the **experiment** is a function: `run(helper, spec: S)` is called with one
   specification, `run(helper, plan: Plan[S])` with the whole plan, which it
   iterates over scope by scope;
-- an **experiment definition** (`ExperimentDef`) binds the experiment and a
+- an **experiment definition** (`ExperimentDefinition`) binds the experiment and a
   plan expression; `experimaestro run` runs it.
 
 Everything is in `experimaestro.experiments.plan`.
@@ -47,7 +47,7 @@ The layout used below (nothing enforces the names):
 myproject/
 ├── experiment.py      # the specification class and the run function(s)
 └── xps/
-    ├── penalties.py   # one experiment: xp = ExperimentDef(...)
+    ├── penalties.py   # one experiment: xp = ExperimentDefinition(...)
     └── penalties_seeds.py
 ```
 
@@ -99,7 +99,7 @@ def run(helper, plan: Plan[Training]):
 
 ```python
 # myproject/xps/penalties.py
-from experimaestro.experiments.plan import ExperimentDef, grid, named, patch
+from experimaestro.experiments.plan import ExperimentDefinition, grid, named, patch
 
 from myproject.experiment import Training, p, run
 
@@ -119,7 +119,7 @@ checks = named("normalized", {p.encoder.normalized: True}) + named(
     "low-lr", {p.lr: 5e-4}
 )
 
-xp = ExperimentDef(
+xp = ExperimentDefinition(
     experiment=run,
     title="Penalties of the sparse encoder",
     plan=base >> penalty_grid + checks,  # 5 runs
@@ -202,11 +202,11 @@ def run(helper, plan: Plan[Training]):
 
 ```python
 # classifier/xps/sizes.py
-from experimaestro.experiments.plan import ExperimentDef, grid, named
+from experimaestro.experiments.plan import ExperimentDefinition, grid, named
 
 from classifier.experiment import p, run
 
-xp = ExperimentDef(
+xp = ExperimentDefinition(
     experiment=run,
     plan=grid(p.model.hidden_dim, [64, 256])
     + named("big", {p.model.hidden_dim: 1024, p.encoder.size: 512}),
@@ -485,7 +485,7 @@ across branches can be built in each branch.
 
 ```python
 @dataclass(frozen=True, kw_only=True)
-class ExperimentDef:
+class ExperimentDefinition:
     experiment: Callable | str  # "module:name" is imported when running
     plan: PlanExpr = patch({})  # the specification's defaults alone
     id: str | None = None  # default: see below
@@ -495,7 +495,6 @@ class ExperimentDef:
     paper: str = ""
     tags: tuple[str, ...] = ()  # the experiment's tags
     pythonpath: tuple[Path, ...] = ()
-    pre_experiment: str | None = None
 ```
 
 `experiment` is a function `run(helper, spec: S)` or `run(helper, plan:
@@ -517,7 +516,7 @@ A Python file is imported as a module: in a package (folders with
 by its path (`myproject/xps/penalties.py` is `myproject.xps.penalties`, so
 that `from myproject.experiment import ...` works when run from the project
 root); otherwise by its file name. The definitions of a module are the
-`ExperimentDef` values it creates, not those it imports: a file can import a
+`ExperimentDefinition` values it creates, not those it imports: a file can import a
 definition to derive its own. The default id of the only definition of a
 module is the module's last name component (`penalties`); with several
 definitions, `<module>.<variable>`. Two definitions with the same id are an
@@ -531,9 +530,15 @@ field. The fields hold the explicit values only (`d.effective_title` and
 `d.effective_description` are the values used), so `d.replace(title=...)`
 keeps the description of the docstring. An experiment given as
 `"module:name"` has its docstring once imported, when running.
-`pre_experiment` runs after the definition's module is imported: give
-`experiment` as `"module:name"` so that the experiment code is imported
-after it.
+
+The `pre_experiment` option of YAML files has no equivalent here: to run code
+before the experiment is imported (e.g. to [mock heavy
+modules](cli-runner.md#pre-experiment-setup)), import it first:
+
+```python
+import myproject.pre_experiment  # noqa: F401  # isort: skip (must come first)
+from myproject.experiment import run
+```
 
 ## Tutorial: from one seed to several
 

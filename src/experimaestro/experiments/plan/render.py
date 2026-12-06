@@ -193,7 +193,7 @@ def render(plan: Any, names: Mapping[int, str] | None = None) -> str:
 
 
 def _labels(values: Mapping[str, Any], prefix: str = "") -> dict[int, str]:
-    from .definition import ExperimentDef
+    from .definition import ExperimentDefinition
     from .patch import Recorder
     from .plan import PlanExpr
 
@@ -203,7 +203,7 @@ def _labels(values: Mapping[str, Any], prefix: str = "") -> dict[int, str]:
             continue
         if isinstance(value, (PlanExpr, Recorder)):
             result.setdefault(id(value), f"{prefix}{name}")
-        elif isinstance(value, ExperimentDef):
+        elif isinstance(value, ExperimentDefinition):
             result.setdefault(id(value.plan), f"{prefix}{name}.plan")
     return result
 

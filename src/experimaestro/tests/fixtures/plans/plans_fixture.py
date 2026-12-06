@@ -7,7 +7,7 @@ from experimaestro.experiments import (
     specification,
 )
 from experimaestro.experiments.plan import (
-    ExperimentDef,
+    ExperimentDefinition,
     Plan,
     fields,
     grid,
@@ -68,20 +68,22 @@ def run(helper, spec: Spec):
     print(f"PLAIN lr={spec.lr} seed={spec.seed} title={spec.title}")  # noqa: T201
 
 
-training = ExperimentDef(
+training = ExperimentDefinition(
     title="A training",
     experiment=train,
     plan=base >> grid(p.model.layers, [2, 4]) * grid(p.lr, [1e-3, 1e-4]),
 )
-ablation = ExperimentDef(
+ablation = ExperimentDefinition(
     id="ablation",
     experiment=train,
     plan=base >> named("reference", {}) + {p.decay: 0.1} + {p.model.dim: 64},
 )
-single = ExperimentDef(experiment=run, plan=base)
-several = ExperimentDef(experiment=run, plan=grid(p.seed, [1, 2]))
-documented = ExperimentDef(id="documented", experiment=train_documented, plan=base)
+single = ExperimentDefinition(experiment=run, plan=base)
+several = ExperimentDefinition(experiment=run, plan=grid(p.seed, [1, 2]))
+documented = ExperimentDefinition(
+    id="documented", experiment=train_documented, plan=base
+)
 retitled = documented.replace(id="retitled", title="Another title")
-wrapped = ExperimentDef(
+wrapped = ExperimentDefinition(
     id="wrapped", experiment=ExperimentHelper(train), plan=grid(p.seed, [1, 2])
 )

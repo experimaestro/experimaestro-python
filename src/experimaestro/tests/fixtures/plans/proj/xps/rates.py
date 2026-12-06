@@ -1,5 +1,5 @@
-from experimaestro.experiments.plan import ExperimentDef, grid
+from experimaestro.experiments.plan import ExperimentDefinition, grid
 
 from proj.experiment import p, run  # type: ignore[import-not-found]
 
-xp = ExperimentDef(experiment=run, plan=grid(p.lr, [0.1, 0.01]))
+xp = ExperimentDefinition(experiment=run, plan=grid(p.lr, [0.1, 0.01]))

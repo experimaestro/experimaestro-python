@@ -16,10 +16,9 @@ import click
 from experimaestro.experiments.cli import (
     ExperimentHelper,
     LoadedExperiment,
-    run_pre_experiment,
 )
 
-from .definition import ExperimentDef
+from .definition import ExperimentDefinition
 from .paths import (
     InvalidValue,
     default_instance,
@@ -88,7 +87,7 @@ def plan_target(argument: str) -> PlanTarget | None:
     return PlanTarget(module, _names(names))
 
 
-def module_definitions(module: Any) -> dict[str, ExperimentDef]:
+def module_definitions(module: Any) -> dict[str, ExperimentDefinition]:
     """The definitions of a module, with their default ids
 
     The definitions imported from another module are ignored. Without an
@@ -98,9 +97,10 @@ def module_definitions(module: Any) -> dict[str, ExperimentDef]:
     found = {
         name: value
         for name, value in vars(module).items()
-        if isinstance(value, ExperimentDef) and value.origin in (None, module.__name__)
+        if isinstance(value, ExperimentDefinition)
+        and value.origin in (None, module.__name__)
     }
-    result: dict[str, ExperimentDef] = {}
+    result: dict[str, ExperimentDefinition] = {}
     ids: dict[str, str] = {}
     for name, value in found.items():
         if value.id is not None:
@@ -185,7 +185,7 @@ def load_definitions(target: PlanTarget):
     definitions = module_definitions(module)
     where = str(target.file) if target.file is not None else module.__name__
     if not definitions:
-        raise click.ClickException(f"{where} defines no ExperimentDef")
+        raise click.ClickException(f"{where} defines no ExperimentDefinition")
 
     names = target.names
     if names is None:
@@ -390,7 +390,7 @@ def format_yaml_file(
 
 
 def plan_expression(
-    definition: ExperimentDef, module: Any, extra: PlanExpr | None = None
+    definition: ExperimentDefinition, module: Any, extra: PlanExpr | None = None
 ) -> str:
     """The expression of the plan of a definition (``-c`` patch included)
 
@@ -405,7 +405,7 @@ def plan_expression(
 
 
 def plan_record(
-    definition: ExperimentDef,
+    definition: ExperimentDefinition,
     resolved: Plan,
     argv: list[str],
     expression: str | None = None,
@@ -441,7 +441,7 @@ def plan_record(
 # --- Running
 
 
-def _import_experiment(definition: ExperimentDef) -> ExperimentDef:
+def _import_experiment(definition: ExperimentDefinition) -> ExperimentDefinition:
     """Imports an experiment given as ``module:name``"""
     experiment = definition.experiment
     if not isinstance(experiment, str):
@@ -453,12 +453,10 @@ def _import_experiment(definition: ExperimentDef) -> ExperimentDef:
 
 def prepare_definition(loaded, options: PlanOptions):
     """Resolves the plan of a definition, and gives the helper running it"""
-    definition: ExperimentDef = loaded.definition
+    definition: ExperimentDefinition = loaded.definition
     for path in loaded.python_path:
         if str(path) not in sys.path:
             sys.path.append(str(path))
-    if not loaded.from_yaml:
-        run_pre_experiment(definition.pre_experiment)
     definition = _import_experiment(definition)
     cls = definition._spec_class()
 
@@ -529,7 +527,7 @@ def prepare_definition(loaded, options: PlanOptions):
     )
 
 
-def _metadata(definition: ExperimentDef, spec: Any):
+def _metadata(definition: ExperimentDefinition, spec: Any):
     """The experiment's metadata (the specification if it holds them)"""
     from experimaestro.experiments.specification import ExperimentSpecification
 
@@ -547,8 +545,8 @@ def _metadata(definition: ExperimentDef, spec: Any):
 
 
 def single_configuration(
-    definition: ExperimentDef, configuration: dict, where: str
-) -> ExperimentDef:
+    definition: ExperimentDefinition, configuration: dict, where: str
+) -> ExperimentDefinition:
     """The definition whose plan is the configuration of a YAML file
 
     The values of the file make the only patch of the plan (the definition's
@@ -565,7 +563,7 @@ def single_configuration(
     if discover_grid_params(spec) or getattr(spec, "grid_search", None):
         raise click.ClickException(
             f"{where}: a YAML file gives a single configuration: write the runs"
-            " to compare as a plan (an ExperimentDef), and their experiment as"
+            " to compare as a plan (an ExperimentDefinition), and their experiment as"
             " run(helper, plan: Plan[Spec])"
         )
     finalize_config(spec)
@@ -581,14 +579,16 @@ def single_configuration(
     return definition.replace(plan=patch)
 
 
-def yaml_run_function(run: Any, configuration: dict) -> ExperimentDef:
+def yaml_run_function(run: Any, configuration: dict) -> ExperimentDefinition:
     """The definition of a YAML file (``module:`` or ``file:``) whose ``run``
     function takes the plan: a plan of one patch"""
-    definition = ExperimentDef(experiment=run, id=configuration.get("id") or None)
+    definition = ExperimentDefinition(
+        experiment=run, id=configuration.get("id") or None
+    )
     return single_configuration(definition, configuration, "run(helper, plan)")
 
 
-def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
+def yaml_experiment(reference: str, configuration: dict) -> ExperimentDefinition:
     """The definition of a YAML file with an ``experiment: module:name`` key
 
     The file gives a single configuration: its values make the only patch of
@@ -605,7 +605,7 @@ def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
         raise click.ClickException(f"experiment: {module_name} has no {name!r}")
     value = getattr(module, name)
     try:
-        if isinstance(value, ExperimentDef):
+        if isinstance(value, ExperimentDefinition):
             definitions = module_definitions(module)
             if name not in definitions:
                 raise click.ClickException(
@@ -614,7 +614,9 @@ def yaml_experiment(reference: str, configuration: dict) -> ExperimentDef:
                 )
             definition = definitions[name]
         else:
-            definition = ExperimentDef(experiment=value, id=f"{module_name}.{name}")
+            definition = ExperimentDefinition(
+                experiment=value, id=f"{module_name}.{name}"
+            )
         definition = _import_experiment(definition)
         definition._spec_class()
     except TypeError as e:

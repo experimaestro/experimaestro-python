@@ -161,7 +161,8 @@ options, and how plans sweep these parameters.
 either from a file path (`pre_experiment.py`) or from a module name
 (`mypackage.pre_experiment`, useful when the setup is shared by several
 experiments). Use it to set environment variables, configure logging, or mock
-heavy modules.
+heavy modules. An experiment defined [in Python](plans.md#experiment-definitions)
+imports the module itself, before the experiment.
 
 Mocking is worth a special mention: with
 {py:func}`~experimaestro.experiments.mock_modules`, imports of the given
