@@ -108,7 +108,7 @@ experimaestro run [OPTIONS] MODULE:NAME      # a definition of a plan module
 experimaestro run MODULE                     # lists the definitions of a plan module
 ```
 
-See [Patches and plans](experiments/patches.md) for plan modules.
+See [Plans](experiments/grid_search.md#plans) for plan modules.
 
 ### run Options
 

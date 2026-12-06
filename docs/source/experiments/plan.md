@@ -158,6 +158,10 @@ with experiment(
         process(models)
 ```
 
+The product of lists above can also be declared rather than looped over, with
+[Grid search and plans](grid_search.md): the experiment code then receives one
+specification per run.
+
 ## Event handlers
 
 

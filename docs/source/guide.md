@@ -9,7 +9,7 @@ Where to find what, depending on what you are trying to do.
 | Run my first experiment | [Tutorial](./tutorial.md) |
 | Describe parameters and nested objects | [Configurations](./experiments/config.md) |
 | Write the code of a task, and its dependencies | [Tasks](./experiments/task.md) |
-| Compare many parameter combinations | [Plans](./experiments/plan.md) and [Grid search](./experiments/grid_search.md) |
+| Compare many parameter combinations | [Grid search and plans](./experiments/grid_search.md) |
 | Launch an experiment, and do it right | [Running experiments](./experiments.md) |
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
 | Run on a cluster, or on another machine | [Launchers](./launchers/index.md) and [Connectors](./connectors/index.md) |

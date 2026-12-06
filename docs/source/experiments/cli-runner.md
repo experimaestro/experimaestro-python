@@ -12,7 +12,7 @@ experimaestro run full.yaml
 
 The experiment can also be a definition of a Python plan module
 (`experimaestro run myproject.plans:study`): see
-[Patches and plans](patches.md).
+[Plans](grid_search.md#plans).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within
