@@ -88,6 +88,11 @@ checks = variants(  # 2 patches
 
 class TrainingStudy(Study[Training]):
     def run(self, helper, plan):
+        """Penalties of the sparse encoder
+
+        Five trainings: three penalties, a normalized encoder and a lower
+        learning rate.
+        """
         # One sub-scope per distinct encoder; what is built here is shared
         # by its trainings
         for encoder in plan.each(p.encoder):
@@ -240,8 +245,9 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
 5. runs one experiment, with the id of the definition: a `Study` receives the
    resolved plan; a plain `run(helper, spec)` function is called once, with
    the specification of the plan's only patch;
-6. writes `plan.json` in the run folder: the fields shared by all patches, the
-   patches (id, tags, assignments) and the command line.
+6. writes `plan.json` in the run folder: the title and description (when not
+   empty), the fields shared by all patches, the patches (id, tags,
+   assignments) and the command line.
 
 ### Scopes
 
@@ -276,9 +282,9 @@ class ExperimentDef:
     experiment: type[Study] | Callable | str  # "module:name" is imported when running
     plan: Plan = variants({})  # the specification's defaults alone
     id: str | None = None  # default: <module>.<variable>
-    title: str = ""
+    title: str = ""  # default: the summary line of the docstring
     subtitle: str = ""
-    description: str = ""
+    description: str = ""  # default: the rest of the docstring
     paper: str = ""
     tags: tuple[str, ...] = ()  # the experiment's tags
     pythonpath: tuple[Path, ...] = ()
@@ -289,6 +295,13 @@ class ExperimentDef:
 the constructor; as `dataclasses.replace`, an explicit `id` is copied, so
 leaving it out gives another run of the same experiment). A module can hold
 several definitions; two with the same id are an error.
+The docstring of the experiment (of the `run` method of a study, else of its
+class; of a `run(helper, spec)` function) gives the default `title` (its
+summary line) and `description` (the rest); explicit values replace them
+field by field. The fields hold the explicit values only
+(`d.effective_title` and `d.effective_description` are the values used), so
+`d.replace(title=...)` keeps the description of the docstring. An experiment
+given as `"module:name"` has its docstring once imported, when running.
 `pre_experiment` runs after the plan module is imported: give `experiment` as
 `"module:name"` so that the experiment code is imported after it.
 
@@ -302,12 +315,13 @@ the same module:
 # >> : the right side wins, so the grid replaces the seed set by base
 study_seeds = study.replace(
     id="penalties-seeds",
+    title="Penalties, 3 seeds",  # the description is still the docstring's
     plan=study.plan >> grid(p.seed, [12, 13, 14]),
 )
 ```
 
 `d.replace(...)` derives a definition from another one: here the same
-experiment code and plan, a new id, and the seed grid applied to every patch
+experiment code and plan, a new id and title, and the seed grid applied to every patch
 (5 × 3 = 15 runs):
 
 ```console

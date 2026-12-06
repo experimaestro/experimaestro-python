@@ -50,9 +50,17 @@ class Specification(ExperimentSpecification):
 
 
 def run(helper: ExperimentHelper, spec: Specification):
+    """Trains a model
+
+    Longer description of the experiment.
+    """
     # Experimental code
     ...
 ```
+
+The docstring of `run` gives the default `title` (its summary line) and
+`description` (the rest) of the experiment: the YAML file sets them only to
+replace them.
 
 with `full.yaml` located in the same folder:
 
@@ -94,9 +102,9 @@ passed to your own specification class.
 | `imports` | list | `None` | List of YAML file paths to import and merge (current file takes priority) |
 | `parent` | string | `None` | *(Deprecated, use `imports`)* Relative path to a parent YAML file to inherit from |
 | `pre_experiment` | string | `None` | Python file path or module name to execute before importing the experiment |
-| `title` | string | `""` | Short description of the experiment |
+| `title` | string | `""` | Short description of the experiment (default: the summary line of the docstring of `run`) |
 | `subtitle` | string | `""` | Additional details about the experiment |
-| `description` | string | `""` | Full description of the experiment |
+| `description` | string | `""` | Full description of the experiment (default: the rest of the docstring of `run`) |
 | `paper` | string | `""` | Source paper reference for this experiment |
 | `add_timestamp` | bool | `False` | Append timestamp (`YYYYMMDD-HHMM`) to experiment ID |
 | `dirty_git` | string | `"warn"` | Action when git has uncommitted changes: `ignore`, `warn`, or `error` |
