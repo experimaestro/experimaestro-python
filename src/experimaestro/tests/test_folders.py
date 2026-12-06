@@ -349,31 +349,28 @@ class TestDrain:
         assert (dest_root / "result.txt").exists()
 
 
-class TestSettingsDeprecation:
-    """alt_workspaces should emit a DeprecationWarning when read."""
+class TestRemovedSettings:
+    """alt_workspaces (removed in 3.0) is refused with a migration hint"""
 
-    def test_alt_workspaces_warns_and_maps_to_use(self, tmp_path: Path):
-        from experimaestro.scheduler.workspace import Workspace
-        from experimaestro.settings import Settings, WorkspaceSettings
+    def test_alt_workspaces_refused(self, tmp_path: Path, monkeypatch):
+        import sys
 
-        other = tmp_path / "other-workspace"
-        other.mkdir()
+        from experimaestro.settings import get_settings
 
-        ws_settings = WorkspaceSettings(id="primary", path=tmp_path / "primary")
-        ws_settings.alt_workspaces = [str(other)]
-
-        settings = Settings(workspaces=[ws_settings])
-        # Reset the once-per-process beta banner so this test can observe it
-        Workspace._folders_beta_warned = False
-
-        ws = Workspace(settings, ws_settings, launcher=None)
-
-        with pytest.warns(DeprecationWarning):
-            folders = ws.folders
-
-        assert len(folders) == 1
-        assert folders[0].mode == FolderMode.USE
-        assert folders[0].path == other
+        path = tmp_path / "settings.yaml"
+        path.write_text(
+            "workspaces:\n"
+            "  - id: primary\n"
+            f"    path: {tmp_path / 'primary'}\n"
+            "    alt_workspaces: [other]\n"
+        )
+        monkeypatch.delattr(sys, "_called_from_test", raising=False)
+        get_settings.cache_clear()
+        try:
+            with pytest.raises(ValueError, match="folders with mode: use"):
+                get_settings(path)
+        finally:
+            get_settings.cache_clear()
 
 
 class TestDryRunFolderLookup:

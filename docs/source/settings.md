@@ -198,11 +198,11 @@ primary workspace.
 
 ### Migration from `alt_workspaces`
 
-`WorkspaceSettings.alt_workspaces` is deprecated. Replace it with
-`folders` entries of `mode: use`:
+`alt_workspaces` was removed in experimaestro 3.0 (a settings file that still
+uses it is refused). Replace it with `folders` entries of `mode: use`:
 
 ```yaml
-# Old (deprecated)
+# Old (refused since 3.0)
 workspaces:
   - id: nlp
     alt_workspaces: ["other-workspace-id"]

@@ -208,15 +208,6 @@ class WorkspaceSettings:
     env: dict[str, str] = field(default_factory=dict)
     """Workspace specific environment variables"""
 
-    alt_workspaces: list[str] = field(default_factory=list)
-    """Alternative workspaces to find jobs or experiments.
-
-    .. deprecated::
-        Use :attr:`folders` with ``mode: use`` instead. This field is
-        kept for backwards-compatibility and silently merged into
-        :attr:`folders` at load time.
-    """
-
     folders: list[FolderSettings] = field(default_factory=list)
     """**Beta**: auxiliary folders for jobs (archival / read-through /
     migration). See :class:`FolderSettings` and :class:`FolderMode`."""
@@ -317,8 +308,23 @@ def get_settings(path: Path | None = None) -> Settings:
 
         # Interpolate environment variables and coerce env values
         conf = _interpolate(conf)
+        _check_removed_keys(path, conf)
 
         return adapter.validate_python(conf)
+
+
+def _check_removed_keys(path: Path, conf) -> None:
+    """Refuses the settings removed in 3.0 (unknown keys are otherwise
+    silently ignored)"""
+    if not isinstance(conf, dict):
+        return
+    for workspace in conf.get("workspaces") or []:
+        if isinstance(workspace, dict) and "alt_workspaces" in workspace:
+            raise ValueError(
+                f"{path}: workspace {workspace.get('id')!r}: alt_workspaces was "
+                "removed in experimaestro 3.0, use folders with mode: use "
+                "(see the settings documentation)"
+            )
 
 
 def get_workspace(

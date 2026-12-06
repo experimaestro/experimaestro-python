@@ -1,7 +1,6 @@
 from collections import ChainMap
 from functools import cached_property
 import logging
-import warnings
 from pathlib import Path
 from experimaestro.run_mode import RunMode  # noqa: F401
 from experimaestro.locking import (
@@ -11,7 +10,6 @@ from experimaestro.locking import (
     resolve_lock_mode,
 )
 from experimaestro.settings import (
-    FolderMode,
     FolderSettings,
     WorkspaceSettings,
     Settings,
@@ -140,28 +138,9 @@ class Workspace:
     def folders(self) -> list[FolderSettings]:
         """Auxiliary folders attached to this workspace.
 
-        Includes both the new ``folders`` setting and the deprecated
-        ``alt_workspaces`` field (treated as ``mode=use``). **Beta**.
+        **Beta**.
         """
-        resolved: list[FolderSettings] = []
-
-        # Deprecated alt_workspaces -> FolderMode.USE
-        if self.workspace_settings.alt_workspaces:
-            warnings.warn(
-                "WorkspaceSettings.alt_workspaces is deprecated; use "
-                "WorkspaceSettings.folders with mode=use instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            ws_index = {ws.id: ws for ws in self.settings.workspaces}
-            for ref in self.workspace_settings.alt_workspaces:
-                # Accept either a workspace id or a raw path string
-                ws = ws_index.get(ref)
-                path = ws.path if ws is not None else Path(ref).expanduser()
-                resolved.append(FolderSettings(path=path, mode=FolderMode.USE))
-
-        for folder in self.workspace_settings.folders:
-            resolved.append(folder)
+        resolved: list[FolderSettings] = list(self.workspace_settings.folders)
 
         if resolved and not Workspace._folders_beta_warned:
             Workspace._folders_beta_warned = True

@@ -18,7 +18,7 @@ section, or "(beta)" in a heading) and in their docstrings.
 | [SSH connector](connectors/index.md#connectors) (running tasks over SSH) | Alpha | — | Not functional at the moment; [remote workspaces](connectors/index.md#remote-workspaces) (monitoring over SSH) are stable |
 | [Patches and plans](experiments/plans.md) | Alpha | 3.0 | The recommended way to declare sweeps despite the alpha status: changes will keep backward compatibility as much as possible, or come with upgrade tools. Grid search in YAML files still works, and will be deprecated once plans are beta |
 | [Experiment actions](experiments/actions.md) | Beta | 2.3 (alpha) | |
-| [Auxiliary workspace folders](settings.md#auxiliary-folders-beta) (`backup`, `move`, `use`) | Beta | 2.4 | Replace `alt_workspaces` (deprecated); a warning is logged when they are used |
+| [Auxiliary workspace folders](settings.md#auxiliary-folders-beta) (`backup`, `move`, `use`) | Beta | 2.4 | Replace `alt_workspaces` (removed in 3.0); a warning is logged when they are used |
 | [SLURM pilot allocations](launchers/index.md#pilot-allocations-beta) | Beta | 2.9 | |
 
 A feature leaves alpha when it is complete and reliable, and leaves beta when
