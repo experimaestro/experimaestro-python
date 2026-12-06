@@ -104,7 +104,15 @@ The general command to launch experiments is:
 
 ```bash
 experimaestro run [OPTIONS] YAML_FILE [ARGS]
+experimaestro run [OPTIONS] FILE.py[:NAME]   # the experiment definition of a Python file
+experimaestro run [OPTIONS] MODULE[:NAME]    # the same, from a module
 ```
+
+See [Plans](experiments/grid_search.md#plans) for experiment definitions (a
+module with several of them and no `NAME` lists them). A YAML file gives a
+single configuration (`experiment: MODULE:NAME` to run one of a definition,
+see
+[Single configurations in YAML files](experiments/grid_search.md#single-configurations-in-yaml-files)).
 
 ### run Options
 
@@ -119,12 +127,14 @@ experimaestro run [OPTIONS] YAML_FILE [ARGS]
 | `--host HOST` | Server hostname (for remote job access) |
 | `--pre-yaml FILE` | Load YAML file before the main one (can be repeated) |
 | `--post-yaml FILE` | Load YAML file after the main one (can be repeated) |
-| `-c KEY=VALUE` | Override configuration values |
+| `-c KEY=VALUE` | Override configuration values (with a plan: a last patch, refused on a field the plan varies) |
 | `--file PATH` | Python file containing the `run` function |
 | `--module-name NAME` | Python module containing the `run` function |
 | `--env KEY VALUE` | Set environment variable (can be repeated) |
 | `--xpm-config-dir PATH` | Custom experimaestro config directory |
-| `--show` | Print merged configuration and exit |
+| `--show` | Print merged configuration and exit (with a plan: the plan's expression as a comment, the shared fields, then each patch; with a single patch, a YAML file running it alone) |
+| `--list-patches` | Print the plan's expression (as a comment), the patches of the plan and their ids, and exit (a YAML file: `default`) |
+| `--patch ID` | Run only this patch of the plan (can be repeated) |
 | `--debug` | Enable debug logging |
 
 ### Run Modes

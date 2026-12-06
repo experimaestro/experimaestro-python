@@ -11,9 +11,23 @@ from pydantic import BeforeValidator
 from itertools import product
 import logging
 import copy
+import warnings
 import attr
 
 logger = logging.getLogger(__name__)
+
+GRID_DEPRECATION = (
+    "grid search in YAML files (GridSearch[T] values, grid_search:,"
+    " config_dicts, generate_grid) is deprecated and will be removed:"
+    " write the runs as a plan (grid(...), patches combined with +); a YAML"
+    " file gives a single configuration"
+)
+
+
+def warn_grid_deprecated(what: str, stacklevel: int = 3):
+    """Warns that a grid search feature is used (FutureWarning: shown to users)"""
+    warnings.warn(f"{what}: {GRID_DEPRECATION}", FutureWarning, stacklevel=stacklevel)
+
 
 T = TypeVar("T")
 
@@ -158,6 +172,10 @@ GridSearch = Annotated[
 ]
 """
 Type alias for configuration fields supporting inline grid search.
+
+.. deprecated::
+    Write the runs as a plan (``grid(p.field, [...])``): see the grid search
+    documentation.
 """
 
 
@@ -168,6 +186,15 @@ def set_nested_attr(obj: Any, path: str, value: Any):
     for key in keys[:-1]:
         current = getattr(current, key)
     setattr(current, keys[-1], value)
+
+
+def get_nested_value(obj: Any, path: str) -> Any:
+    """The value at a dot-separated path (GridSearch values as their value)"""
+    for key in path.split("."):
+        obj = getattr(obj, key)
+    if isinstance(obj, GenericParams) and not obj.is_grid:
+        return obj.as_list()[0]
+    return obj
 
 
 def get_nested_attr_type(obj: Any, path: str) -> Any:
@@ -307,22 +334,9 @@ def _validate_and_convert_config_dicts(
                 f"Dictionary at index {idx} in 'config_dicts' is empty. Dictionaries must contain parameter mappings."
             )
 
-    expected_keys = set(config_dicts[0].keys())
-    for idx, item in enumerate(config_dicts[1:], start=1):
-        item_keys = set(item.keys())
-        if item_keys != expected_keys:
-            missing = expected_keys - item_keys
-            extra = item_keys - expected_keys
-            err_parts = []
-            if missing:
-                err_parts.append(f"missing keys: {sorted(missing)}")
-            if extra:
-                err_parts.append(f"extra keys: {sorted(extra)}")
-            raise ValueError(
-                f"All dictionaries in 'config_dicts' must have identical keys. "
-                f"Dict at index {idx} has keys {sorted(item_keys)}, expected {sorted(expected_keys)} "
-                f"({', '.join(err_parts)})"
-            )
+    # Entries may have different keys: a key an entry does not set keeps
+    # the value of the base specification
+    expected_keys = set().union(*(item.keys() for item in config_dicts))
 
     active_grid_keys = {k for k, gp in grid_params.items() if gp.is_grid}
     collisions = expected_keys.intersection(active_grid_keys | explicit_keys)
@@ -376,7 +390,11 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
      specs: List of all specifications
      tags: a list of dicts with the same length as specs, where each dict
            contains the parameter values that were set for that specification.
+
+    .. deprecated::
+        Write the runs as a plan (``grid(...)``, patches combined with ``+``).
     """
+    warn_grid_deprecated("generate_grid()")
     # 1. Discover inline grid parameters
     grid_params = discover_grid_params(spec)
 
@@ -399,8 +417,9 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
             spec, raw_config_dicts, grid_params, explicit_keys
         )
         # Remove config_dicts keys from grid_params since their values are provided by config_dicts
-        for key in converted_config_dicts[0].keys():
-            grid_params.pop(key, None)
+        for item in converted_config_dicts:
+            for key in item.keys():
+                grid_params.pop(key, None)
 
     # If no grid parameters and no config_dicts found, just return the original specification.
     if not grid_params and not converted_config_dicts:
@@ -433,11 +452,14 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
     dict_combinations = converted_config_dicts if converted_config_dicts else [{}]
 
     # Determine which config_dicts keys vary across items (only tag varying keys)
+    # (a key missing from an entry stands for the base value)
     varying_dict_keys = set()
     if converted_config_dicts and len(converted_config_dicts) > 1:
-        first_dict = converted_config_dicts[0]
-        for key in first_dict.keys():
-            if any(d[key] != first_dict[key] for d in converted_config_dicts[1:]):
+        all_keys = set().union(*(d.keys() for d in converted_config_dicts))
+        for key in all_keys:
+            base_value = get_nested_value(spec, key)
+            values = [d.get(key, base_value) for d in converted_config_dicts]
+            if any(v != values[0] for v in values[1:]):
                 varying_dict_keys.add(key)
 
     output_specs = []
@@ -461,6 +483,9 @@ def generate_grid(spec: Any) -> tuple[list[Any], list[dict]]:
             if path in varying_dict_keys:
                 spec_tags[path] = value
             set_nested_attr(new_spec, path, value)
+        for path in sorted(varying_dict_keys - cfg_dict.keys()):
+            # Not set by this entry: tagged with the base value
+            spec_tags[path] = get_nested_value(new_spec, path)
 
         # Convert any remaining single-value GenericParams to scalars
         finalize_config(new_spec)

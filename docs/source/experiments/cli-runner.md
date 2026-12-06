@@ -3,12 +3,21 @@
 The `experimaestro.experiments` module factorizes the boilerplate of launching
 an experiment: your code provides a `run(helper, spec)` entry point, and the
 experimental parameters come from `YAML` files: the experiment specification.
+A YAML file gives a single configuration.
 
 The experiment is then started with
 
 ```sh
 experimaestro run full.yaml
 ```
+
+To run the experiment on several configurations (a grid of learning rates,
+ablations, several seeds), write a plan in a Python file
+(`experimaestro run myproject/xps/penalties.py`): see
+[Grid search](grid_search.md). A YAML file can also name such a definition
+with `experiment: myproject.xps.penalties:xp` and give one configuration of
+it, e.g. the best one of the plan exported with `--patch ID --show`: see
+[Single configurations in YAML files](grid_search.md#single-configurations-in-yaml-files).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within
@@ -41,9 +50,20 @@ class Specification(ExperimentSpecification):
 
 
 def run(helper: ExperimentHelper, spec: Specification):
+    """Trains a model
+
+    Longer description of the experiment.
+    """
     # Experimental code
     ...
 ```
+
+The docstring of `run` gives the default `title` (its summary line) and
+`description` (the rest) of the experiment: the YAML file sets them only to
+replace them.
+A `run(helper, plan: Plan[Specification])` function (see
+[Plans](grid_search.md#plans)) also works: it receives a plan of one patch,
+the file's configuration.
 
 with `full.yaml` located in the same folder:
 
@@ -85,9 +105,9 @@ passed to your own specification class.
 | `imports` | list | `None` | List of YAML file paths to import and merge (current file takes priority) |
 | `parent` | string | `None` | *(Deprecated, use `imports`)* Relative path to a parent YAML file to inherit from |
 | `pre_experiment` | string | `None` | Python file path or module name to execute before importing the experiment |
-| `title` | string | `""` | Short description of the experiment |
+| `title` | string | `""` | Short description of the experiment (default: the summary line of the docstring of `run`) |
 | `subtitle` | string | `""` | Additional details about the experiment |
-| `description` | string | `""` | Full description of the experiment |
+| `description` | string | `""` | Full description of the experiment (default: the rest of the docstring of `run`) |
 | `paper` | string | `""` | Source paper reference for this experiment |
 | `add_timestamp` | bool | `False` | Append timestamp (`YYYYMMDD-HHMM`) to experiment ID |
 | `dirty_git` | string | `"warn"` | Action when git has uncommitted changes: `ignore`, `warn`, or `error` |
@@ -128,79 +148,12 @@ experimaestro run --show -c learning_rate=1e-5 --pre-yaml base.yaml experiment.y
 ## Specifications from configurations
 
 Rather than copying the parameters of a {py:class}`~experimaestro.Config` into
-your specification, use {py:class}`~experimaestro.experiments.ConfigSpec`:
-
-```python
-from experimaestro.experiments import (
-    ConfigSpec,
-    ExperimentSpecification,
-    spec_field,
-    specification,
-)
-
-from .model import Encoder, Model
-
-
-@specification
-class Specification(ExperimentSpecification):
-    model: ConfigSpec[Model]
-    encoder: ConfigSpec[Encoder] = spec_field(defaults={"size": 128}, grid=["size"])
-
-
-def run(helper, spec: Specification):
-    encoder = spec.encoder.to_config()
-    model = spec.model.to_config(encoder=encoder)
-```
-
-```yaml
-id: my-experiment
-model:
-  hidden_dim: 256
-  dropout: 0.2
-encoder:
-  size: [64, 128]
-```
-
-`ConfigSpec[Model]` has one field per parameter of `Model` whose value can be
-read from YAML (numbers, strings, booleans, paths, enums, and lists, sets,
-tuples and dictionaries of those), with the same type, documentation and
-default (required parameters default to `MISSING`). Parameters whose value is
-or contains a configuration, constants and generated values (e.g. paths created
-by a `PathGenerator`) are left out: give them to `to_config(**extra)`, which
-builds `Model.C(...)` from the specification values, `extra` replacing them.
-Values go through the configuration's own validation, so the identifier is the
-same as when building the configuration by hand. A `ConfigSpec` field defaults
-to the specification with all its default values.
-
-The fields can be changed with these options:
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `meta` | `False` | Also include the `Meta` parameters |
-| `include` | `None` | Only include these parameters |
-| `exclude` | `None` | Do not include these parameters |
-| `defaults` | `None` | Default values of parameters (`{"lr": 1e-4}`) |
-| `grid` | `None` | Parameters accepting a grid search (their type is `GridSearch[T]`) |
-
-They are given either to `spec_field(...)` (other keyword arguments go to
-`attr.field`), or as class keyword arguments of a subclass, which can also
-declare fields (replacing the generated ones, or new fields that are not given
-to the configuration) and methods:
-
-```python
-class ModelSpec(ConfigSpec[Model], meta=True, exclude=["dropout"]):
-    hidden_dim: GridSearch[int] = 128
-
-
-@specification
-class Specification(ExperimentSpecification):
-    model: ModelSpec
-    small_model: ModelSpec = spec_field(defaults={"hidden_dim": 16})
-```
-
-Options are inherited by subclasses, which can add fields but not remove them
-(`exclude` or `include` of an inherited field is an error). Grid searches must
-be expanded with `generate_grid` before calling `to_config`.
+your specification, a {py:class}`~experimaestro.experiments.ConfigSpec` field
+mirrors them (`model: ConfigSpec[Model]`, given in YAML as `model:
+{hidden_dim: 256}`), and `spec.model.to_config()` builds the configuration:
+see [Specifications from
+configurations](grid_search.md#specifications-from-configurations) for the
+options, and how plans sweep these parameters.
 
 ## Pre-experiment setup
 

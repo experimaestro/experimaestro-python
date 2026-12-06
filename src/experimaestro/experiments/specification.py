@@ -11,6 +11,16 @@ class MissingSentinel:
     def __bool__(self):
         return False
 
+    # A singleton: copies are the sentinel itself
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, _memo):
+        return self
+
+    def __reduce__(self):
+        return "MISSING"
+
 
 MISSING: Any = MissingSentinel()
 
@@ -33,6 +43,22 @@ class DirtyGitAction(str, Enum):
     """Raise an error if git is dirty"""
 
 
+def _update(self, values: dict[str, Any] | None = None, /, **kwargs) -> None:
+    """Sets several fields, in order
+
+    ``spec.update(lr=1e-3, batch_size=16)``, or ``spec.update({...})`` with a
+    dictionary nested like the YAML file: a dict value for a nested
+    specification field recurses into it. In a ``@patch`` function, each
+    field is recorded as an assignment.
+    """
+    for key, value in {**(values or {}), **kwargs}.items():
+        current = getattr(self, key)
+        if isinstance(value, dict) and attr.has(type(current)):
+            current.update(value)
+        else:
+            setattr(self, key, value)
+
+
 @dataclass_transform(kw_only_default=True)
 def specification(maybe_cls=None, /, **kwargs):
     """Defines an experiment specification class
@@ -45,6 +71,13 @@ def specification(maybe_cls=None, /, **kwargs):
     """
 
     def wrap(cls):
+        if "update" in getattr(cls, "__annotations__", {}):
+            raise TypeError(
+                f"{cls.__qualname__}: a specification field cannot be named"
+                " 'update' (it is the method updating several fields)"
+            )
+        if "update" not in cls.__dict__:
+            cls.update = _update
         # ConfigSpec classes exist only if their module was imported
         if (
             configspec := sys.modules.get("experimaestro.experiments.configspec")
@@ -120,5 +153,6 @@ class ExperimentSpecification:
     A dictionary where keys are dot-separated paths to specification fields,
     and values are either a list of values or a dictionary with 'values_list' or 'values_range'.
     Alternatively, can contain a 'config_dicts' key with a list of dictionaries defining
-    coupled parameter combinations (all dictionaries must have identical keys).
+    coupled parameter combinations (a key missing from a dictionary keeps the value
+    of the base specification).
     """

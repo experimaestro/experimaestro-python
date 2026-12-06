@@ -76,6 +76,38 @@ def from_dotlist(dotlist: list[str]) -> dict[str, Any]:
     return result
 
 
+def pydantic_type(t: Any) -> Any:
+    """The type to validate with pydantic (attrs classes through validate_attrs)"""
+    if t is Any:
+        return Any
+
+    # Handle Annotated
+    if get_origin(t) is Annotated:
+        args = get_args(t)
+        return Annotated[(pydantic_type(args[0]),) + args[1:]]
+
+    # Handle Optional/Union
+    if union_args := get_union(t):
+        return Union[tuple(pydantic_type(arg) for arg in union_args)]  # noqa: UP007
+
+    # Handle List
+    if list_arg := get_list_component(t):
+        return list[pydantic_type(list_arg)]
+
+    # Handle Dict
+    if dict_args := get_dict(t):
+        return dict[pydantic_type(dict_args[0]), pydantic_type(dict_args[1])]
+
+    # Handle Set
+    if set_arg := get_set(t):
+        return set[pydantic_type(set_arg)]
+
+    if attr.has(t):
+        return Annotated[t, BeforeValidator(partial(validate_attrs, t))]
+
+    return t
+
+
 def validate_attrs(cls: type[T], data: Any) -> T:
     """Validate data against an attrs class using Pydantic"""
 
@@ -98,36 +130,6 @@ def validate_attrs(cls: type[T], data: Any) -> T:
             cls, config={"arbitrary_types_allowed": True}
         ).validate_python(data)
 
-    def wrap_type(t: Any) -> Any:
-        if t is Any:
-            return Any
-
-        # Handle Annotated
-        if get_origin(t) is Annotated:
-            args = get_args(t)
-            return Annotated[(wrap_type(args[0]),) + args[1:]]
-
-        # Handle Optional/Union
-        if union_args := get_union(t):
-            return Union[tuple(wrap_type(arg) for arg in union_args)]  # noqa: UP007
-
-        # Handle List
-        if list_arg := get_list_component(t):
-            return list[wrap_type(list_arg)]
-
-        # Handle Dict
-        if dict_args := get_dict(t):
-            return dict[wrap_type(dict_args[0]), wrap_type(dict_args[1])]
-
-        # Handle Set
-        if set_arg := get_set(t):
-            return set[wrap_type(set_arg)]
-
-        if attr.has(t):
-            return Annotated[t, BeforeValidator(partial(validate_attrs, t))]
-
-        return t
-
     fields = attr.fields(cls)
     model_fields = {}
     for f in fields:
@@ -135,7 +137,7 @@ def validate_attrs(cls: type[T], data: Any) -> T:
         f_type = f.type if f.type is not None else Any
 
         # Recursively handle nested attrs classes and complex types
-        f_type = wrap_type(f_type)
+        f_type = pydantic_type(f_type)
 
         # Suggest the canonical (lowercase) value for near-miss enum strings
         if isinstance(f_type, type) and issubclass(f_type, Enum):

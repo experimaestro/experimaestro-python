@@ -9,7 +9,7 @@ serves the monitoring interfaces.
 
 |  | {py:class}`~experimaestro.experiment` context manager | `experimaestro run` |
 |---|---|---|
-| Parameters | Written in Python | Read from `YAML` files |
+| Parameters | Written in Python | A plan (`xps/penalties.py`), or a `YAML` file (one configuration) |
 | Workspace | Given explicitly | Selected from the [settings](settings.md) |
 | Best for | Notebooks, one-off scripts, tests | Projects, reproducible runs, parameter sweeps |
 
@@ -33,15 +33,24 @@ with experiment("/path/to/workspace", "my-experiment", python_path=["src"]) as x
     ...
 ```
 
-or through the command line, where the experiment code is a `run(helper, cfg)`
-function and its parameters come from a configuration file:
+or through the command line. The runs of an experiment are written as a
+[plan](experiments/grid_search.md#plans) in a Python file (a grid of
+learning rates, ablations, several seeds), and a YAML file gives a single
+configuration:
 
 ```sh
-experimaestro run full.yaml
+# The experiment of myproject/xps/penalties.py: all its runs, or one of them
+experimaestro run myproject/xps/penalties.py
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05
+
+# One configuration, e.g. the best one of the plan, exported as a YAML file
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
+experimaestro run best.yaml
 ```
 
 The second form is the recommended one for anything you intend to re-run — see
-[The CLI experiment runner](experiments/cli-runner.md).
+[Grid search](experiments/grid_search.md) for plans and
+[The CLI experiment runner](experiments/cli-runner.md) for YAML files.
 
 ## Good practices
 
@@ -170,12 +179,15 @@ experimaestro --workdir /path/to/workspace workspace orphans
 - `--run-mode DRY_RUN` (and `GENERATE_ONLY`, `PREPARE`) walks the experimental
   plan without executing anything — the fastest way to check what a change
   would submit
-- `--show` prints the merged YAML configuration, which usually explains an
-  unexpected parameter
+- `--list-patches` prints the runs of a plan and their ids; `--show` prints
+  the fields shared by all of them and what each one changes (or the merged
+  YAML configuration), which usually explains an unexpected parameter
 - keep `dirty_git: error` on experiments meant to be reproducible, so that a
   result can always be traced back to a commit
-- tag the parameters that vary in your plan; the [analysis](experiments/analysis.md)
-  tools then group results by tag rather than by directory name
+- a plan tags the parameters its runs vary (see
+  [Tags and ids](experiments/grid_search.md#tags-and-ids)); the
+  [analysis](experiments/analysis.md) tools then group results by tag rather
+  than by directory name
 
 ## Experiment services
 

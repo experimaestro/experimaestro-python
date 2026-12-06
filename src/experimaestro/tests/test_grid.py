@@ -1,4 +1,7 @@
 import logging
+
+import pytest
+
 from experimaestro.experiments.grid import (
     GenericParams,
     GridSearch,
@@ -9,6 +12,10 @@ from experimaestro.experiments.specification import (
     ExperimentSpecification,
     specification,
 )
+
+
+# Deprecated (plans replace grid search in YAML files)
+pytestmark = pytest.mark.filterwarnings("ignore:.*grid search in YAML files")
 
 
 @specification()
@@ -159,38 +166,33 @@ def test_config_dicts_basic():
     assert tags[1] == {"lr": 0.001, "batch_size": 64}
 
 
-def test_config_dicts_key_mismatch_error():
-    import pytest
+def test_config_dicts_different_keys():
 
     spec = MySpec(id="test", lr=0.1, batch_size=32)
     spec.lr = GenericParams.from_any(spec.lr)
     spec.batch_size = GenericParams.from_any(spec.batch_size)
 
-    # Missing key
+    # A key missing from an entry keeps the base value
     spec.grid_search = {
         "config_dicts": [
             {"lr": 0.01, "batch_size": 16},
             {"lr": 0.001},
         ]
     }
-    with pytest.raises(
-        ValueError,
-        match=r"All dictionaries in 'config_dicts' must have identical keys.*missing keys: \['batch_size'\]",
-    ):
-        generate_grid(spec)
+    specs, tags = generate_grid(spec)
+    assert [(s.lr, s.batch_size) for s in specs] == [(0.01, 16), (0.001, 32)]
+    assert tags == [{"lr": 0.01, "batch_size": 16}, {"lr": 0.001, "batch_size": 32}]
 
-    # Extra key
+    # A key set to the base value everywhere is not a tag
     spec.grid_search = {
         "config_dicts": [
             {"lr": 0.01},
-            {"lr": 0.001, "batch_size": 16},
+            {"lr": 0.001, "batch_size": 32},
         ]
     }
-    with pytest.raises(
-        ValueError,
-        match=r"All dictionaries in 'config_dicts' must have identical keys.*extra keys: \['batch_size'\]",
-    ):
-        generate_grid(spec)
+    specs, tags = generate_grid(spec)
+    assert [(s.lr, s.batch_size) for s in specs] == [(0.01, 32), (0.001, 32)]
+    assert tags == [{"lr": 0.01}, {"lr": 0.001}]
 
 
 def test_config_dicts_invalid_structure_error():
@@ -403,3 +405,8 @@ def test_grid_search_duplicate_values_are_ignored(caplog):
 
     assert [c.lr for c in specs] == [0.01, 0.05]
     assert "parameter 'lr' in grid search (at index 2, same as index 0)" in caplog.text
+
+
+def test_generate_grid_is_deprecated():
+    with pytest.warns(FutureWarning, match="generate_grid"):
+        generate_grid(MySpec(id="test"))

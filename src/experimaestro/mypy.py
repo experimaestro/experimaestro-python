@@ -28,11 +28,16 @@ from mypy.nodes import (
     Argument,
     ARG_NAMED_OPT,
     ARG_NAMED,
+    ARG_OPT,
+    ARG_STAR2,
 )
 from mypy.plugin import Plugin, ClassDefContext, MethodContext
 from mypy.plugins.common import add_attribute_to_class, add_method_to_class
 from mypy.types import (
+    AnyType,
     Instance,
+    TypeOfAny,
+    UnionType,
     TypeType,
     NoneType,
     Type,
@@ -440,6 +445,39 @@ def _process_config_class(ctx: ClassDefContext) -> None:
     _add_submit_method(ctx)
 
 
+SPECIFICATION_FULLNAMES = {
+    "experimaestro.experiments.specification.specification",
+    "experimaestro.experiments.specification",
+    "experimaestro.experiments.configuration.configuration",
+    "experimaestro.experiments.configuration",
+}
+
+
+def _add_update_method(ctx: ClassDefContext) -> None:
+    """@specification classes have an update(values, /, **kwargs) method"""
+    if "update" in ctx.cls.info.names:
+        return
+    any_type = AnyType(TypeOfAny.explicit)
+    dict_type = ctx.api.named_type(
+        "builtins.dict", [ctx.api.named_type("builtins.str"), any_type]
+    )
+    add_method_to_class(
+        ctx.api,
+        ctx.cls,
+        "update",
+        args=[
+            Argument(
+                Var("values", UnionType([dict_type, NoneType()])),
+                UnionType([dict_type, NoneType()]),
+                None,
+                ARG_OPT,
+            ),
+            Argument(Var("kwargs", any_type), any_type, None, ARG_STAR2),
+        ],
+        return_type=NoneType(),
+    )
+
+
 class ExperimaestroPlugin(Plugin):
     """Mypy plugin for experimaestro type hints.
 
@@ -462,6 +500,14 @@ class ExperimaestroPlugin(Plugin):
         if sym is not None and isinstance(sym.node, TypeInfo):
             if any(base.fullname in CONFIG_FULLNAMES for base in sym.node.mro):
                 return _process_config_class
+        return None
+
+    def get_class_decorator_hook(
+        self, fullname: str
+    ) -> Callable[[ClassDefContext], None] | None:
+        """@specification classes get an update method"""
+        if fullname in SPECIFICATION_FULLNAMES:
+            return _add_update_method
         return None
 
     def get_method_hook(self, fullname: str) -> Callable[[MethodContext], Type] | None:
