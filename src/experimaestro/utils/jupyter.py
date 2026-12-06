@@ -2,11 +2,21 @@ from collections.abc import Callable
 import uuid
 import ipywidgets as widgets
 from experimaestro import experiment
+from experimaestro.settings import ServerSettings
 from IPython.display import display
 from .jobs import jobmonitor  # noqa: F401
 
 
 class serverwidget:
+    """Starts an experiment and its web interface, with a stop/start button
+
+    :param name: the workspace folder, also used as the experiment ID
+    :param port: the port of the web interface
+    :param hook: called with the widget each time the experiment starts
+        (``widget.current`` is the experiment)
+    :param environment: environment variables set for the tasks
+    """
+
     TOKEN = uuid.uuid4().hex
 
     def __init__(
@@ -14,7 +24,7 @@ class serverwidget:
         name,
         *,
         port=12345,
-        hook: Callable[["serverwidget"], None] = None,
+        hook: Callable[["serverwidget"], None] | None = None,
         environment: dict[str, str] | None = None,
     ):
         self.name = name
@@ -51,13 +61,12 @@ class serverwidget:
                     print("Error while stopping experimaestro")  # noqa: T201
                 self.current = experiment.CURRENT
             else:
-                self.current = experiment(
-                    self.name,
-                    self.name,
-                    host="localhost",
-                    port=self.port,
-                    token=serverwidget.TOKEN,
-                ).__enter__()
+                self.current = experiment(self.name, self.name).__enter__()
+                self.current.scheduler.start_server(
+                    ServerSettings(
+                        host="localhost", port=self.port, token=serverwidget.TOKEN
+                    )
+                )
                 for key, value in self.environment.items():
                     self.current.setenv(key, value)
                 if self.hook:

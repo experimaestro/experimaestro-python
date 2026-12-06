@@ -121,10 +121,8 @@ see
 | `--run-mode MODE` | Set run mode: `NORMAL`, `DRY_RUN`, `GENERATE_ONLY`, or `PREPARE` (case-insensitive) |
 | `--workspace ID` | Use a workspace from settings by ID (same as `experimaestro -w ID run`) |
 | `--workdir PATH` | Specify working directory directly |
-| `--port PORT` | Port for web monitoring interface |
 | `--console` | Use the terminal (Textual) UI |
-| `--web` | Start the web interface |
-| `--host HOST` | Server hostname (for remote job access) |
+| `--web` | Start the web interface (host, port and token from the `server` section of the [settings](settings.md)) |
 | `--pre-yaml FILE` | Load YAML file before the main one (can be repeated) |
 | `--post-yaml FILE` | Load YAML file after the main one (can be repeated) |
 | `-c KEY=VALUE` | Override configuration values (with a plan: a last patch, refused on a field the plan varies) |

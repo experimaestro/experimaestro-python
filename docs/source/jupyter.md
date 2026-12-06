@@ -7,7 +7,7 @@ context manager.
 
 ## Starting an experiment from a notebook
 
-`serverwidget` starts an experiment, with its web interface, and displays a
+`serverwidget` starts an experiment and its web interface, and displays a
 button to stop and restart it. Tasks submitted in the following cells belong to
 this experiment:
 

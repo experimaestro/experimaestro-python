@@ -122,7 +122,7 @@ the same service instance, allowing you to use it immediately.
 ```python
 from experimaestro import experiment
 
-with experiment("/path/to/workdir", "my_experiment", port=12345) as xp:
+with experiment("/path/to/workdir", "my_experiment") as xp:
     # Add the tensorboard service to the experiment
     # set_experiment(xp) is called automatically by add_service
     tb = xp.add_service(TensorboardService(xp.workdir / "runs"))

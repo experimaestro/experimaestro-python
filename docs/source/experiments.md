@@ -18,9 +18,13 @@ Directly, in Python:
 ```python
 from experimaestro import experiment
 
-with experiment("/path/to/workspace", "my-experiment", port=12345) as xp:
+with experiment("/path/to/workspace", "my-experiment") as xp:
     model = Learn.C(epochs=100).submit()
 ```
+
+Follow it from another terminal with
+`experimaestro --workdir /path/to/workspace monitor --web` (or `--console`), see
+[Interfaces](interfaces.md).
 
 Task workers load the task module from its file and do not inherit the
 `sys.path` of the launching script. If your tasks import modules *by name* at
@@ -160,7 +164,7 @@ An experiment can be followed live, and a workspace inspected long after the
 fact:
 
 ```bash
-# Terminal UI (add --port to get the web UI instead)
+# Terminal UI (--web for the web UI)
 experimaestro --workdir /path/to/workspace monitor --console
 
 # The same, for a workspace on a remote machine

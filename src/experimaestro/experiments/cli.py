@@ -421,13 +421,6 @@ def load_yaml_experiment(  # noqa: C901
     multiple=True,
 )
 @click.option(
-    "--host",
-    type=str,
-    default=None,
-    help="[DEPRECATED] Server hostname (use --web instead)",
-    hidden=True,
-)
-@click.option(
     "--run-mode",
     type=click.Choice(RunMode, case_sensitive=False),
     default=RunMode.NORMAL,
@@ -438,13 +431,6 @@ def load_yaml_experiment(  # noqa: C901
     type=Path,
     default=None,
     help="Path for the experimaestro config directory (if not specified, use $HOME/.config/experimaestro)",
-)
-@click.option(
-    "--port",
-    type=int,
-    default=None,
-    help="[DEPRECATED] Port for monitoring (use --web instead)",
-    hidden=True,
 )
 @click.option(
     "--web",
@@ -471,12 +457,6 @@ def load_yaml_experiment(  # noqa: C901
     "--no-progress",
     is_flag=True,
     help="Hide progress events in events viewer (reduces noise)",
-)
-@click.option(
-    "--no-db",
-    "no_db",
-    is_flag=True,
-    help="Disable database state tracking for this experiment",
 )
 @click.option(
     "--file",
@@ -531,14 +511,11 @@ def load_yaml_experiment(  # noqa: C901
 def experiments_cli(  # noqa: C901
     yaml_file: str,
     xp_file: str,
-    host: str,
-    port: int,
     web: bool,
     console: bool,
     events_viewer: bool,
     events_format: str,
     no_progress: bool,
-    no_db: bool,
     xpm_config_dir: Path,
     workdir: Path | None,
     workspace: str | None,
@@ -557,7 +534,6 @@ def experiments_cli(  # noqa: C901
     debug: bool,
 ):
     """Run an experiment"""
-    import warnings
 
     # --- Set the logger with colors if outputting to terminal
     setup_logging(debug=debug)
@@ -570,22 +546,6 @@ def experiments_cli(  # noqa: C901
     elif polling_interval != 1.0:
         # If polling interval is specified but watcher is auto, use polling
         FileWatcherService.configure(WatcherType.POLLING, polling_interval)
-
-    # --- Warn about deprecated options
-    if host is not None:
-        warnings.warn(
-            "The '--host' option is deprecated. Use '--web' flag instead. "
-            "Configure host in settings.yaml.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-    if port is not None:
-        warnings.warn(
-            "The '--port' option is deprecated. Use '--web' flag instead. "
-            "Configure port in settings.yaml.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
 
     if xpm_config_dir is not None:
         assert xpm_config_dir.is_dir()
@@ -687,7 +647,6 @@ def experiments_cli(  # noqa: C901
                 register_signals=register_signals,
                 project_paths=project_paths,
                 dirty_git=xp_meta.dirty_git,
-                no_db=no_db,
                 tags=xp_meta.tags,
             ) as xp:
                 if xp_holder is not None:
@@ -700,7 +659,6 @@ def experiments_cli(  # noqa: C901
                     settings = get_settings()
                     xp.scheduler.start_server(
                         settings.server,
-                        workspace=xp.workspace,
                         wait_for_quit=True,
                     )
                     logger.info(
@@ -841,7 +799,7 @@ def experiments_cli(  # noqa: C901
                     register_signals=False,  # TUI handles signals
                     project_paths=project_paths,
                     dirty_git=xp_meta.dirty_git,
-                    no_db=no_db,
+                    tags=xp_meta.tags,
                 ) as xp:
                     xp_holder["xp"] = xp
 
@@ -853,7 +811,6 @@ def experiments_cli(  # noqa: C901
                         settings = get_settings()
                         xp.scheduler.start_server(
                             settings.server,
-                            workspace=xp.workspace,
                             wait_for_quit=False,
                         )
                         logger.info(

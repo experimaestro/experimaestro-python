@@ -131,9 +131,7 @@ can be used to store additional experimental results as shown in the example bel
 ```python
 from experimaestro import tag, tagspath
 
-with experiment(
-    "...main experimental folder path...", "experiment ID", port=12346
-) as xp:
+with experiment("...main experimental folder path...", "experiment ID") as xp:
     model = Model.C()
     gpu_token = xp.token("gpu", 1)
 

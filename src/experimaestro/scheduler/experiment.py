@@ -154,7 +154,7 @@ class experiment(BaseExperiment):
 
         from experimaestro import experiment
 
-        with experiment("./workdir", "my-experiment", port=12345) as xp:
+        with experiment("./workdir", "my-experiment") as xp:
             task = MyTask.C(param=42).submit()
             result = task.wait()
     """
@@ -176,17 +176,12 @@ class experiment(BaseExperiment):
         env: Path | str | WorkspaceSettings,
         name: str,
         *,
-        host: str | None = None,
-        port: int | None = None,
-        token: str | None = None,
         run_mode: RunMode | None = None,
         launcher=None,
         register_signals: bool = True,
         project_paths: list[Path] | None = None,
         python_path: list[Path | str] | None = None,
-        wait_for_quit: bool = False,
         dirty_git: DirtyGitAction = DirtyGitAction.WARN,
-        no_db: bool = False,
         no_environmental_impact: bool = False,
         tags: list[str] | None = None,
     ):
@@ -197,11 +192,6 @@ class experiment(BaseExperiment):
         :param name: the identifier of the experiment
 
         :param launcher: The launcher (if not provided, inferred from path)
-
-        :param host: The host for the web server (overrides the environment if
-            set)
-        :param port: the port for the web server (overrides the environment if
-            set). Use negative number to avoid running a web server (default when dry run).
 
         :param run_mode: The run mode for the experiment (normal, generate run
             files, dry run)
@@ -221,16 +211,9 @@ class experiment(BaseExperiment):
             submitting, and the counterpart of the ``pythonpath`` YAML key of
             ``experimaestro run``.
 
-        :param wait_for_quit: Deprecated, no longer used. Web server is no longer
-            started automatically.
-
         :param dirty_git: Action when git repository has uncommitted changes:
             DirtyGitAction.IGNORE (don't check), DirtyGitAction.WARN (log warning,
             default), or DirtyGitAction.ERROR (raise exception).
-
-        :param no_db: Deprecated, kept for backwards compatibility. This parameter
-            is now a no-op as the database has been replaced with filesystem-based
-            state tracking.
 
         :param no_environmental_impact: Disable carbon tracking for the jobs of
             this experiment (a job shared with another experiment that does not
@@ -240,44 +223,11 @@ class experiment(BaseExperiment):
         :param tags: Tags of the experiment (e.g. ``["eval", "mice"]``), stored
             with the run: the UIs can group and search experiments by tag.
 
-        .. deprecated::
-            The ``host``, ``port``, ``token``, and ``wait_for_quit`` parameters are
-            deprecated. Use ``--web`` flag with the ``experimaestro run`` CLI or start the
-            web server separately.
+        The web interface is started by ``experimaestro run --web``, or
+        follows the experiment from another process with
+        ``experimaestro monitor --web``.
         """
-        import warnings
-
         from experimaestro.scheduler import Listener, Scheduler
-
-        # Warn about deprecated server parameters
-        if host is not None:
-            warnings.warn(
-                "The 'host' parameter is deprecated. Use '--web' flag with "
-                "'experimaestro run' CLI or start the web server separately.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        if port is not None:
-            warnings.warn(
-                "The 'port' parameter is deprecated. Use '--web' flag with "
-                "'experimaestro run' CLI or start the web server separately.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        if token is not None:
-            warnings.warn(
-                "The 'token' parameter is deprecated. Use '--web' flag with "
-                "'experimaestro run' CLI or start the web server separately.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        if wait_for_quit:
-            warnings.warn(
-                "The 'wait_for_quit' parameter is deprecated. Use '--web' flag with "
-                "'experimaestro run' CLI or start the web server separately.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
 
         settings = get_settings()
         if not isinstance(env, WorkspaceSettings):
@@ -317,7 +267,6 @@ class experiment(BaseExperiment):
         self._register_signals = register_signals
         self._dirty_git = dirty_git
         self._experiment_tags: list[str] = list(tags or [])
-        self._no_db = no_db
         self._no_environmental_impact = no_environmental_impact
 
         # Capture project paths for git info

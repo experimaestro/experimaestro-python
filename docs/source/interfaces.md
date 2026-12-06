@@ -19,13 +19,9 @@ with live progress and per-job logs/actions.
 
 **During experiment execution:**
 
-```python
-from experimaestro import experiment
-
-# Port enables the web interface
-with experiment(workdir, "my_experiment", port=12345) as xp:
-    # Tasks submitted here can be monitored at http://localhost:12345
-    task = MyTask.C(...).submit()
+```bash
+# The host, port and token are read from the server section of settings.yaml
+experimaestro run --web my_experiment.yaml
 ```
 
 **Standalone monitoring:**
@@ -151,12 +147,18 @@ done, unscheduled and transient.
 
 ### Remote Access
 
-If your jobs run on remote machines (e.g., SLURM cluster), use the `--host` option
-to make the server accessible:
+To make the server of `experimaestro run --web` reachable from other machines,
+set its host (and port) in the `server` section of the
+[settings](settings.md):
 
-```bash
-experimaestro run --host 0.0.0.0 --port 12345 experiment.yaml
+```yaml
+server:
+    host: 0.0.0.0
+    port: 12345
 ```
+
+To follow a cluster's workspace from your laptop, prefer
+[remote workspaces](connectors/index.md) (`experimaestro --ssh HOST:PATH monitor --web`).
 
 ## Terminal UI (TUI)
 

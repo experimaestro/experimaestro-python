@@ -35,7 +35,7 @@ The experiment system consists of two main components:
 The {py:class}`~experimaestro.scheduler.experiment.experiment` class is a context manager that sets up the experiment environment:
 
 ```python
-with experiment(workdir, "my-experiment", port=12345) as xp:
+with experiment(workdir, "my-experiment") as xp:
     task.submit()
 ```
 

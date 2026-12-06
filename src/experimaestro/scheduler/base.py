@@ -331,15 +331,13 @@ class Scheduler(StateProvider, threading.Thread):
 
     def start_server(
         self,
-        settings: "ServerSettings" = None,
-        workspace: "Workspace" = None,  # noqa: ARG002 - kept for backward compat
+        settings: "ServerSettings | None" = None,
         wait_for_quit: bool = False,
     ):
         """Start the web server (if not already running)
 
         Args:
             settings: Server settings
-            workspace: Workspace instance (deprecated, not used)
             wait_for_quit: If True, server waits for explicit quit from web UI
         """
         if self.server is None:

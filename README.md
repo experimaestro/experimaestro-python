@@ -118,7 +118,7 @@ Under the curtain,
 - Two processes for `Say` are launched (there are no dependencies, so they will be run in parallel)
 - A tag `y` is created for the main task
 
-<!-- SNIPPET: MAIN ARGS[%WORKDIR% --port 0 --sleeptime=0.0001] -->
+<!-- SNIPPET: MAIN ARGS[%WORKDIR% --sleeptime=0.0001] -->
 
 ```python
 # --- Task and types definitions
@@ -173,14 +173,13 @@ class Concat(Task):
 # --- Defines the experiment
 
 
-@click.option("--port", type=int, default=12345, help="Port for monitoring")
 @click.option("--sleeptime", type=float, default=2, help="Sleep time")
 @click.argument("workdir", type=Path)
 @click.command()
-def cli(port, workdir, sleeptime):
+def cli(workdir, sleeptime):
     """Runs an experiment"""
     # Sets the working directory and the name of the xp
-    with experiment(workdir, "helloworld", port=port) as xp:
+    with experiment(workdir, "helloworld") as xp:
         # Submit the tasks
         hello = Say.C(word="hello", sleeptime=sleeptime).submit()
         world = Say.C(word="world", sleeptime=sleeptime).submit()
@@ -193,7 +192,8 @@ if __name__ == "__main__":
     cli()
 ```
 
-which can be launched with `python test.py /tmp/helloworld-workdir`
+which can be launched with `python test.py /tmp/helloworld-workdir`, and
+followed with `experimaestro --workdir /tmp/helloworld-workdir monitor --web`
 
 # Ecosystem
 
