@@ -7,6 +7,7 @@ files are kept: the ``base`` patch extends those of the imported files.
 Used by ``experimaestro tools refactor yaml-to-plan``.
 """
 
+import importlib.util
 import json
 import keyword
 import logging
@@ -461,9 +462,8 @@ def _identifier(name: str) -> str:
 
 
 class Converter:
-    def __init__(self, output: Path | None = None, force: bool = False):
+    def __init__(self, output: Path | None = None):
         self.output = output.resolve() if output else None
-        self.force = force
         self.files: dict[Path, YamlFile] = {}
         #: The module to import each class from
         self.class_modules: dict[type, str] = {}
@@ -634,18 +634,14 @@ class Converter:
             folder = root.joinpath(*(_identifier(part) for part in relative.parts))
             name = stem = _identifier(file.path.stem)
             ix = 1
-            while (target := folder / f"{name}.py") in used or self.is_foreign(target):
+            while (target := folder / f"{name}.py") in used or _is_foreign(
+                target, file
+            ):
                 ix += 1
                 name = f"{stem}_xp" if ix == 2 else f"{stem}_xp{ix - 1}"
             used.add(target)
             file.target = target
             file.module = file_module_name(target)[0]
-
-    def is_foreign(self, target: Path) -> bool:
-        """Whether a file exists, and cannot be replaced"""
-        if not target.exists():
-            return False
-        return not (self.force and target.read_text().startswith(HEADER))
 
     # --- Code
 
@@ -717,7 +713,7 @@ class Converter:
             definition = self.definition(file, experiment, plan)
 
         # Assembles the module
-        lines = [f'{HEADER}{_relative(file.path)}"""', ""]
+        lines = [_header(file), ""]
         if experiment is not None and experiment.pre_experiment:
             lines += [
                 f"import {experiment.pre_experiment}  # noqa: F401  # isort: skip"
@@ -838,6 +834,89 @@ def _relative(path: Path) -> str:
         return path.as_posix()
 
 
+def _header(file: YamlFile) -> str:
+    return f'{HEADER}{_relative(file.path)}"""'
+
+
+def _is_foreign(target: Path, file: YamlFile) -> bool:
+    """Whether a file exists, and does not come from the conversion of ``file``"""
+    return target.exists() and target.read_text().split("\n")[0] != _header(file)
+
+
+# --- Removing the YAML files
+
+
+def _imported_files(path: Path) -> set[Path]:
+    """The files imported by a YAML file (if it can be read)"""
+    try:
+        data = yaml.full_load(path.read_text())
+        imports = data.get("imports") or [data.get("parent")]
+        return {_import_path(path, name) for name in imports if name}
+    except Exception:
+        return set()
+
+
+def removable(
+    converter: Converter, paths: Iterable[Path], failures: Iterable[Path] = ()
+) -> list[Path]:
+    """The YAML files that are not needed any more
+
+    Those of ``paths`` that were converted (without ``failures``), and that are
+    not imported by a YAML file that remains (in their git repository, or in the
+    current folder).
+    """
+    result = converter.result
+    failed = {result.experiments[target].path for target in failures}
+    candidates = {
+        path
+        for path in find_yaml_files(paths)
+        if (file := converter.files.get(path)) is not None
+        and file.users
+        and path not in result.errors
+        and path not in failed
+    }
+    roots = {Path.cwd().resolve(), *(path.parent for path in candidates)}
+    roots |= {root for path in candidates if (root := git_root(path)) is not None}
+    imports = {path: _imported_files(path) for path in find_yaml_files(roots)}
+    imports |= {path: _imported_files(path) for path in converter.files}
+
+    changed = True
+    while changed:
+        remaining = set().union(
+            *(files for path, files in imports.items() if path not in candidates)
+        )
+        changed = bool(candidates & remaining)
+        candidates -= remaining
+    return sorted(candidates)
+
+
+def _git(path: Path, *args: str) -> str | None:
+    """The output of a git command, in the folder of a file (None if it fails)"""
+    try:
+        process = subprocess.run(
+            ["git", "-C", str(path.parent), *args], capture_output=True, text=True
+        )
+    except OSError:
+        return None  # No git
+    return process.stdout if process.returncode == 0 else None
+
+
+def git_root(path: Path) -> Path | None:
+    root = _git(path, "rev-parse", "--show-toplevel")
+    return Path(root.rstrip("\n")).resolve() if root else None
+
+
+def not_in_git(path: Path) -> str | None:
+    """Why a file could not be restored with git (None if it could be)"""
+    if git_root(path) is None:
+        return "not in a git repository"
+    if _git(path, "ls-files", "--error-unmatch", "--", path.name) is None:
+        return "not tracked by git"
+    if _git(path, "diff", "--quiet", "HEAD", "--", path.name) is None:
+        return "not committed"
+    return None
+
+
 # --- Verification
 
 
@@ -895,6 +974,10 @@ def verify(result: Result) -> dict[Path, str]:
     the YAML files; returns the errors"""
     if not result.experiments:
         return {}
+    # A module changed less than a second ago might be read from its cache
+    for path in result.modules:
+        Path(importlib.util.cache_from_source(str(path))).unlink(missing_ok=True)
+
     with tempfile.TemporaryDirectory() as folder:
         output = Path(folder) / "specs.json"
         process = subprocess.run(

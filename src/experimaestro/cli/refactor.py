@@ -269,6 +269,35 @@ def default_values(path: Path, perform: bool):
     sys.exit(0 if perform or total_changes == 0 else 1)
 
 
+def _remove_yaml(
+    converter, paths: tuple[Path, ...], failures: list[Path], perform: bool, force: bool
+) -> int:
+    """Removes the converted YAML files; returns the number of those kept
+    because git could not restore them"""
+    from experimaestro.experiments.plan.from_yaml import (
+        _relative,
+        not_in_git,
+        removable,
+    )
+
+    click.echo()
+    kept = 0
+    # Checked first: removing files does not change the answers
+    files = [(path, not_in_git(path)) for path in removable(converter, paths, failures)]
+    for path, reason in files:
+        if reason is not None and not force:
+            kept += 1
+            cprint(f"{_relative(path)}: kept, {reason} (see --force-remove)", "red")
+        elif perform:
+            path.unlink()
+            cprint(f"{_relative(path)}: removed", "green")
+        else:
+            cprint(f"{_relative(path)}: would be removed", "yellow")
+    if not files:
+        cprint("No YAML file to remove.", "yellow")
+    return kept
+
+
 @refactor.command(name="yaml-to-plan")
 @click.option(
     "--perform",
@@ -283,40 +312,71 @@ def default_values(path: Path, perform: bool):
 @click.option(
     "--force", is_flag=True, help="Replace the Python files of a previous conversion"
 )
+@click.option(
+    "--remove-yaml",
+    is_flag=True,
+    help="Remove the converted YAML files (with --perform), if they are committed"
+    " in git",
+)
+@click.option(
+    "--force-remove",
+    is_flag=True,
+    help="With --remove-yaml: remove them even if they are not committed in git"
+    " (they cannot be restored)",
+)
 @click.argument(
     "paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path)
 )
-def yaml_to_plan(paths: tuple[Path, ...], perform: bool, output: Path, force: bool):
+def yaml_to_plan(
+    paths: tuple[Path, ...],
+    perform: bool,
+    output: Path | None,
+    force: bool,
+    remove_yaml: bool,
+    force_remove: bool,
+):
     """Convert YAML experiment files into Python experiments.
 
     PATHS are YAML files, or folders (all their YAML files are converted). The
-    files they import are converted too. The YAML files are kept.
+    files they import are converted too.
 
     Run it from the folder experiments are run from (usually the root of the
     project): the modules of the experiments are imported, but nothing is run.
     By default runs in dry-run mode. Use --perform to write the files, and check
     that they give the same specifications as the YAML files.
+
+    With --remove-yaml, the YAML files of PATHS are removed once converted and
+    checked, unless another YAML file still imports them.
     """
     from experimaestro.experiments.plan.from_yaml import Converter, _relative, verify
+
+    if force_remove and not remove_yaml:
+        raise click.UsageError("--force-remove is only valid with --remove-yaml")
 
     # Only what the command reports
     for name in ("experimaestro.experiments.grid", "xpm.experiments.cli"):
         logging.getLogger(name).setLevel(logging.ERROR)
 
-    result = Converter(output, force).convert(paths)
+    converter = Converter(output)
+    result = converter.convert(paths)
 
     for path, reason in result.skipped.items():
         cprint(f"{_relative(path)}: skipped ({reason})", "grey")
     for path, reason in result.errors.items():
         cprint(f"{_relative(path)}: NOT CONVERTED, {reason}", "red")
 
+    existing = set() if force else {p for p in result.modules if p.exists()}
     if perform:
         for path, code in result.modules.items():
+            if path in existing:
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(code)
     failures = verify(result) if perform else {}
     for path, code in result.modules.items():
         kind = "experiment" if path in result.experiments else "shared values"
+        if path in existing:
+            kind += ", already converted"
         if path in failures:
             cprint(f"{_relative(path)}: CHECK FAILED, {failures[path]}", "red")
         else:
@@ -328,6 +388,10 @@ def yaml_to_plan(paths: tuple[Path, ...], perform: bool, output: Path, force: bo
         cprint("\nTo check:", "yellow")
         for note in result.notes:
             cprint(f"- {note}", "yellow")
+
+    kept = 0
+    if remove_yaml:
+        kept = _remove_yaml(converter, paths, list(failures), perform, force_remove)
 
     count = len(result.experiments)
     if perform:
@@ -342,4 +406,4 @@ def yaml_to_plan(paths: tuple[Path, ...], perform: bool, output: Path, force: bo
             f" {len(result.errors)} cannot. Run with --perform to write the files.",
             "yellow",
         )
-    sys.exit(1 if failures or result.errors else 0)
+    sys.exit(1 if failures or result.errors or kept else 0)

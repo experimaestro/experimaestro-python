@@ -693,7 +693,18 @@ Run it from the folder you run the experiments from: the experiment modules
 are imported (but nothing is run). With `--perform`, the specifications given by
 each Python file are compared with those of the YAML file, and the differences
 are reported. The experiments keep their ids, and the jobs already run are
-found. The YAML files are kept: remove them once you are done.
+found.
+
+The YAML files are kept, unless `--remove-yaml` is given (with `--perform`, at
+once or in another run after checking the Python files):
+
+```console
+$ experimaestro tools refactor yaml-to-plan myproject/xps --perform --remove-yaml
+```
+
+It removes the YAML files that were converted without difference, and that no
+other YAML file imports. Those that git cannot restore (not committed, or not in
+a git repository) are kept and reported; `--force-remove` removes them too.
 
 For instance, these files
 
@@ -793,8 +804,9 @@ What is left to you:
   but patches replace.
 
 File names become Python names (`l4+3.yaml` gives `l4_3.py`). An existing Python
-file is never replaced (`l4_3_xp.py` is written instead), except by `--force` if
-it comes from a previous conversion. `--output FOLDER` writes the files there.
+file is never replaced: `l4_3_xp.py` is written instead or, if it comes from a
+previous conversion of the same file, it is only compared with the YAML file
+(`--force` replaces it). `--output FOLDER` writes the files there.
 
 ### Moving from a YAML grid search
 

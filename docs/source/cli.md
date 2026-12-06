@@ -544,6 +544,10 @@ experimaestro tools refactor yaml-to-plan myproject/xps
 
 # Write the Python files (next to the YAML files, which are kept)
 experimaestro tools refactor yaml-to-plan myproject/xps --perform
+
+# ... and remove the converted YAML files, if they are committed in git
+# (--force-remove: even if they are not)
+experimaestro tools refactor yaml-to-plan myproject/xps --perform --remove-yaml
 ```
 
 ### Fix Bare Default Values

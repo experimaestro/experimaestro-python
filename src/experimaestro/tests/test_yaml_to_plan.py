@@ -254,8 +254,10 @@ def test_existing_files(project):
     assert path.read_text() == "# precious"
     converted = project / "xps" / "mult_xp.py"
     converted.write_text(converted.read_text() + "# changed")
-    convert(project, "xps/mult.yaml", "--perform")
+    output = convert(project, "xps/mult.yaml", "--perform")
+    assert "already converted" in output
     assert "# changed" in converted.read_text()
+    assert not (project / "xps" / "mult_xp2.py").exists()
     convert(project, "xps/mult.yaml", "--perform", "--force")
     assert path.read_text() == "# precious"
     assert "# changed" not in converted.read_text()
@@ -289,3 +291,104 @@ for path, error in verify(result).items():
     assert process.stdout.splitlines() == [
         "child.py epochs: 3 in the YAML file, 4 in Python"
     ], process.stderr
+
+
+# --- Removing the YAML files
+
+
+def git(project: Path, *args: str):
+    options = ["-c", "user.name=Test", "-c", "user.email=test@example.org"]
+    options += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(
+        ["git", *options, *args], cwd=project, check=True, capture_output=True
+    )
+
+
+@pytest.fixture
+def repository(project):
+    git(project, "init")
+    git(project, "add", "-A")
+    git(project, "commit", "-m", "files")
+    return project
+
+
+def yaml_files(project: Path) -> set[str]:
+    folder = project / "xps"
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*.yaml")}
+
+
+def test_remove(repository):
+    before = yaml_files(repository)
+    # Only with --perform
+    output = convert(repository, "xps", "--remove-yaml")
+    assert "xps/mult.yaml: would be removed" in output
+    assert yaml_files(repository) == before
+
+    output = convert(repository, "xps", "--perform", "--remove-yaml")
+    assert "xps/mult.yaml: removed" in output
+    # Not an experiment
+    assert yaml_files(repository) == {"other.yaml"}
+
+
+def test_remove_after_conversion(repository):
+    """The files are removed after a first conversion, and an edition"""
+    convert(repository, "xps", "--perform")
+    path = repository / "xps" / "mult.py"
+    path.write_text(path.read_text() + "# changed")
+    child = repository / "xps" / "child.py"
+    child.write_text(child.read_text().replace("epochs = 3", "epochs = 4"))
+    convert(repository, "xps", "--perform", "--remove-yaml", code=1)
+    assert "# changed" in path.read_text()
+    # It differs: it is kept, with what it imports
+    assert yaml_files(repository) == {
+        "other.yaml",
+        "child.yaml",
+        "X+Y/1-train.yaml",
+        "_train.yaml",
+        "_common.yaml",
+    }
+
+
+def test_remove_only_given(repository):
+    """A file that is imported by another one, or not given, is kept"""
+    before = yaml_files(repository)
+    convert(
+        repository,
+        *("xps/mult.yaml", "xps/X+Y/1-train.yaml", "xps/eval.yaml"),
+        *("--perform", "--remove-yaml"),
+    )
+    assert before - yaml_files(repository) == {"mult.yaml", "eval.yaml"}
+
+
+def test_remove_not_committed(repository):
+    xps = repository / "xps"
+    (xps / "mult.yaml").write_text((xps / "mult.yaml").read_text() + "# changed\n")
+    (xps / "new.yaml").write_text("{id: new, module: proj.training}")
+    (xps / "staged.yaml").write_text("{id: staged, module: proj.training}")
+    git(repository, "add", "xps/staged.yaml")
+    args = ("xps", "--perform", "--remove-yaml")
+    output = convert(repository, *args, code=1)
+    assert "xps/mult.yaml: kept, not committed" in output
+    assert "xps/new.yaml: kept, not tracked by git" in output
+    assert "xps/staged.yaml: kept, not committed" in output
+    kept = {"mult.yaml", "new.yaml", "staged.yaml", "other.yaml"}
+    assert yaml_files(repository) == kept
+
+    convert(repository, *args, "--force-remove")
+    assert yaml_files(repository) == {"other.yaml"}
+
+
+def test_remove_no_git(project, monkeypatch):
+    # The temporary folder might be in a repository
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(project.parent.resolve()))
+    before = yaml_files(project)
+    args = ("xps", "--perform", "--remove-yaml")
+    output = convert(project, *args, code=1)
+    assert "xps/mult.yaml: kept, not in a git repository" in output
+    assert yaml_files(project) == before
+    convert(project, *args, "--force-remove")
+    assert yaml_files(project) == {"other.yaml"}
+
+
+def test_force_remove_alone(project):
+    convert(project, "xps", "--perform", "--force-remove", code=2)
