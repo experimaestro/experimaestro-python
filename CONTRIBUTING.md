@@ -177,7 +177,8 @@ Checks:
 change (older servers refuse it, asking to upgrade experimaestro on the remote
 host); changing the encoding of a method is a major one. On a major change,
 record in `PROTOCOL_MIN_VERSIONS` the first experimaestro version speaking it:
-the minor version following the last release (2.13 after 2.12.x).
+the version following the last release (e.g. 2.13 after 2.12.x, or 3.0 for a
+major release).
 
 ## Pull requests
 

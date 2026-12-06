@@ -532,7 +532,7 @@ experimaestro --ssh host:/workspace --remote-xpm experimaestro monitor --web
 The local and remote experimaestro versions should be compatible. The protocol
 version is checked on connection: when the major versions differ, the
 connection is refused with a message telling which side to upgrade, and to
-which version (experimaestro 2.13 or later speaks the current protocol). For
+which version (experimaestro 3.0 or later speaks the current protocol). For
 best results, use the same version on both sides.
 
 A remote experimaestro older than the local one, with the same major protocol

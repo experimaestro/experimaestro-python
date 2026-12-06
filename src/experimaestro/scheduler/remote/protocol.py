@@ -54,8 +54,9 @@ PROTOCOL_VERSION = "3.0"
 
 #: The first experimaestro version speaking each major protocol version. When
 #: the major version changes, add the next minor version after the last
-#: release (e.g. 2.13 after 2.12.x): it tells which version to upgrade to.
-PROTOCOL_MIN_VERSIONS = {"3": "2.13"}
+#: release (e.g. 2.13 after 2.12.x, or 3.0 when it is a major release): it
+#: tells which version to upgrade to.
+PROTOCOL_MIN_VERSIONS = {"3": "3.0"}
 
 
 def protocol_min_version(protocol_version: str) -> str | None:

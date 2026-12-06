@@ -410,7 +410,7 @@ def test_protocol_version_mismatch(remote_workspace, monkeypatch):
         lambda self, params: {**sync_info(self, params), "protocol_version": "2.0"},
     )
     with pytest.raises(
-        ConnectionError, match="Upgrade experimaestro on the remote host to >= 2.13"
+        ConnectionError, match="Upgrade experimaestro on the remote host to >= 3.0"
     ):
         pipe_client(remote_workspace.path)
 
@@ -420,7 +420,7 @@ def test_protocol_mismatch_message():
     from experimaestro.scheduler.remote.client import protocol_mismatch_message
 
     assert protocol_mismatch_message("2.4", "2.12.0").endswith(
-        "Upgrade experimaestro on the remote host to >= 2.13."
+        "Upgrade experimaestro on the remote host to >= 3.0."
     )
     # A newer remote host (its protocol not known here)
     assert protocol_mismatch_message("4.0", "3.1.0").endswith(
