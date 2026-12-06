@@ -2785,7 +2785,8 @@ class ResumableTask(Task):
 
     Resumable tasks can be restarted if they are stopped by a time limit
     (e.g., SLURM job timeout). The task directory and dynamic outputs are
-    preserved across restarts to allow checkpoint recovery.
+    preserved whenever the task runs again, to allow checkpoint recovery (the
+    directory of other tasks is cleaned first).
     """
 
     def remaining_time(self) -> float | None:

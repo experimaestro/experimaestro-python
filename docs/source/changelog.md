@@ -12,7 +12,7 @@ Task identifiers are computed as before: the jobs already run are reused.
 
 ### Breaking changes
 
-What 2.x deprecated is removed:
+What 2.x deprecated is removed or changed:
 
 - **Bare defaults** (`x: Param[int] = 23`) and `field(ignore_default=X)` raise
   a `TypeError`: write `field(default=X, ignore_default=True)` (same
@@ -36,6 +36,10 @@ What 2.x deprecated is removed:
   `configmethod`, `config_only`, `typingutils.get_list`, and the aliases
   `ExperimentTUI`, `TaggedValue`, `LockManagerThread`, `EffectiveConfig` and
   `EffectivePartition`.
+- **The directory of a task is cleaned before it runs again** (e.g. after a
+  failure), as announced by a warning in 2.x: use a
+  [`ResumableTask`](experiments/task.md#resumable-tasks) to keep its files
+  (checkpoints).
 - Monitoring a remote workspace over SSH requires experimaestro 3.0 on both
   sides (protocol 3.0); the default setup runs the same version on the cluster.
 

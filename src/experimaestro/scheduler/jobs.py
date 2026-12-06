@@ -498,6 +498,14 @@ class Job(BaseJob, Resource):
             xp._no_environmental_impact for xp in experiments
         )
 
+    def _load_from_status_dict(self, status_dict: dict) -> None:
+        # Whether the task is resumable depends on its class, not on what it
+        # was when it last ran (the directory of a task that has become
+        # resumable must not be cleaned)
+        resumable = self.resumable
+        super()._load_from_status_dict(status_dict)
+        self.resumable = resumable
+
     def prepare(self, overwrite=False):
         """Prepare all files before starting a task
 

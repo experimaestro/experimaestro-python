@@ -166,7 +166,10 @@ below), consolidates them.
    (held until the process exits), acquire the **job lock**, acquire tokens
    (under `ipc.lock`: re-read holders, purge orphans, create
    `jobs/<task_id>@<hash>.json` atomically).
-4. Under the job lock: create the directory, delete old event files, unlink
+4. Under the job lock: create the directory, or remove its content if the job
+   already ran (`status.json`) and is not resumable (but the job lock and `.experimaestro/`; not if it is a
+   symlink, or if another scheduler ran the job meanwhile: `.done` or live
+   `.pid`); delete old event files, unlink
    `.done`/`.failed`, write `status.json`; rotate logs on a resumable retry;
    write `params.json`, the script(s); launch; write `<name>.pid`, then
    `status.json` (SCHEDULED); add the process to the token files; write

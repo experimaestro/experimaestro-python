@@ -1,5 +1,6 @@
 import json
 import logging
+import shutil
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -883,6 +884,64 @@ class Scheduler(StateProvider, threading.Thread):
         if dest is not None:
             logger.info("Auto-recovered job %s from folder into %s", job, dest)
 
+    async def _clean_job_directory(self, job: Job) -> None:
+        """Remove what a previous run left in the directory of a job
+
+        Called with the job lock held, when the job is about to start. The job
+        lock file and the ``.experimaestro`` folder (status) are kept. Nothing
+        is removed if:
+
+        - the task is resumable;
+        - the job was never started (no ``status.json``);
+        - the directory is a symbolic link (its content is elsewhere, e.g. in
+          an archive folder);
+        - the job was started by another experiment while this one was waiting
+          for the lock, and is done or still running.
+        """
+        directory = job.path
+        if job.resumable or directory.is_symlink() or not job.status_path.exists():
+            return
+
+        if job.donepath.exists() or await self._has_live_process(job):
+            logger.warning(
+                "Job %s was run by another process: its directory is not cleaned", job
+            )
+            return
+
+        # In a thread: there can be many files to remove
+        kept = {job.lockpath.name, job.xpm_dir.name}
+        await asyncio.to_thread(self._remove_content, directory, kept)
+
+    @staticmethod
+    async def _has_live_process(job: Job) -> bool:
+        """Whether the process of the PID file is running"""
+        from experimaestro.connectors import Process
+
+        try:
+            pinfo = json.loads(job.pidpath.read_text())
+            process = Process.fromDefinition(job.launcher.connector, pinfo)
+            return process is not None and await process.aio_isrunning()
+        except FileNotFoundError:
+            return False
+        except Exception:
+            # No such process
+            logger.debug("No process for job %s", job, exc_info=True)
+            return False
+
+    @staticmethod
+    def _remove_content(directory: Path, kept: set[str]) -> None:
+        """Remove the content of a directory (symbolic links are not followed)"""
+        for path in directory.iterdir():
+            if path.name in kept:
+                continue
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            except OSError as e:
+                logger.warning("Could not remove %s of a previous run: %s", path, e)
+
     def _cleanup_job_marker_files(self, job: Job) -> None:
         """Clean up old marker files (.done/.failed) from previous runs
 
@@ -1479,21 +1538,8 @@ class Scheduler(StateProvider, threading.Thread):
                     directory = job.path
                     logger.debug("Making directories job %s...", directory)
 
-                    # Warn about directory cleanup for non-resumable tasks
-                    # (only once per task type)
-                    xpmtype = job.config.__xpmtype__
-                    if (
-                        directory.is_dir()
-                        and not job.resumable
-                        and not xpmtype.warned_clean_not_resumable
-                    ):
-                        xpmtype.warned_clean_not_resumable = True
-                        logger.warning(
-                            "In a future version, directory will be cleaned up for "
-                            "non-resumable tasks (%s). Use ResumableTask if you want "
-                            "to preserve the directory contents.",
-                            xpmtype.identifier,
-                        )
+                    # A task that is not resumable starts afresh
+                    await self._clean_job_directory(job)
 
                     if not directory.is_dir():
                         directory.mkdir(parents=True, exist_ok=True)

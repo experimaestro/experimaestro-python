@@ -106,6 +106,9 @@ require changes:
 - **Workspaces of experimaestro 1.x** (an `xp/` folder) are refused: migrate
   them with experimaestro 2.x first,
   `uvx --from 'experimaestro<3' experimaestro --workdir PATH workspace migrate v1-to-v2`.
+- **A task that runs again starts from an empty directory.** 2.x kept the files
+  of the failed run, and warned that this would change: a task that reuses
+  them, such as checkpoints, must now be a `ResumableTask` (which keeps them).
 - **Remote workspaces need 3.0 on both sides.** The protocol used to monitor a
   workspace over SSH changed: a 3.0 client refuses a 2.x server (and the
   reverse) with a message saying which side to upgrade. Nothing to do with the

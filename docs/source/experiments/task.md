@@ -265,7 +265,7 @@ retry count) when it is submitted again, like any failed task.
 
 - **Checkpointing**: Your task should save progress to checkpoints and check for existing checkpoints on startup
 - **Idempotency**: The task should produce the same results whether run once or restarted multiple times
-- **Directory preservation**: Unlike regular tasks, the task directory is preserved between retries to maintain checkpoints
+- **Directory preservation**: Unlike regular tasks (see [Task directory](#task-directory)), the task directory is preserved whenever the task runs again, to maintain checkpoints
 - **Non-timeout failures**: Only timeout failures trigger retries. Other errors (out of memory, bugs, etc.) will not retry
 - **Cluster time limits**: The launcher file can accept durations longer than the partition limit for resumable tasks, and run them in several slices (see {ref}`long-jobs`)
 
@@ -535,6 +535,11 @@ When the task, submitted to the scheduler with `.submit(...)`,  is run,
 
 All the task output should be located in the directory
 `[EXPERIMENT_FOLDER]/jobs/[QUALIFIED_NAME]/[JOB_ID]`
+
+When a task runs again (e.g. after a failure), **what its previous run left in
+this directory is removed first**, logs included: a task always starts from an
+empty directory. Use a [resumable task](#resumable-tasks) to keep the files
+(checkpoints, partial results). Until experimaestro 3.0, the files were kept.
 
 
 Inside this directory, we have
