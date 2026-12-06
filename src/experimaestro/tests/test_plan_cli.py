@@ -115,7 +115,7 @@ def test_expression_with_variable_names(run, tmp_path):
     module = tmp_path / "named_plans_fixture.py"
     module.write_text(
         "from experimaestro.experiments.plan import ExperimentDef, grid, named\n"
-        "import plans_fixture as other\n"
+        "import named_plans_other as other\n"
         "from plans_fixture import base, p, train\n\n"
         "layers = grid(p.model.layers, [2, 4])\n"
         "checks = named('small', {p.model.dim: 8}) + {p.decay: 0.5}\n"
@@ -124,6 +124,10 @@ def test_expression_with_variable_names(run, tmp_path):
         "    experiment=train,\n"
         "    plan=(xp.plan >> grid(p.seed, [1, 2])) + other.ablation.plan,\n"
         ")\n"
+    )
+    # A module of the same folder (the module above is a top-level one)
+    (tmp_path / "named_plans_other.py").write_text(
+        "from plans_fixture import ablation\n"
     )
     sys.path.insert(0, str(tmp_path))
     try:
@@ -145,6 +149,96 @@ def test_expression_with_variable_names(run, tmp_path):
     finally:
         sys.path.remove(str(tmp_path))
         sys.modules.pop("named_plans_fixture", None)
+        sys.modules.pop("named_plans_other", None)
+
+
+LIBRARY = (
+    "from experimaestro.experiments.plan import grid\n"
+    "from plans_fixture import p\n\n"
+    "seeds = grid(p.seed, [1, 2])\n"
+)
+EXPERIMENT = (
+    "from experimaestro.experiments.plan import ExperimentDef\n"
+    "import fake_library\n"
+    "from plans_fixture import p, train\n\n"
+    "xp = ExperimentDef(experiment=train, plan=fake_library.seeds + {p.decay: 1})\n"
+)
+
+
+def _fake_library(monkeypatch, folder: Path):
+    """A module outside the experiment's project, imported by it"""
+    import importlib.util
+
+    folder.mkdir()
+    (folder / "fake_library.py").write_text(LIBRARY)
+    spec = importlib.util.spec_from_file_location(
+        "fake_library", folder / "fake_library.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "fake_library", module)
+    spec.loader.exec_module(module)
+
+
+def test_expression_names_from_the_project_only(run, tmp_path, monkeypatch):
+    # The plans held by the modules of another project are not named
+    _fake_library(monkeypatch, tmp_path / "library")
+
+    # In a package: only the modules of the same top-level package
+    package = tmp_path / "pkgnames"
+    (package / "xps").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "xps" / "__init__.py").write_text("")
+    (package / "local.py").write_text(LIBRARY)
+    (package / "xps" / "seeds.py").write_text(EXPERIMENT)
+    (package / "xps" / "local_seeds.py").write_text(
+        EXPERIMENT.replace("import fake_library", "from pkgnames import local").replace(
+            "fake_library.seeds", "local.seeds"
+        )
+    )
+    result = run(str(package / "xps" / "seeds.py"), "--list-patches")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[0] == "# grid(seed, [1, 2]) + {decay: 1}"
+    result = run(str(package / "xps" / "local_seeds.py"), "--list-patches")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[0] == "# local.seeds + {decay: 1}"
+
+    # A top-level module: only the modules under its folder
+    folder = tmp_path / "toplevel"
+    folder.mkdir()
+    (folder / "toplevel_seeds.py").write_text(EXPERIMENT)
+    try:
+        result = run(str(folder / "toplevel_seeds.py"), "--list-patches")
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines()[0] == "# grid(seed, [1, 2]) + {decay: 1}"
+    finally:
+        sys.path.remove(str(folder))
+        sys.modules.pop("toplevel_seeds", None)
+
+
+def test_same_project(tmp_path):
+    from types import ModuleType
+
+    from experimaestro.experiments.plan.render import same_project
+
+    def module(name: str, file: Path | None = None) -> ModuleType:
+        m = ModuleType(name)
+        m.__file__ = str(file) if file else None
+        return m
+
+    xp = module("myproject.xps.seeds")
+    assert same_project(xp, module("myproject"))
+    assert same_project(xp, module("myproject.experiment"))
+    assert not same_project(xp, module("myprojectx"))
+    assert not same_project(xp, module("numpy"))
+
+    top = module("seeds", tmp_path / "seeds.py")
+    assert same_project(top, module("experiment", tmp_path / "experiment.py"))
+    assert same_project(top, module("sub.mod", tmp_path / "sub" / "mod.py"))
+    assert not same_project(top, module("numpy", tmp_path.parent / "numpy.py"))
+    venv = tmp_path / ".venv" / "lib" / "site-packages" / "numpy" / "__init__.py"
+    assert not same_project(top, module("numpy", venv))
+    assert not same_project(top, module("builtin_like"))
 
 
 def test_plain_run_function(run):

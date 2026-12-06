@@ -8,8 +8,10 @@ Plans held in variables are written with the variable name when a mapping
 """
 
 import json
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -206,19 +208,58 @@ def _labels(values: Mapping[str, Any], prefix: str = "") -> dict[int, str]:
     return result
 
 
+def _library_paths() -> list[Path]:
+    """The folders of the installed packages (and of the standard library)"""
+    prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
+    return [Path(p).resolve() for p in prefixes]
+
+
+def same_project(module: ModuleType, other: ModuleType) -> bool:
+    """True if ``other`` belongs to the project of ``module``
+
+    In a package (``myproject.xps.penalties_seeds``), the modules of the same
+    top-level package (``myproject``, ``myproject.*``). A top-level module
+    (a file imported from its folder) has no package: the modules whose file
+    is under its folder, except the installed packages (a virtual environment
+    in the folder).
+    """
+    name = module.__name__
+    if "." in name or "__path__" in vars(module):
+        top = name.split(".", 1)[0]
+        return other.__name__ == top or other.__name__.startswith(f"{top}.")
+    if not module.__file__ or not other.__file__:
+        return False
+    folder = Path(module.__file__).resolve().parent
+    path = Path(other.__file__).resolve()
+    if not path.is_relative_to(folder):
+        return False
+    if {"site-packages", "dist-packages"} & set(path.parts):
+        return False
+    return not any(
+        path.is_relative_to(prefix) and not folder.is_relative_to(prefix)
+        for prefix in _library_paths()
+    )
+
+
 def module_names(module: ModuleType) -> dict[int, str]:
     """The names of the plans of a module, for :func:`render`
 
     The module's variables holding a plan, a patch or a recorder give their
     name, those holding a definition ``name.plan``; through the modules it
     imports (``import myproject.xps.penalties as penalties``), the variables
-    of these modules give ``penalties.base``, ``penalties.xp.plan``, ... The
-    module's own variables come first.
+    of these modules give ``penalties.base``, ``penalties.xp.plan``, ... Only
+    the modules of the same project are used (see :func:`same_project`): the
+    plans of a library are not given names. The module's own variables come
+    first.
     """
     variables = vars(module)
     result = _labels(variables)
     for name, value in variables.items():
-        if isinstance(value, ModuleType) and not name.startswith("_"):
+        if (
+            isinstance(value, ModuleType)
+            and not name.startswith("_")
+            and same_project(module, value)
+        ):
             for key, label in _labels(vars(value), f"{name}.").items():
                 result.setdefault(key, label)
     return result

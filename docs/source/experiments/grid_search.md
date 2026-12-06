@@ -413,7 +413,7 @@ experiment's module are written with their names, so that
 | --- | --- |
 | a variable of the module (plan, patch or recorder) | its name: `penalty_grid` |
 | `d.plan` of a definition `d` of the module | `d.plan` |
-| a variable of an imported module (`from myproject.xps import penalties`) | `penalties.xp.plan`, `penalties.base` |
+| a variable of an imported module of the project (`from myproject.xps import penalties`) | `penalties.xp.plan`, `penalties.base` |
 | a `@patch` function | the function name: `base` |
 | `{p.lr: 5e-4, p.encoder.normalized: True}` | `{lr: 0.0005, encoder.normalized: True}` |
 | `named("low-lr", q)` | `named("low-lr", <q>)` |
@@ -426,6 +426,12 @@ The values are written as in Python (`repr`, `Color.RED` for an enum);
 `-c` options are shown as a last patch (`... >> {seed: 3}`). A YAML file
 gives no expression. `str(plan)` does not know the variable names: only the
 `@patch` functions keep a name there.
+
+The imported modules of the project are those of the experiment's top-level
+package (`myproject` and `myproject.*` for `myproject.xps.penalties_seeds`);
+for an experiment file outside any package, those whose file is under its
+folder (installed packages excepted). The plans of other modules (a library)
+are written expanded.
 
 ### Resolution
 
