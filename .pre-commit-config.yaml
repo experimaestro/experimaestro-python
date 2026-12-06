@@ -23,6 +23,14 @@ repos:
     entry: '(FIXME:|TODO:)'
     language: pygrep
     types: [python]
+  - id: docs-no-deprecated-defaults
+    name: No deprecated parameter defaults in the documentation
+    # x: Param[int] = 23, or field(ignore_default=23): use
+    # field(default=23, ignore_default=True) (or field(default=23))
+    entry: '(^\s+\w+: (Param|Meta)\[.*\] = (?!field\())|(field\(ignore_default=(?!True\b|False\b|\.\.\.\)|<value>\)))'
+    language: pygrep
+    files: ^(docs/source/.*\.md|README\.md|CONTRIBUTING\.md)$
+    exclude: ^docs/source/changelog\.md$
   - id: webui-build-sync
     name: WebUI build in sync with app/
     entry: scripts/check-webui-build.sh

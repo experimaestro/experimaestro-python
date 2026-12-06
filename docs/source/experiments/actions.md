@@ -157,5 +157,5 @@ print(info.actions)  # dict[str, Action]
   registers an `ExportBestModel` action that picks the best CNN by
   validation accuracy and copies its parameters to a user-chosen path.
 - FAQ: [How do I run code after my experiment finishes?](../faq.md#how-do-i-run-code-after-my-experiment-finishes)
-- [Prepare configurations](config.md#prepare-configurations-data-preparation)
+- [Prepare configurations](prepare.md)
   — the analogous mechanism for code that runs *before* tasks.

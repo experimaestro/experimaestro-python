@@ -9,7 +9,7 @@ serves the monitoring interfaces.
 
 |  | {py:class}`~experimaestro.experiment` context manager | `experimaestro run` |
 |---|---|---|
-| Parameters | Written in Python | A plan (`xps/penalties.py`), or a `YAML` file (one configuration) |
+| Parameters | Written in Python | A `YAML` file (or a [plan](experiments/plans.md), alpha) |
 | Workspace | Given explicitly | Selected from the [settings](settings.md) |
 | Best for | Notebooks, one-off scripts, tests | Projects, reproducible runs, parameter sweeps |
 
@@ -33,25 +33,35 @@ with experiment("/path/to/workspace", "my-experiment", python_path=["src"]) as x
     ...
 ```
 
-or through the command line. The runs of an experiment are written as a
-[plan](experiments/grid_search.md#plans) (alpha) in a Python file (a grid of
-learning rates, ablations, several seeds), and a YAML file gives a single
-configuration (YAML files can also still declare a
-[grid search](experiments/grid_search.md#grid-search-in-yaml-files)):
+With `experimaestro run`, the experiment is a `run(helper, cfg)` function and
+its parameters are given by a YAML file, which can also declare a
+[grid search](experiments/grid_search.md#grid-search-in-yaml-files) over
+some of them:
 
 ```sh
-# The experiment of myproject/xps/penalties.py: all its runs, or one of them
-experimaestro run myproject/xps/penalties.py
-experimaestro run myproject/xps/penalties.py --patch penalty=0.05
+# Runs the experiment described by params.yaml (see the tutorial)
+experimaestro run params.yaml
 
-# One configuration, e.g. the best one of the plan, exported as a YAML file
-experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
-experimaestro run best.yaml
+# Overrides a value from the command line
+experimaestro run -c learning_rate=0.01 params.yaml
 ```
 
-The second form is the recommended one for anything you intend to re-run — see
-[Grid search](experiments/grid_search.md) for plans and
-[The CLI experiment runner](experiments/cli-runner.md) for YAML files.
+This is the recommended form for anything you intend to re-run — see
+[The CLI experiment runner](experiments/cli-runner.md).
+
+:::{note} Plans (alpha)
+[Plans](experiments/plans.md) declare the runs of an experiment in
+a Python file (a grid of learning rates, ablations, several seeds) and will
+eventually replace grid search in YAML files; the YAML file then gives a
+single configuration:
+
+```sh
+experimaestro run myproject/xps/penalties.py                        # all the runs
+experimaestro run myproject/xps/penalties.py --patch penalty=0.05   # one of them
+```
+
+They are in alpha: try them, but expect their API to change.
+:::
 
 ## Good practices
 
@@ -118,7 +128,7 @@ is what makes results reusable across runs. Renaming a parameter, changing its
 type, or renaming a task class changes that hash: previous results become
 unreachable and are silently recomputed.
 
-- give a parameter a default with `field(ignore_default=X)` (ignored in the
+- give a parameter a default with `field(default=X, ignore_default=True)` (ignored in the
   identifier) or `field(default=X)` (always part of it), never with a bare
   `x: Param[int] = 23`
 - pin a task identifier with `__xpmid__` so that renaming the class is free
@@ -137,12 +147,14 @@ your settings, so the same experiment code runs locally and on a cluster.
 
 Two things are worth setting up early:
 
-- **Limit concurrency** with a token when a resource is scarce — the scheduler
-  will hold the jobs back rather than let them fail:
+- **Limit concurrency** with a [token](experiments/tokens.md) when a resource
+  is scarce — the scheduler will hold the jobs back rather than let them fail:
 
   ```python
   with experiment(workdir, "my-experiment") as xp:
-      xp.token = xp.token("main", 4)  # at most 4 jobs at a time
+      gpu = xp.token("gpu", 4)
+      for lr in learning_rates:
+          gpu(1, Learn.C(lr=lr)).submit()  # at most 4 at a time
   ```
 
 - **Survive walltime limits** by deriving long tasks from
@@ -186,7 +198,7 @@ experimaestro --workdir /path/to/workspace workspace orphans
 - keep `dirty_git: error` on experiments meant to be reproducible, so that a
   result can always be traced back to a commit
 - a plan tags the parameters its runs vary (see
-  [Tags and ids](experiments/grid_search.md#tags-and-ids)); the
+  [Tags and ids](experiments/plans.md#tags-and-ids)); the
   [analysis](experiments/analysis.md) tools then group results by tag rather
   than by directory name
 

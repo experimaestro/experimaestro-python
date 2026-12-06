@@ -15,7 +15,7 @@ class Dataset(Config):
     seed: Param[int]
     """Random seed (two seeds give two different datasets)"""
 
-    noise: Param[float] = field(ignore_default=0.1)
+    noise: Param[float] = field(default=0.1, ignore_default=True)
     """Standard deviation of the noise"""
 
     def points(self) -> list[tuple[float, float]]:
@@ -47,7 +47,7 @@ class Learn(Task):
     lr: Param[float]
     """Learning rate"""
 
-    epochs: Param[int] = field(ignore_default=100)
+    epochs: Param[int] = field(default=100, ignore_default=True)
     """Number of passes over the data"""
 
     model_path: Meta[Path] = field(default_factory=PathGenerator("model.json"))

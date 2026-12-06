@@ -1,32 +1,45 @@
 # Jupyter Integration
 
-Experimaestro have several utility functions that helps
-integrating with jupyter.
+Experimaestro provides a few helpers for notebooks (they require
+`ipywidgets`). Outside of these helpers, an experiment can also be used in a
+notebook as anywhere else, with the {py:class}`~experimaestro.experiment`
+context manager.
 
-## Starting the experimaestro server
+## Starting an experiment from a notebook
 
-A widget can be used to control the starting/stopping of the
-experimaestro server
+`serverwidget` starts an experiment, with its web interface, and displays a
+button to stop and restart it. Tasks submitted in the following cells belong to
+this experiment:
 
 ```python
 from experimaestro.utils.jupyter import serverwidget
 
 
-def settoken(xp):
-    # Set some useful variables
-    xp.token = xp.current.token("main", 1)
+def setup(widget):
+    # Called each time the experiment starts: widget.current is the experiment
+    widget.gpu = widget.current.token("gpu", 1)
 
 
-xp = serverwidget("ri/intro", port=12500)
+# "ri/intro" is both the workspace folder and the experiment ID
+xpw = serverwidget("ri/intro", port=12500, hook=setup)
 ```
+
+The cell prints the address of the web interface. Submitting a task then
+works as in a script:
+
+```python
+xpw.gpu(1, Learn.C(epochs=100)).submit()
+```
+
+See [Tokens](experiments/tokens.md) for `token`.
 
 ## Monitoring a job
 
-Jobs can be monitored directly with `jobmonitor` that will display the progress (if the
-information is provided by the task) and wait for the job to complete.
+`jobmonitor` displays the progress of a job (if the task reports it, see
+{py:func}`~experimaestro.progress`) and waits for it to complete:
 
 ```python
 from experimaestro.utils.jupyter import jobmonitor
 
-jobmonitor(myjob.submit())
+jobmonitor(Learn.C(epochs=100).submit())
 ```

@@ -17,7 +17,7 @@ to this requirement.
 
 ## Controlling tasks
 
-### Wait a for a task to complete
+### Wait for a task to complete
 
 ```python
 # Submit the task
@@ -61,7 +61,7 @@ writes (typically a tool-managed cache like
 prep runs before each dependent task, plus each task gets its usual
 `workspace/jobs/<task-id>/<hash>/` folder for outputs and logs.
 
-See [Prepare configurations](experiments/config.md#prepare-configurations-data-preparation)
+See [Prepare configurations](experiments/prepare.md)
 for the full design and the [MNIST demo](https://github.com/experimaestro/experimaestro-demo)
 for a worked example.
 
@@ -117,7 +117,7 @@ that check, and not the job's `.done` marker, is what decides whether the
 work still has to be done. Downstream identifiers are unaffected, so moving
 a preparation to a job does not invalidate anything you have already
 computed. See
-[Preparing as a job](experiments/config.md#preparing-as-a-job).
+[Preparing as a job](experiments/prepare.md#preparing-as-a-job).
 
 ## Post-experiment workflows
 
@@ -176,13 +176,13 @@ task.instance(context).execute()
 
 The main problem with this approach is that resources are shared between experimaestro and the task
 
-### How to Debug a failed task ?
+### How to debug a failed task?
 If a task failed, you can rerun it with [debugpy](https://github.com/microsoft/debugpy).
 
-#### Using vsCode
+#### Using VS Code
 If the task is already generated, you can run it with the [python debugger](https://code.visualstudio.com/docs/python/debugging) directly within vsCode.
 - open the task python file `.../HASHID/task_name.py`.
-- Run the dubugger Using the following configuration:
+- Run the debugger using the following configuration:
 
 In `.vscode/launch.json` :
 ```json5

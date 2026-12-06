@@ -28,7 +28,8 @@ Unlike traditional schedulers, Experimaestro focuses on the **experimental logic
 
 The full documentation is at [experimaestro-python.readthedocs.io](https://experimaestro-python.readthedocs.io):
 
-- [Tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html) — set up your first workspace and run a basic experiment (training a CNN on MNIST).
+- [Installation](https://experimaestro-python.readthedocs.io/en/stable/installation.html) — requirements, optional extras, and installing on a cluster.
+- [Tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html) — the main concepts on a small example that runs in seconds (fitting a line); the [experimaestro-demo](https://github.com/experimaestro/experimaestro-demo) repository applies them to a CNN trained on MNIST.
 - [Configurations](https://experimaestro-python.readthedocs.io/en/stable/experiments/config.html) & [Tasks](https://experimaestro-python.readthedocs.io/en/stable/experiments/task.html) — define parameters, dependencies and execution logic.
 - [Launchers](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html) & [Connectors](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html) — control where and how your code runs.
 - [How it differs](https://experimaestro-python.readthedocs.io/en/stable/index.html#difference-with-other-projects) from Slurm, OAR, Comet, Sacred and other experiment managers.

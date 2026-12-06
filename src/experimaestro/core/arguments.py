@@ -263,7 +263,7 @@ Example::
     class MyConfig(Config):
         name: Param[str]
         count: Param[int] = field(default=10)
-        threshold: Param[float] = field(ignore_default=0.5)
+        threshold: Param[float] = field(default=0.5, ignore_default=True)
 """
 
 optionHint = _Param(ignored=True)

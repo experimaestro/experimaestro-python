@@ -108,17 +108,17 @@ experimaestro run [OPTIONS] FILE.py[:NAME]   # the experiment definition of a Py
 experimaestro run [OPTIONS] MODULE[:NAME]    # the same, from a module
 ```
 
-See [Plans](experiments/grid_search.md#plans) for experiment definitions (a
+See [Plans](experiments/plans.md) for experiment definitions (a
 module with several of them and no `NAME` lists them). A YAML file gives a
 single configuration (`experiment: MODULE:NAME` to run one of a definition,
 see
-[Single configurations in YAML files](experiments/grid_search.md#single-configurations-in-yaml-files)).
+[Single configurations in YAML files](experiments/plans.md#single-configurations-in-yaml-files)).
 
 ### run Options
 
 | Option | Description |
 |--------|-------------|
-| `--run-mode MODE` | Set run mode: `NORMAL`, `DRY_RUN`, `GENERATE_ONLY`, or `PREPARE` |
+| `--run-mode MODE` | Set run mode: `NORMAL`, `DRY_RUN`, `GENERATE_ONLY`, or `PREPARE` (case-insensitive) |
 | `--workspace ID` | Use a workspace from settings by ID (same as `experimaestro -w ID run`) |
 | `--workdir PATH` | Specify working directory directly |
 | `--port PORT` | Port for web monitoring interface |
@@ -147,7 +147,7 @@ see
 - `PREPARE` - Run only data-preparation steps (every
   {py:class}`~experimaestro.Prepare` instance referenced by submitted tasks),
   skipping the tasks themselves. Useful for pre-warming caches before
-  running jobs on an offline cluster. See [Prepare configurations](./experiments/config.md#prepare-configurations-data-preparation).
+  running jobs on an offline cluster. See [Prepare configurations](./experiments/prepare.md).
 
 ## Job Control
 
@@ -538,7 +538,7 @@ See {ref}`slurm-python-environments`.
 ### Fix Bare Default Values
 
 The `refactor default-values` command helps migrate from deprecated bare default values
-to the explicit `field(ignore_default=...)` syntax:
+to the explicit `field(default=..., ignore_default=True)` syntax:
 
 ```bash
 # Dry run - shows what would be changed (default)
@@ -555,13 +555,13 @@ x: Param[int] = 23
 
 To the explicit form:
 ```python
-x: Param[int] = field(ignore_default=23)
+x: Param[int] = field(default=23, ignore_default=True)
 ```
 
 The tool:
 
 - Scans Python files for `Param`, `Meta`, or `Option` annotations with bare default values
-- Suggests converting to `field(ignore_default=...)` to maintain backwards compatibility
+- Suggests converting to `field(default=..., ignore_default=True)` to maintain backwards compatibility
 - Runs in dry-run mode by default (use `--perform` to apply changes)
 - Handles simple single-line defaults; multi-line defaults require manual intervention
 

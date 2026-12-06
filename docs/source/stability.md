@@ -15,7 +15,8 @@ section, or "(beta)" in a heading) and in their docstrings.
 | Feature | Level | Since | Notes |
 |---------|-------|-------|-------|
 | [Carbon tracking on Apple Silicon](experiments/carbon.md#apple-silicon) | Alpha | 2.0 | The counters cover the whole chip, and macOS 27 freezes most of them |
-| [Patches and plans](experiments/grid_search.md#plans) | Alpha | next release (after 2.12) | Will replace grid search in YAML files, which will be deprecated once plans are beta |
+| [SSH connector](connectors/index.md#connectors) (running tasks over SSH) | Alpha | — | Not functional at the moment; [remote workspaces](connectors/index.md#remote-workspaces) (monitoring over SSH) are stable |
+| [Patches and plans](experiments/plans.md) | Alpha | next release (after 2.12) | Will replace grid search in YAML files, which will be deprecated once plans are beta |
 | [Experiment actions](experiments/actions.md) | Beta | 2.3 (alpha) | |
 | [Auxiliary workspace folders](settings.md#auxiliary-folders-beta) (`backup`, `move`, `use`) | Beta | 2.4 | Replace `alt_workspaces` (deprecated); a warning is logged when they are used |
 | [SLURM pilot allocations](launchers/index.md#pilot-allocations-beta) | Beta | 2.9 | |

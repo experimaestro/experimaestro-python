@@ -13,12 +13,12 @@ experimaestro run full.yaml
 ```
 
 To run the experiment on several configurations (a grid of learning rates,
-ablations, several seeds), you can also write a plan (alpha) in a Python file
-(`experimaestro run myproject/xps/penalties.py`): see
-[Grid search](grid_search.md). A YAML file can also name such a definition
+ablations, several seeds), declare a [grid search](grid_search.md) in the YAML file, or write a
+[plan](plans.md) (alpha) in a Python file
+(`experimaestro run myproject/xps/penalties.py`). A YAML file can also name such a definition
 with `experiment: myproject.xps.penalties:xp` and give one configuration of
 it, e.g. the best one of the plan exported with `--patch ID --show`: see
-[Single configurations in YAML files](grid_search.md#single-configurations-in-yaml-files).
+[Single configurations in YAML files](plans.md#single-configurations-in-yaml-files).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within
@@ -63,7 +63,7 @@ The docstring of `run` gives the default `title` (its summary line) and
 `description` (the rest) of the experiment: the YAML file sets them only to
 replace them.
 A `run(helper, plan: Plan[Specification])` function (see
-[Plans](grid_search.md#plans)) also works: it receives a plan of one patch,
+[Plans](plans.md)) also works: it receives a plan of one patch,
 the file's configuration.
 
 with `full.yaml` located in the same folder:
@@ -153,7 +153,7 @@ your specification, a {py:class}`~experimaestro.experiments.ConfigSpec` field
 mirrors them (`model: ConfigSpec[Model]`, given in YAML as `model:
 {hidden_dim: 256}`), and `spec.model.to_config()` builds the configuration:
 see [Specifications from
-configurations](grid_search.md#specifications-from-configurations) for the
+configurations](plans.md#specifications-from-configurations) for the
 options, and how plans sweep these parameters.
 
 ## Pre-experiment setup

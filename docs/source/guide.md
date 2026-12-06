@@ -1,86 +1,91 @@
 # Guide to the documentation
 
-Where to find what, depending on what you are trying to do.
+Where to find what, depending on what you are trying to do. The words used
+throughout the documentation are defined in [Concepts](./concepts.md).
 
 ## I want to…
 
 | Goal | Page |
 |------|------|
+| Install experimaestro | [Installation](./installation.md) |
 | Run my first experiment | [Tutorial](./tutorial.md) |
 | Describe parameters and nested objects | [Configurations](./experiments/config.md) |
 | Write the code of a task, and its dependencies | [Tasks](./experiments/task.md) |
-| Compare many parameter combinations | [Grid search](./experiments/grid_search.md) |
-| Reuse the parameters of a configuration in a specification | [Specifications from configurations](./experiments/grid_search.md#specifications-from-configurations) |
+| Download or prepare data before the tasks | [Prepare configurations](./experiments/prepare.md) |
 | Launch an experiment, and do it right | [Running experiments](./experiments.md) |
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
-| Run on a cluster, or on another machine | [Launchers](./launchers/index.md) and [Connectors](./connectors/index.md) |
+| Compare many parameter combinations | [Grid search](./experiments/grid_search.md) (or [Plans](./experiments/plans.md), alpha) |
+| Lay out a project | [Experimaestro projects](./experiments/projects.md) |
+| Run on a cluster | [Launchers](./launchers/index.md) |
+| Follow a cluster's experiments from my laptop | [Connectors and remote machines](./connectors/index.md) |
+| Limit how many jobs run at the same time | [Tokens](./experiments/tokens.md) |
 | Watch what is running | [Interfaces](./interfaces.md) |
 | Share a workspace with colleagues | [Sharing a workspace](./experiments.md#sharing-a-workspace) |
 | Collect and plot results | [Analysis](./experiments/analysis.md) |
 | Measure the carbon footprint of a project | [Carbon footprint](./experiments/carbon.md) |
+| Understand why a task runs again, fails, or waits | [Troubleshooting](./troubleshooting.md) |
 | Understand what is written on disk | [Workspace layout](./experiments/workspace.md) |
+| Know which features may still change | [Feature stability](./stability.md) |
 | Look up a class or a command | [API reference](./api/index.md) and [CLI reference](./cli.md) |
 
 ## 🏁 Getting started
 
-If you are new to the project, start with the [Tutorial](./tutorial.md). It
-introduces the main concepts (configurations, tasks, experimental plans,
-launchers, monitoring) on a small example, and points to a complete project.
+If you are new to the project, [install it](./installation.md) and follow the
+[Tutorial](./tutorial.md). It introduces the main concepts (configurations,
+tasks, experimental plans, launchers, monitoring) on a small example, and
+points to a complete project.
 
-## 🧪 Building experiments
+## 🧪 Defining tasks
 
-Learn how to define your workflow:
-
-- [Configurations](./experiments/config.md): the heart of Experimaestro. Define
-  parameters, nested structures, and value classes.
+- [Configurations](./experiments/config.md): the heart of Experimaestro.
+  Define parameters, defaults, validation, and keep identifiers stable.
 - [Tasks](./experiments/task.md): define the execution logic and manage
   dependencies — including resumable tasks and dynamic outputs.
-- Experimental [Plans](./experiments/plan.md): compose tasks into complex
-  matrices and track them using tags.
-- [Experimaestro projects](./experiments/projects.md): how to lay out a project
-  — the package, the `run(helper, cfg)` entry point, the YAML configuration, and
-  the surrounding ecosystem.
+- [Advanced configurations](./experiments/config-advanced.md): composition,
+  partial identifiers, value classes and instance-based configurations.
+- [Prepare configurations](./experiments/prepare.md): download and prepare
+  data before the tasks, e.g. for offline clusters.
+- [Serialization](./serialization.md): save and reload configurations.
+- [Documenting](./documenting.md): document your own configurations.
 
-## ▶️ Running and monitoring
-
-Take an experiment from your editor to results:
+## ▶️ Running experiments
 
 - [Running experiments](./experiments.md): the two ways to launch an
   experiment, and the practices that keep results reusable — workspaces, shared
   workspaces, identifier stability, cluster runs, recovery.
+- [Submitting tasks and tags](./experiments/plan.md): writing the experiment
+  code, and tagging the values that vary.
 - [The CLI experiment runner](./experiments/cli-runner.md): the `YAML`
   configuration format and `experimaestro run`.
+- [Grid search](./experiments/grid_search.md) and [Plans](./experiments/plans.md)
+  (alpha): declare the runs of an experiment.
+- [Experimaestro projects](./experiments/projects.md): how to lay out a project.
+- [Settings](./settings.md): workspaces, auxiliary folders, remote workspaces,
+  and lock file permissions.
+- [Launchers](./launchers/index.md) (direct, SLURM), [Tokens](./experiments/tokens.md)
+  and [Connectors](./connectors/index.md): where and how the jobs run.
+
+## 📺 Monitoring and analysing
+
 - [Interfaces](./interfaces.md): follow experiments from the terminal UI, the
   web UI, or over SSH.
-- [Actions](./experiments/actions.md) and [Analysis](./experiments/analysis.md):
-  act on jobs, then collect and compare their results.
-- [Workspace layout](./experiments/workspace.md): what experimaestro writes on
-  disk, and how to read it.
+- [Analysis](./experiments/analysis.md) and [Actions](./experiments/actions.md):
+  collect and compare results, and act on them.
+- [Services](./services.md): expose long-running services from an experiment.
 - [Carbon footprint](./experiments/carbon.md): the energy and CO₂ of your jobs,
   for a whole project or group of experiments.
 
-## ⚙️ Execution and infrastructure
+## 🛠️ Help and how-to
 
-Control where and how your code runs:
-
-- [Launchers](./launchers/index.md): manage execution environments (Direct,
-  Slurm).
-- [Connectors](./connectors/index.md): abstract file access and command
-  execution (Local, SSH).
-- [Settings](./settings.md): workspaces, auxiliary folders, remote workspaces,
-  and lock file permissions.
-
-## 🛠️ Advanced tools
-
-- [Services](./services.md): expose long-running services from an experiment.
-- [Serialization](./serialization.md): save and reload configurations.
+- [Troubleshooting](./troubleshooting.md) and the [FAQ](./faq.md).
 - [Jupyter integration](./jupyter.md): interact with your experiments from
   notebooks.
-- [Documenting](./documenting.md): document your own configurations.
-- [Utilities](./utilities.md): miscellaneous helpers.
+- [Utilities](./utilities.md): copying experiments between workspaces.
 
 ## 📚 Reference
 
 - [API reference](./api/index.md): the classes and methods.
 - [CLI reference](./cli.md): every `experimaestro` command.
-- [FAQ](./faq.md) and [Changelog](./changelog.md).
+- [Workspace layout](./experiments/workspace.md): what experimaestro writes on
+  disk, and how to read it.
+- [Feature stability](./stability.md) and the [Changelog](./changelog.md).

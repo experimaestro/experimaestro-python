@@ -150,7 +150,9 @@ class RemoteAPI(ABC):
 
     @remote(mutates=True)  # the client then drops its cached answers
     @abstractmethod
-    def delete_experiment(self, experiment_id: str, ...) -> tuple[bool, str]: ...
+    def delete_experiment(
+        self, experiment_id: str, delete_jobs: bool = False
+    ) -> tuple[bool, str]: ...
 ```
 
 Nothing else is written for the remote workspaces: the server handles the

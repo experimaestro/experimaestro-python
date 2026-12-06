@@ -13,7 +13,7 @@ from experimaestro import Config, Task, Param, Meta, PathGenerator, field
 
 
 class ModelLearn(Task):
-    epochs: Param[int] = 100
+    epochs: Param[int] = field(default=100, ignore_default=True)
     model: Param[Model]
     parameters: Meta[Path] = field(default_factory=PathGenerator("parameters.pth"))
 
@@ -30,7 +30,7 @@ and some special variables are defined:
 
 - tags can be accessed as a dictionary using `self.__tags__`
 - task directory can is `self.__taskdir__`
-- when using [partial identifiers](./config.md#partial-identifiers), `self.__maintaskdir__` is the directory of the main task
+- when using [partial identifiers](./config-advanced.md#partial-identifiers), `self.__maintaskdir__` is the directory of the main task
 
 
 ## Tasks outputs and dependencies
@@ -218,7 +218,7 @@ from pathlib import Path
 
 
 class LongTraining(ResumableTask):
-    epochs: Param[int] = 1000
+    epochs: Param[int] = field(default=1000, ignore_default=True)
     checkpoint: Meta[Path] = field(default_factory=PathGenerator("checkpoint.pth"))
 
     def execute(self):
@@ -289,7 +289,7 @@ from pathlib import Path
 
 
 class LongTraining(ResumableTask):
-    epochs: Param[int] = 1000
+    epochs: Param[int] = field(default=1000, ignore_default=True)
     checkpoint: Meta[Path] = field(default_factory=PathGenerator("checkpoint.pth"))
 
     def execute(self):
@@ -343,7 +343,7 @@ from pathlib import Path
 
 
 class LongTraining(ResumableTask):
-    epochs: Param[int] = 1000
+    epochs: Param[int] = field(default=1000, ignore_default=True)
     checkpoint: Meta[Path] = field(default_factory=PathGenerator("checkpoint.pth"))
 
     def execute(self):

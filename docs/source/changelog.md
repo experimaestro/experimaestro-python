@@ -242,7 +242,7 @@ Provides:
 - `submit()` return type inference (including `task_outputs`)
 - `ConfigMixin` methods available on all Config subclasses
 
-#### [Partial Identifiers](experiments/config.md#partial-identifiers)
+#### [Partial Identifiers](experiments/config-advanced.md#partial-identifiers)
 
 Share directories across tasks that differ only in excluded parameters. This is particularly useful for:
 
@@ -262,9 +262,9 @@ class Learn(Task):
     )
 ```
 
-[Read more about partial identifiers...](experiments/config.md#partial-identifiers)
+[Read more about partial identifiers...](experiments/config-advanced.md#partial-identifiers)
 
-#### [Configuration Composition](experiments/config.md#composition-operator)
+#### [Configuration Composition](experiments/config-advanced.md#composition-operator)
 
 Compose configurations using the `@` operator. The operator automatically finds the parameter in the outer configuration that accepts the inner configuration's type:
 
@@ -282,7 +282,7 @@ model1 = Model.C(encoder=Encoder.C(hidden_size=256))
 model2 = Model.C() @ Encoder.C(hidden_size=256)
 ```
 
-[Read more about configuration composition...](experiments/config.md#composition-operator)
+[Read more about configuration composition...](experiments/config-advanced.md#composition-operator)
 
 #### [Flexible Deprecation](experiments/config.md#deprecating-a-configuration-or-attributes)
 
@@ -295,7 +295,7 @@ class OldConfig(Config): ...
 
 [Read more about deprecation...](experiments/config.md#deprecating-a-configuration-or-attributes)
 
-#### [Instance-Based Identity](experiments/config.md#instance-based-configurations)
+#### [Instance-Based Identity](experiments/config-advanced.md#instance-based-configurations)
 
 Distinguish between *shared* and *separate* instances with identical parameters using `InstanceConfig`. Essential for workflows where components can be tied or independent:
 
@@ -319,7 +319,7 @@ separate = DualEncoderModel.C(
 
 Backwards-compatible: first instance keeps its original identifier.
 
-[Read more about instance-based configurations...](experiments/config.md#instance-based-configurations)
+[Read more about instance-based configurations...](experiments/config-advanced.md#instance-based-configurations)
 
 #### [Workspace Auto-Selection](settings.md)
 
@@ -394,7 +394,7 @@ resulting in more predictable behavior and reduced race conditions.
 - **Environment tracking**: Git state and environment info saved for reproducibility
 - **Conflict warnings**: Warns on conflicting tag values with source location tracking
 - **Override warnings**: Warns when overriding arguments without `overrides=True` flag
-- **[`value_class` decorator](experiments/config.md#value-classes)**: Register external types as experimaestro values
+- **[`value_class` decorator](experiments/config-advanced.md#value-classes)**: Register external types as experimaestro values
 - **[Explicit default behavior](experiments/config.md#parameters)**: `field(ignore_default=...)` and `field(default=...)`
 - **[DynamicLauncher](launchers/index.md#dynamic-launcher)**: Select launchers dynamically based on priority
 - **[AcceleratorSpecification](launchers/index.md#accelerator-types)**: Cross-platform GPU support (CUDA, MPS, generic)

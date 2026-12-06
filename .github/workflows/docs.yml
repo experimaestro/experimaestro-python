@@ -1,0 +1,41 @@
+# Builds the documentation: warnings (broken cross-references, missing
+# anchors, invalid code blocks) fail the build. External links are checked
+# too, without failing it (external sites can be down).
+
+name: Documentation
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Needed for hatch-vcs to determine version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+
+      - name: Create an empty webui data (editable build)
+        run: mkdir -p src/experimaestro/webui/data
+
+      - name: Build the documentation (warnings are errors)
+        run: |
+          uv run --extra docs sphinx-build -W --keep-going -b html docs/source docs/build/html
+
+      - name: Check external links
+        continue-on-error: true
+        run: |
+          uv run --extra docs sphinx-build -b linkcheck docs/source docs/build/linkcheck

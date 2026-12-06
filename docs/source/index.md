@@ -16,6 +16,30 @@ Unlike traditional schedulers, Experimaestro focuses on the **experimental logic
 
 ![Experimaestro web UI](./img/webui-tasks.png)
 
+## At a glance
+
+```python
+from pathlib import Path
+from experimaestro import Task, Param, Meta, PathGenerator, field, experiment, tag
+
+
+class Learn(Task):
+    lr: Param[float]
+    epochs: Param[int] = field(default=100, ignore_default=True)
+    model_path: Meta[Path] = field(default_factory=PathGenerator("model.pt"))
+
+    def execute(self): ...  # train, then save to self.model_path
+
+
+with experiment("/path/to/workspace", "my-experiment") as xp:
+    for lr in [1e-3, 1e-2]:
+        Learn.C(lr=tag(lr)).submit()  # runs once per set of parameters
+```
+
+Each task runs in its own folder, named after a hash of its parameters: run
+the experiment again and the finished tasks are reused, change a parameter and
+only what depends on it runs.
+
 ## Why Experimaestro?
 
 Experimaestro solves common pain points in research workflows by providing:
@@ -32,7 +56,16 @@ Experimaestro solves common pain points in research workflows by providing:
 
 - 🌱 **[Carbon Footprint](./experiments/carbon.md)** Track the **energy and CO₂ of your jobs**, and add them up for a whole project or group of experiments, with per-experiment and per-task details.
 
----
+## Where to start
+
+- **New here?** [Install experimaestro](./installation.md), then follow the
+  [Tutorial](./tutorial.md): it introduces configurations, tasks,
+  experimental plans, launchers and monitoring on a small example.
+- **Looking for something specific?** The [Guide to the documentation](./guide.md)
+  says which page answers which question, and [Concepts](./concepts.md)
+  defines the vocabulary.
+- **Something does not work?** See [Troubleshooting](./troubleshooting.md)
+  and the [FAQ](./faq.md).
 
 ## Difference with Other Projects
 
@@ -72,73 +105,68 @@ Experimaestro's distinct features include:
    experiments declaratively, Experimaestro adopts an imperative approach,
    enhancing flexibility in complex experimental planning.
 
-## Where to start
-
-**New here?** The [Tutorial](./tutorial.md) walks you through your first
-experiment, introducing configurations, tasks, experimental plans, launchers
-and monitoring on a small example.
-
-**Looking for something specific?** The [Guide to the documentation](./guide.md)
-says which page answers which question.
-
-## Detailed Outline
-
 ```{toctree}
 ---
 maxdepth: 1
-caption: "Start here"
+caption: "Get started"
 ---
+installation
 tutorial
+concepts
 guide
 ```
 
 ```{toctree}
 ---
-maxdepth: 2
-caption: "Experiments"
+maxdepth: 1
+caption: "Define tasks"
 ---
 experiments/config
 experiments/task
-experiments/plan
-experiments/grid_search
-experiments
-experiments/cli-runner
-experiments/actions
-experiments/analysis
-experiments/projects
-experiments/workspace
-experiments/carbon
+experiments/config-advanced
+experiments/prepare
+serialization
+documenting
 ```
 
 ```{toctree}
 ---
 maxdepth: 1
-caption: "Execution"
+caption: "Run experiments"
 ---
+experiments
+experiments/plan
+experiments/cli-runner
+experiments/grid_search
+experiments/plans
+experiments/projects
+settings
 launchers/index
+experiments/tokens
 connectors/index
 ```
 
 ```{toctree}
 ---
 maxdepth: 1
-caption: "Misc"
+caption: "Monitor and analyse"
 ---
-serialization
-stability
-settings
-services
 interfaces
-utilities
+experiments/analysis
+experiments/actions
+services
+experiments/carbon
 ```
 
 ```{toctree}
 ---
 maxdepth: 1
-caption: "Integration"
+caption: "Help and how-to"
 ---
+troubleshooting
+faq
 jupyter
-documenting
+utilities
 ```
 
 ```{toctree}
@@ -148,8 +176,9 @@ caption: "Reference"
 ---
 api/index
 cli
+experiments/workspace
+stability
 changelog
-faq
 ```
 
 ```{toctree}
@@ -162,7 +191,6 @@ development/experiment
 development/filesystem-protocol
 development/api
 ```
-
 
 :::{note}
 Experimaestro and datamaestro are described in the following paper

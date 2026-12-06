@@ -1,12 +1,19 @@
-# Experimental plans
+# Submitting tasks and tags
 
-## Defining plans
+:::{note}
+This page is about writing the experiment code by hand. To declare the runs of
+an experiment (a grid of learning rates, seeds, ablations) rather than loop
+over them, see [Grid search](grid_search.md) (or [Plans](plans.md), alpha).
+:::
 
-Once tasks and configurations are defined, experiments are defined imperatively by combining them.
-In experimaestro, plans are defined imperatively which gives a lot of freedom.
+## Building and submitting tasks
 
-Configuration and task arguments can be set by using a constructor or assigning a member within
-the config/task instance, as in the example below:
+Once tasks and configurations are defined, an experiment combines them in
+plain Python code, which gives a lot of freedom: loops, conditions, functions
+building parts of the experiment.
+
+Configuration and task arguments can be set with the constructor or by
+assigning a member of the configuration, as in the example below:
 
 :::{admonition} Example
 :class: example
@@ -24,33 +31,24 @@ learnedmodel.submit()
 - line 3: Set the parameter `model` of the `Learn` task instance to `model`
 - line 4: Submit the task to the job scheduler
 
-Once a task is submitted, the value of its arguments cannot be changed (it is **sealed**).
-This allows to re-use configuration/tasks latter.
+Once a task is submitted, the value of its arguments cannot be changed (it is
+**sealed**), so that configurations and tasks can safely be reused afterwards.
 
 ### Unique job identifier
 
-When a task is submitted, a unique id is computed based on the value of its arguments.
-Parameters are ignored if:
+When a task is submitted, its identifier is computed from the values of its
+arguments (see [Configuration identifiers](config.md#configuration-identifiers)).
+Some arguments are left out:
 
-- They were defined with `ignored` set to `True`
-- They have a type `Path`
+- metadata (`Meta[...]`, e.g. a `PathGenerator` output path), and parameters
+  whose type is `Path` or {py:class}`~experimaestro.DataPath`;
+- arguments with a default given by `field(default=..., ignore_default=True)`, when their
+  value is the default.
 
-## Tokens
+## Limiting concurrency
 
-Tokens can be used to restrict the number of running jobs.
-
-```python
-# Creates a token with 3 "resources"
-# (resources are whatever you want)
-token = connector.createtoken("cpu", 3)
-
-# Add two tasks that needs 2 "resources" from the token
-# Those task won't be able to run at the same time
-# and one will wait until there are enough "resources"
-# before being run
-task1 = token(2, task)
-task2 = token(2, task)
-```
+Use a [token](tokens.md) to keep at most a given number of jobs running at the
+same time.
 
 (tags)=
 ## Tags
@@ -137,13 +135,14 @@ with experiment(
     "...main experimental folder path...", "experiment ID", port=12346
 ) as xp:
     model = Model.C()
+    gpu_token = xp.token("gpu", 1)
 
     # Experimental plan
     models = {}
     for dlen_max, n_tokens in product([50, 200], [100, 1000]):
         data = Data.C(n_tokens=tag(n_tokens))
         learn = Learn.C(data=data, model=model, dlen_max=tag(dlen_max))
-        learn.add_dependencies(token.dependency(1))
+        learn.add_dependencies(gpu_token.dependency(1))
         models[tagspath(learn)] = learn.submit().jobpath
 
     # Build a central "runs" directory to plot easily the metrics
@@ -159,8 +158,8 @@ with experiment(
 ```
 
 The product of lists above can also be declared rather than looped over, with
-[Grid search](grid_search.md): the experiment code then receives the
-resolved plan, and iterates over its runs.
+[Grid search](grid_search.md): the experiment code then receives one
+specification per combination of values.
 
 ## Event handlers
 
@@ -179,13 +178,13 @@ You can easily define command line arguments with [click](https://click.palletsp
 by using the {py:func}`~experimaestro.click.forwardoption` decorator
 
 ```python
-from experimaestro import Config, Param
+from experimaestro import Config, Param, field
 from experimaestro.click import forwardoption, arguments
 import click
 
 
 class MyModel(Config):
-    epochs: Param[int] = 100
+    epochs: Param[int] = field(default=100, ignore_default=True)
     "Number of learning epochs"
 
 
