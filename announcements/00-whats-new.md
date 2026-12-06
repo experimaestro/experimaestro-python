@@ -1,27 +1,39 @@
 ---
-title: "What's new since experimaestro 2.0"
+title: "Experimaestro 3.0"
 category: announcements
 ---
 
-Experimaestro 2.0 came out in February. Twelve minor releases
-later (2.12 is the current one), a lot has changed: the web UI was rebuilt,
-every command works on a workspace that lives on a cluster, SLURM jobs can share
-allocations, and a new way to declare experimental plans is on its way. This
-post opens a short series, one post per topic, published over the coming weeks.
+Experimaestro 3.0 is out. Twelve minor releases after 2.0 (February), a lot
+has changed: the web UI was rebuilt, every command works on a workspace that
+lives on a cluster, SLURM jobs can share allocations, and the carbon footprint
+of a project can be added up. 3.0 gathers all of this, and adds:
+
+- **Experimental plans** (alpha): the runs of an experiment declared as
+  patches combined in Python, now the recommended way to write parameter
+  sweeps;
+- **a file browser** in the web UI, previewing the files of a job folder, also
+  on a remote workspace;
+- **a reorganised documentation**, with an installation page, a glossary and a
+  troubleshooting guide (see below).
+
+This post opens a short series, one post per topic, published over the coming
+weeks. Features that arrived during 2.x are marked with the version that
+introduced them.
 
 ## The series
 
 Look for these titles in the [Announcements](https://github.com/experimaestro/experimaestro-python/discussions/categories/announcements) category:
 
 - **The web UI, rebuilt**: the same features as the TUI, links to every page,
-  the job filter with completion, and a file browser for job folders.
+  the job filter with completion, and a file browser for job folders (new
+  in 3.0).
 - **Monitoring: job details, inspector and dependency graphs**: failure
   reasons and details, where jobs run, the parameter inspector, and DAG
   drawings you can export.
 - **Remote (SSH) workspaces**: every command but `run` on a workspace that
   lives on a cluster, with automatic reconnection.
 - **Experimental plans for parameter sweeps (alpha)**: patches, `grid`, `named` and the
-  `+`, `*`, `>>` operators, one file per experiment (in the next release).
+  `+`, `*`, `>>` operators, one file per experiment (new in 3.0).
 - **Running on clusters: SLURM pilots, Python environments, offline data**:
   jobs sharing SLURM allocations, the Python environment chosen on the node,
   and preparing data for clusters without internet access.
@@ -36,34 +48,47 @@ Look for these titles in the [Announcements](https://github.com/experimaestro/ex
 
 ## The documentation was reorganised
 
-The [documentation](https://experimaestro-python.readthedocs.io/en/latest/) is
+The [documentation](https://experimaestro-python.readthedocs.io/en/stable/) is
 now organised by what you want to do (get started, define tasks, run, monitor,
 get help, reference), and several pages are new:
 
-- [Installation](https://experimaestro-python.readthedocs.io/en/latest/installation.html)
-  and a [tutorial](https://experimaestro-python.readthedocs.io/en/latest/tutorial.html)
+- [Installation](https://experimaestro-python.readthedocs.io/en/stable/installation.html)
+  and a [tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html)
   covering configurations, tasks, plans, launchers and monitoring on a small
   example;
-- [Concepts and glossary](https://experimaestro-python.readthedocs.io/en/latest/concepts.html):
+- [Concepts and glossary](https://experimaestro-python.readthedocs.io/en/stable/concepts.html):
   configuration, identifier, tag, job, workspace, launcher... each with a link
   to the page describing it;
-- [Troubleshooting](https://experimaestro-python.readthedocs.io/en/latest/troubleshooting.html):
+- [Troubleshooting](https://experimaestro-python.readthedocs.io/en/stable/troubleshooting.html):
   a task that runs again although it already ran, a task that fails, a job
   that stays waiting, a job shown as running whose process is dead;
-- [Feature stability](https://experimaestro-python.readthedocs.io/en/latest/stability.html):
+- [Feature stability](https://experimaestro-python.readthedocs.io/en/stable/stability.html):
   what *alpha* and *beta* mean, and which features are concerned.
 
-Many examples were also fixed along the way. In particular, default values are
-now written `field(default=X, ignore_default=True)` (or `field(default=X)` to
-keep the value in the identifier) everywhere; bare defaults such as
-`x: Param[int] = 23` are deprecated, and
-`experimaestro tools refactor default-values` rewrites them for you.
+Many examples were also fixed along the way, and are now checked when the
+documentation is built.
 
-To upgrade:
+## Upgrading from 2.x
 
 ```bash
-pip install -U experimaestro   # or: uv add experimaestro@latest
+pip install -U experimaestro   # or: uv add "experimaestro>=3"
 ```
+
+- **Your results are kept.** Task identifiers are computed as in 2.x: the jobs
+  already run are found and reused.
+- **Remote workspaces need 3.0 on both sides.** The protocol used to monitor a
+  workspace over SSH changed: a 3.0 client refuses a 2.x server (and the
+  reverse) with a message saying which side to upgrade. Nothing to do with the
+  default setup, which runs the same version on the cluster
+  (`uv tool run experimaestro==<local version>`); if you point to an installed
+  experimaestro (`xpm_path`, `--remote-xpm`), upgrade it too.
+- **Deprecated, still working**:
+  - bare defaults (`x: Param[int] = 23`) and `field(ignore_default=23)`: write
+    `field(default=23, ignore_default=True)`, or let
+    `experimaestro tools refactor default-values` rewrite them;
+  - `load_configs()`: use `load_xp_info()`, which also returns the actions;
+  - grid search in YAML files keeps working, and will be deprecated once plans
+    are beta.
 
 The full list of changes is in the notes of the
 [GitHub releases](https://github.com/experimaestro/experimaestro-python/releases).

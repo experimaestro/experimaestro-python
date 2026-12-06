@@ -99,9 +99,9 @@ identifiers of the tasks using it.
 
 ## Documentation
 
-- [SLURM launcher](https://experimaestro-python.readthedocs.io/en/latest/launchers/index.html#slurm):
-  [pilot allocations](https://experimaestro-python.readthedocs.io/en/latest/launchers/index.html#pilot-allocations-beta),
-  [Python environments](https://experimaestro-python.readthedocs.io/en/latest/launchers/index.html#python-environments-chosen-on-the-node),
-  [launcher file](https://experimaestro-python.readthedocs.io/en/latest/launchers/index.html#launcher-file)
-- [Prepare configurations](https://experimaestro-python.readthedocs.io/en/latest/experiments/prepare.html)
-- [Failure details](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#failure-details)
+- [SLURM launcher](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#slurm):
+  [pilot allocations](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#pilot-allocations-beta),
+  [Python environments](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#python-environments-chosen-on-the-node),
+  [launcher file](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#launcher-file)
+- [Prepare configurations](https://experimaestro-python.readthedocs.io/en/stable/experiments/prepare.html)
+- [Failure details](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#failure-details)

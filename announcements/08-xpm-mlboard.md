@@ -82,4 +82,4 @@ any service you write:
 ## Documentation
 
 - [xpm-mlboard README](https://github.com/experimaestro/xpm-mlboard#readme)
-- [Services](https://experimaestro-python.readthedocs.io/en/latest/services.html)
+- [Services](https://experimaestro-python.readthedocs.io/en/stable/services.html)

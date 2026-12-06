@@ -1,6 +1,6 @@
 # Announcements
 
-A series of GitHub Discussions presenting what changed since experimaestro 2.0,
+A series of GitHub Discussions announcing experimaestro 3.0 (and what changed since 2.0),
 posted one at a time in the *Announcements* category of
 [experimaestro/experimaestro-python](https://github.com/experimaestro/experimaestro-python/discussions).
 

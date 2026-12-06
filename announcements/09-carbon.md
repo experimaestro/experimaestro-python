@@ -65,6 +65,6 @@ for one experiment with `experiment(..., no_environmental_impact=True)`.
 
 ## Documentation
 
-- [Carbon footprint of a project](https://experimaestro-python.readthedocs.io/en/latest/experiments/carbon.html)
-- [Experiment tags](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#experiment-tags)
-- [Carbon tracking settings](https://experimaestro-python.readthedocs.io/en/latest/settings.html#carbon-tracking)
+- [Carbon footprint of a project](https://experimaestro-python.readthedocs.io/en/stable/experiments/carbon.html)
+- [Experiment tags](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#experiment-tags)
+- [Carbon tracking settings](https://experimaestro-python.readthedocs.io/en/stable/settings.html#carbon-tracking)

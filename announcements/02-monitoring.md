@@ -73,9 +73,9 @@ The same view is the *Graph* tab of the web UI.
 
 ## Documentation
 
-- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html):
-  [failure details](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#failure-details),
-  [hosts and resources](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#hosts-and-resources),
-  [experiment tags](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#experiment-tags)
-- Command line: [dependency graphs](https://experimaestro-python.readthedocs.io/en/latest/cli.html#experiment-dag-visualization)
-  and the [parameter inspector](https://experimaestro-python.readthedocs.io/en/latest/cli.html#job-parameters-inspector-experimaestro-jobs-inspect)
+- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html):
+  [failure details](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#failure-details),
+  [hosts and resources](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#hosts-and-resources),
+  [experiment tags](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#experiment-tags)
+- Command line: [dependency graphs](https://experimaestro-python.readthedocs.io/en/stable/cli.html#experiment-dag-visualization)
+  and the [parameter inspector](https://experimaestro-python.readthedocs.io/en/stable/cli.html#job-parameters-inspector-experimaestro-jobs-inspect)

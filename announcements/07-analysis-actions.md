@@ -87,5 +87,5 @@ changelog).
 
 ## Documentation
 
-- [Analysing experiment results](https://experimaestro-python.readthedocs.io/en/latest/experiments/analysis.html)
-- [Experiment actions](https://experimaestro-python.readthedocs.io/en/latest/experiments/actions.html)
+- [Analysing experiment results](https://experimaestro-python.readthedocs.io/en/stable/experiments/analysis.html)
+- [Experiment actions](https://experimaestro-python.readthedocs.io/en/stable/experiments/actions.html)

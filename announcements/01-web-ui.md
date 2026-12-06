@@ -14,7 +14,7 @@ logs, files and graphs.
 
 Start it during an experiment (`experiment(workdir, "my-xp", port=12345)`,
 or `experimaestro run --web`), or on any workspace, local or
-[remote](https://experimaestro-python.readthedocs.io/en/latest/connectors/index.html):
+[remote](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html):
 
 ```bash
 experimaestro --workdir /path/to/workspace monitor --web --port 12345
@@ -48,19 +48,18 @@ experimaestro -w my-cluster monitor --web
   once after confirmation (2.8).
 - **The scheduler log** of the experiment (2.6).
 
-## Coming in the next release: a file browser
+## New in 3.0: a file browser
 
 The *Files* tab of a job browses its folder and previews its files according
 to their type (detected by the `file` command): images, JSON as a tree, JSON
 lines, CSV/TSV as a table (first 1000 rows) and text; any file can be
 downloaded. It also works on a remote workspace: the folder is listed and the
 files are previewed on the cluster, and only what is shown crosses the
-network. This is on `master` and will be in the next release, together with
-the start time of the run shown and the `c`/`f` keys to copy an experiment id
-or folder in the experiment list.
+network. 3.0 also shows when the run shown started, and adds the `c`/`f` keys
+to copy an experiment id or folder in the experiment list.
 
 ## Documentation
 
-- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html)
+- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html)
   (features, page URLs, keyboard shortcuts)
-- [Job filter expressions](https://experimaestro-python.readthedocs.io/en/latest/interfaces.html#job-filter-expressions)
+- [Job filter expressions](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#job-filter-expressions)

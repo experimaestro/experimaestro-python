@@ -65,7 +65,7 @@ delete them one by one or all at once.
 
 ## Documentation
 
-- [Auxiliary folders](https://experimaestro-python.readthedocs.io/en/latest/settings.html#auxiliary-folders-beta)
-- [Copying experiments](https://experimaestro-python.readthedocs.io/en/latest/cli.html#copy-command)
-  and [workspace management](https://experimaestro-python.readthedocs.io/en/latest/cli.html#workspaces-management)
-- [Paths in params.json](https://experimaestro-python.readthedocs.io/en/latest/serialization.html#paths-in-params-json)
+- [Auxiliary folders](https://experimaestro-python.readthedocs.io/en/stable/settings.html#auxiliary-folders-beta)
+- [Copying experiments](https://experimaestro-python.readthedocs.io/en/stable/cli.html#copy-command)
+  and [workspace management](https://experimaestro-python.readthedocs.io/en/stable/cli.html#workspaces-management)
+- [Paths in params.json](https://experimaestro-python.readthedocs.io/en/stable/serialization.html#paths-in-params-json)

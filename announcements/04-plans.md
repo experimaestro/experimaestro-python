@@ -112,9 +112,9 @@ $ experimaestro run myproject/xps/sweep.py --show                # shared values
   `experiment(..., python_path=["src"])`, or `pythonpath` in a YAML file or an
   `ExperimentDef`.
 
-## Status: alpha, in the next release
+## Status: new in 3.0, alpha
 
-Plans are **alpha** and arrive with the next release (after 2.12): the API will
+Plans are new in 3.0, and **alpha**: the API will
 still evolve with your feedback. Backward compatibility will be preserved as
 much as possible, and when it cannot be, we will provide upgrade tools (or
 agent skills) to migrate your experiment files.
@@ -134,7 +134,7 @@ Moving to plans is mostly mechanical:
 
 ## Documentation
 
-- [Plans](https://experimaestro-python.readthedocs.io/en/latest/experiments/plans.html)
+- [Plans](https://experimaestro-python.readthedocs.io/en/stable/experiments/plans.html)
   (concepts, operators, scopes, a tutorial, the full migration table)
-- [Grid search in YAML files](https://experimaestro-python.readthedocs.io/en/latest/experiments/grid_search.html)
-- [Feature stability](https://experimaestro-python.readthedocs.io/en/latest/stability.html)
+- [Grid search in YAML files](https://experimaestro-python.readthedocs.io/en/stable/experiments/grid_search.html)
+- [Feature stability](https://experimaestro-python.readthedocs.io/en/stable/stability.html)
