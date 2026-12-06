@@ -72,6 +72,28 @@ def _mark_aborted(exp: MockExperiment, run_dir: Path) -> None:
         exp.status = ExperimentStatus.ABORTED
 
 
+class V1WorkspaceError(RuntimeError):
+    """A workspace with the experimaestro 1.x layout (``xp/``)"""
+
+
+def check_not_v1_workspace(workspace_path: Path) -> None:
+    """Refuses a workspace that still has the experimaestro 1.x layout
+
+    Its experiments (``xp/{experiment-id}``) are not read since 3.0: their jobs
+    would be seen as orphans. ``experimaestro workspace migrate v1-to-v2`` of
+    experimaestro 2.x converts the workspace (and leaves a broken ``xp``
+    symlink, which is accepted).
+    """
+    xp_dir = workspace_path / "xp"
+    if xp_dir.is_dir() and not xp_dir.is_symlink() and any(xp_dir.iterdir()):
+        raise V1WorkspaceError(
+            f"{workspace_path} has the experimaestro 1.x layout (xp/), which is "
+            "no longer read: migrate it with experimaestro 2.x, "
+            "`uvx --from 'experimaestro<3' experimaestro --workdir PATH workspace "
+            "migrate v1-to-v2`"
+        )
+
+
 class WorkspaceStateProvider(OfflineStateProvider):
     """Filesystem-based state provider for monitoring experiments
 
@@ -122,6 +144,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
         """
         super().__init__()  # Initializes job/experiment/service caches
         self.workspace_path = Path(workspace_path).resolve()
+        check_not_v1_workspace(self.workspace_path)
         self._experiments_dir = self.workspace_path / ".events" / "experiments"
 
         # Register the lock file permissions of this workspace: monitoring
@@ -134,10 +157,9 @@ class WorkspaceStateProvider(OfflineStateProvider):
         self._event_reader: EventReader | None = None
         self._jobs_dir = self.workspace_path / ".events" / "jobs"
 
-        # Cached sets of known experiment IDs: (v2_ids, v1_ids)
-        # Avoids repeated iterdir() scans. Invalidated only when experiments
-        # are created or deleted.
-        self._known_experiment_ids: tuple[set[str], set[str]] | None = None
+        # Cached set of known experiment IDs: avoids repeated iterdir() scans.
+        # Invalidated only when experiments are created or deleted.
+        self._known_experiment_ids: set[str] | None = None
         self._known_experiment_ids_lock = threading.Lock()
 
         # Track jobs.jsonl mtime per experiment to avoid re-reading unchanged files
@@ -146,10 +168,6 @@ class WorkspaceStateProvider(OfflineStateProvider):
         # Perform crash recovery: consolidate orphaned events (unless disabled)
         if not no_cleanup:
             self._consolidate_orphaned_events()
-
-        # Remove legacy 'current' symlinks from .events/experiments/{id}/current
-        # to prevent watchdog from following them into permanent storage
-        self._cleanup_legacy_symlinks()
 
         self._start_watcher()
 
@@ -264,39 +282,6 @@ class WorkspaceStateProvider(OfflineStateProvider):
     # =========================================================================
     # Crash recovery: Consolidate orphaned events
     # =========================================================================
-
-    def _cleanup_legacy_symlinks(self) -> None:
-        """Remove legacy 'current' symlinks and empty experiment event subdirs.
-
-        Legacy symlinks in .events/experiments/{id}/ cause watchdog to follow
-        into permanent storage. The 'current' symlink now lives at
-        experiments/{id}/current.
-
-        Also removes empty experiment event subdirectories left over from the
-        old per-experiment subdirectory layout.
-        """
-        if not self._experiments_dir.exists():
-            return
-
-        for exp_dir in self._experiments_dir.iterdir():
-            if not exp_dir.is_dir():
-                continue
-            legacy_current = exp_dir / "current"
-            if legacy_current.is_symlink():
-                try:
-                    legacy_current.unlink()
-                    logger.info("Removed legacy 'current' symlink: %s", legacy_current)
-                except OSError as e:
-                    logger.warning(
-                        "Failed to remove legacy symlink %s: %s",
-                        legacy_current,
-                        e,
-                    )
-            # Remove empty experiment event subdirectories (old layout)
-            try:
-                exp_dir.rmdir()  # Only succeeds if empty
-            except OSError:
-                pass
 
     def _consolidate_orphaned_events(self) -> None:
         """Consolidate orphaned event files from crashed experiments/jobs
@@ -806,7 +791,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
                 }
             except OSError:
                 names = set()
-            changed |= names - known[0]
+            changed |= names - known
 
         for experiment_id in changed:
             logger.debug("New run of %s found (missed events)", experiment_id)
@@ -1445,8 +1430,8 @@ class WorkspaceStateProvider(OfflineStateProvider):
     # Experiment methods
     # =========================================================================
 
-    def _get_known_experiment_ids(self) -> tuple[set[str], set[str]]:
-        """Return (v2_ids, v1_ids) using a cached directory listing.
+    def _get_known_experiment_ids(self) -> set[str]:
+        """Return the experiment IDs using a cached directory listing.
 
         The cache is invalidated only when experiments are created or deleted,
         avoiding repeated iterdir() scans on every get_experiments() call.
@@ -1455,39 +1440,29 @@ class WorkspaceStateProvider(OfflineStateProvider):
             if self._known_experiment_ids is not None:
                 return self._known_experiment_ids
 
-        v2_ids: set[str] = set()
-        v1_ids: set[str] = set()
-
+        ids: set[str] = set()
         experiments_base = self.workspace_path / "experiments"
         if experiments_base.exists():
             for exp_dir in experiments_base.iterdir():
                 if exp_dir.is_dir():
-                    v2_ids.add(exp_dir.name)
+                    ids.add(exp_dir.name)
 
-        old_xp_dir = self.workspace_path / "xp"
-        if old_xp_dir.exists():
-            for exp_dir in old_xp_dir.iterdir():
-                if exp_dir.is_dir() and exp_dir.name not in v2_ids:
-                    v1_ids.add(exp_dir.name)
-
-        result = (v2_ids, v1_ids)
         with self._known_experiment_ids_lock:
-            self._known_experiment_ids = result
-        return result
+            self._known_experiment_ids = ids
+        return ids
 
     def _fetch_experiments(
         self, since: datetime | None = None, *, refresh: bool = False
     ) -> list[MockExperiment]:
-        """Get list of all experiments (v2 and v1 layouts)
+        """Get list of all experiments
 
         Uses a cached set of experiment IDs to avoid repeated directory scans.
         For listing, uses cached experiments directly (skipping _on_cached_experiment_found
         which re-reads jobs.jsonl). Only does a full load on cache miss.
         """
-        v2_ids, v1_ids = self._get_known_experiment_ids()
         experiments = []
 
-        for experiment_id in v2_ids:
+        for experiment_id in self._get_known_experiment_ids():
             experiment = self._get_cached_v2_experiment(experiment_id)
             if experiment is None:
                 # Cache miss — do full load (populates cache)
@@ -1512,38 +1487,13 @@ class WorkspaceStateProvider(OfflineStateProvider):
                         pass
                 experiments.append(experiment)
 
-        for experiment_id in v1_ids:
-            exp_dir = self.workspace_path / "xp" / experiment_id
-            experiment = self._load_v1_experiment(experiment_id, exp_dir)
-            if experiment is not None:
-                if since is not None and experiment.updated_at:
-                    try:
-                        updated = datetime.fromisoformat(experiment.updated_at)
-                        if updated < since:
-                            continue
-                    except ValueError:
-                        pass
-                if experiment.runs_count is None:
-                    experiment.runs_count = 1
-                experiments.append(experiment)
-
         return experiments
 
     def _fetch_experiment(
         self, experiment_id: str, *, refresh: bool = False
     ) -> MockExperiment | None:
-        """Get a specific experiment by ID (v2 or v1 layout)"""
-        # Try v2 layout first
-        experiment = self._load_experiment(experiment_id, refresh=refresh)
-        if experiment is not None:
-            return experiment
-
-        # Try v1 layout
-        old_exp_dir = self.workspace_path / "xp" / experiment_id
-        if old_exp_dir.exists():
-            return self._load_v1_experiment(experiment_id, old_exp_dir)
-
-        return None
+        """Get a specific experiment by ID"""
+        return self._load_experiment(experiment_id, refresh=refresh)
 
     def _load_experiment(
         self, experiment_id: str, *, refresh: bool = False
@@ -1569,139 +1519,12 @@ class WorkspaceStateProvider(OfflineStateProvider):
         # Get experiment from cache or load from disk
         return self._get_or_load_experiment(experiment_id, current_run_id, run_dir)
 
-    def _load_v1_experiment(
-        self, experiment_id: str, exp_dir: Path
-    ) -> MockExperiment | None:
-        """Load experiment from v1 layout (xp/{exp-id}/ with jobs/, jobs.bak/)"""
-        from experimaestro.scheduler.interfaces import (
-            ExperimentJobInformation,
-            ExperimentStatus,
-        )
-
-        # Build job_infos from jobs/ and jobs.bak/ directories
-        jobs_dir = exp_dir / "jobs"
-        jobs_bak_dir = exp_dir / "jobs.bak"
-
-        job_infos: dict[str, ExperimentJobInformation] = {}
-        seen_jobs: set[str] = set()
-        status = ExperimentStatus.DONE
-        finished_count = 0
-        failed_count = 0
-
-        for jdir in [jobs_dir, jobs_bak_dir]:
-            if not jdir.exists():
-                continue
-
-            for job_link in jdir.glob("*/*"):
-                # Job key is task_id/job_id
-                key = str(job_link.relative_to(jdir))
-                if key in seen_jobs:
-                    continue
-                seen_jobs.add(key)
-
-                # Resolve symlink to check if job exists
-                try:
-                    job_path = job_link.resolve()
-                    if not job_path.is_dir():
-                        continue
-                except OSError:
-                    # Broken symlink - skip
-                    continue
-
-                task_id = job_link.parent.name
-                job_id = job_link.name
-
-                # Create ExperimentJobInformation
-                try:
-                    mtime = job_path.stat().st_mtime
-                except OSError:
-                    mtime = None
-                job_infos[job_id] = ExperimentJobInformation(
-                    job_id=job_id,
-                    task_id=task_id,
-                    tags={},
-                    timestamp=mtime,
-                )
-
-                # Check job state for experiment status and counting
-                job = self._mock_job_from_disk(job_path, task_id, job_id)
-                if job.state.is_error():
-                    status = ExperimentStatus.FAILED
-                    failed_count += 1
-                elif job.state.finished():
-                    finished_count += 1
-                else:
-                    status = ExperimentStatus.RUNNING
-
-        # Get modification time for started_at
-        try:
-            mtime = datetime.fromtimestamp(exp_dir.stat().st_mtime)
-        except OSError:
-            mtime = None
-
-        return MockExperiment(
-            workdir=exp_dir,
-            run_id="v1",  # Mark as v1 experiment
-            status=status,
-            job_infos=job_infos,
-            started_at=mtime,
-            experiment_id_override=experiment_id,
-            finished_jobs=finished_count,
-            failed_jobs=failed_count,
-        )
-
-    def _get_v1_jobs(self, experiment_id: str) -> list[MockJob]:
-        """Get jobs from v1 experiment layout
-
-        v1 layout: xp/{exp-id}/jobs/{task_id}/{job_hash} -> symlink to jobs/{task_id}/{job_hash}
-        """
-
-        exp_dir = self.workspace_path / "xp" / experiment_id
-        if not exp_dir.exists():
-            return []
-
-        jobs = []
-        jobs_dir = exp_dir / "jobs"
-        jobs_bak_dir = exp_dir / "jobs.bak"
-
-        for jdir in [jobs_dir, jobs_bak_dir]:
-            if not jdir.exists():
-                continue
-
-            for job_link in jdir.glob("*/*"):
-                # Resolve symlinks to get actual job path
-                try:
-                    job_path = job_link.resolve()
-                    if not job_path.is_dir():
-                        continue
-                except OSError:
-                    # Broken symlink
-                    continue
-
-                task_id = job_link.parent.name
-                job_id = job_link.name
-
-                # Create MockJob from filesystem state (done/failed files, etc.)
-                job = self._mock_job_from_disk(job_path, task_id, job_id)
-                jobs.append(job)
-
-        return jobs
-
     def _fetch_experiment_runs(
         self, experiment_id: str, *, refresh: bool = False
     ) -> list[BaseExperiment]:
         """Get all runs for an experiment"""
         runs: list[BaseExperiment] = []
         exp_dir = self.workspace_path / "experiments" / experiment_id
-
-        # Check for v1 layout first (xp/{exp-id}/ without separate runs)
-        v1_exp_dir = self.workspace_path / "xp" / experiment_id
-        if v1_exp_dir.exists() and not exp_dir.exists():
-            # v1 experiment: return single synthetic run
-            exp = self._load_v1_experiment(experiment_id, v1_exp_dir)
-            if exp:
-                runs.append(exp)
-            return runs
 
         if not exp_dir.exists():
             return runs
@@ -1736,22 +1559,11 @@ class WorkspaceStateProvider(OfflineStateProvider):
         self, experiment_id: str, *, refresh: bool = False
     ) -> str | None:
         """Get the current run ID for an experiment"""
-        # Check symlink locations (new: experiments/{id}/current,
-        # legacy: .events/experiments/{id}/current)
+        # The experiments/{id}/current symlink
         symlink = self._find_current_symlink(experiment_id)
         if symlink is not None:
             try:
                 target = symlink.resolve()
-                return target.name
-            except OSError:
-                pass
-
-        # Check oldest legacy symlink location (.experimaestro path)
-        legacy_experiments_dir = self.workspace_path / ".experimaestro" / "experiments"
-        legacy_symlink = legacy_experiments_dir / experiment_id
-        if legacy_symlink.is_symlink():
-            try:
-                target = legacy_symlink.resolve()
                 return target.name
             except OSError:
                 pass
@@ -1792,13 +1604,8 @@ class WorkspaceStateProvider(OfflineStateProvider):
         if run_id is None:
             run_id = self.get_current_run(experiment_id, refresh=refresh)
 
-        # Check for v1 experiment
-        if run_id == "v1" or run_id is None:
-            v1_exp_dir = self.workspace_path / "xp" / experiment_id
-            if v1_exp_dir.exists():
-                return self._get_v1_jobs(experiment_id)
-            if run_id is None:
-                return []
+        if run_id is None:
+            return []
 
         run_dir = self.workspace_path / "experiments" / experiment_id / run_id
         if not run_dir.exists():
@@ -2140,7 +1947,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
         """Get orphan jobs (jobs not associated with any experiment run).
 
         Scans workspace/jobs/ for all job directories and compares against
-        jobs referenced by experiments (both v1 and v2 layouts).
+        jobs referenced by experiments.
 
         Args:
             include_folders: When True (default), a job that has been
@@ -2263,9 +2070,9 @@ class WorkspaceStateProvider(OfflineStateProvider):
         """
         # Collect full_ids of jobs in the latest run of each experiment
         latest_run_full_ids: set[str] = set()
-        v2_ids, v1_ids = self._get_known_experiment_ids()
+        experiment_ids = self._get_known_experiment_ids()
 
-        for experiment_id in v2_ids:
+        for experiment_id in experiment_ids:
             current_run_id = self.get_current_run(experiment_id)
             if current_run_id is None:
                 continue
@@ -2280,11 +2087,6 @@ class WorkspaceStateProvider(OfflineStateProvider):
                     MockJob.make_full_id(job_info.task_id, job_info.job_id)
                 )
 
-        # For v1 experiments, all jobs are in the "current" run
-        for experiment_id in v1_ids:
-            for job in self._get_v1_jobs(experiment_id):
-                latest_run_full_ids.add(job.full_id)
-
         logger.debug(
             "Stray detection: %d jobs in latest runs", len(latest_run_full_ids)
         )
@@ -2293,7 +2095,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
         stray_jobs: list[MockJob] = []
         seen_full_ids: set[str] = set()
 
-        for experiment_id in v2_ids:
+        for experiment_id in experiment_ids:
             for run in self.get_experiment_runs(experiment_id):
                 for job_info in run.job_infos.values():
                     full_id = MockJob.make_full_id(job_info.task_id, job_info.job_id)
@@ -2310,14 +2112,14 @@ class WorkspaceStateProvider(OfflineStateProvider):
         return stray_jobs
 
     def _collect_referenced_job_paths(self) -> set[Path]:
-        """Collect all job paths referenced by experiments (v1 and v2 layouts)
+        """Collect all job paths referenced by experiments
 
         Returns:
             Set of resolved job paths that are referenced by at least one experiment
         """
         referenced = set()
 
-        # v2 layout: experiments/{exp-id}/{run-id}/status.json
+        # experiments/{exp-id}/{run-id}/status.json
         experiments_base = self.workspace_path / "experiments"
         if experiments_base.exists():
             for exp_dir in experiments_base.iterdir():
@@ -2355,27 +2157,6 @@ class WorkspaceStateProvider(OfflineStateProvider):
                         try:
                             referenced.add(job_path.resolve())
                         except OSError:
-                            pass
-
-        # v1 layout: xp/{exp-id}/jobs/{task_id}/{job_hash} -> symlinks
-        old_xp_dir = self.workspace_path / "xp"
-        if old_xp_dir.exists():
-            for exp_dir in old_xp_dir.iterdir():
-                if not exp_dir.is_dir():
-                    continue
-
-                # Check jobs/ and jobs.bak/ directories
-                for jdir_name in ["jobs", "jobs.bak"]:
-                    jobs_dir = exp_dir / jdir_name
-                    if not jobs_dir.exists():
-                        continue
-
-                    for job_link in jobs_dir.glob("*/*"):
-                        try:
-                            job_path = job_link.resolve()
-                            referenced.add(job_path)
-                        except OSError:
-                            # Broken symlink - skip
                             pass
 
         return referenced
@@ -2494,14 +2275,10 @@ class WorkspaceStateProvider(OfflineStateProvider):
 
         jobs = self.get_jobs(experiment_id=experiment_id)
 
-        # Find experiment directories (v2 layout)
         exp_dir = self.workspace_path / "experiments" / experiment_id
         events_dir = self._experiments_dir / experiment_id
 
-        # Check for v1 layout
-        v1_exp_dir = self.workspace_path / "xp" / experiment_id
-
-        if not exp_dir.exists() and not v1_exp_dir.exists():
+        if not exp_dir.exists():
             return False, f"Experiment {experiment_id} not found"
 
         if not perform:
@@ -2518,7 +2295,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
                     except (OSError, JobInUseError) as e:
                         errors.append(f"Failed to delete job {job.identifier}: {e}")
 
-        # Delete v2 experiment directory
+        # Delete the experiment directory
         if exp_dir.exists():
             try:
                 shutil.rmtree(exp_dir)
@@ -2538,13 +2315,6 @@ class WorkspaceStateProvider(OfflineStateProvider):
                 shutil.rmtree(events_dir)
             except OSError as e:
                 errors.append(f"Failed to delete events dir: {e}")
-
-        # Delete v1 experiment directory
-        if v1_exp_dir.exists():
-            try:
-                shutil.rmtree(v1_exp_dir)
-            except OSError as e:
-                errors.append(f"Failed to delete v1 experiment dir: {e}")
 
         # Clear caches
         self._clear_experiment_cache(experiment_id)

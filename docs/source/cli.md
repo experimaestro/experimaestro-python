@@ -8,7 +8,7 @@ experimaestro [-w WORKSPACE | --workdir PATH | --ssh HOST:PATH] COMMAND
   monitor       Monitor the experiments of a workspace (local or SSH)
   experiments   Experiments (alias: xp): list, dag, copy, runs, services, actions, carbon
   jobs          Jobs: list, kill, clean, log, path, recover, inspect, diff
-  workspace     Workspaces (alias: ws): list, cleanup, orphans, stray, migrate
+  workspace     Workspaces (alias: ws): list, cleanup, orphans, stray
   tools         Developer tools: check-documentation, find-launchers,
                 install-skill, refactor, deprecated
   launchers, connectors, tokens
@@ -463,7 +463,7 @@ See also the [Python API](utilities.md#copying-experiments) for programmatic use
 
 ## Workspaces Management
 
-The `workspace` command group (alias: `ws`) lists, cleans up and migrates
+The `workspace` command group (alias: `ws`) lists and cleans up
 workspaces. You can list the workspaces configured in your `settings.yaml`:
 
 ```bash
@@ -502,9 +502,8 @@ See {ref}`slurm-pilots`.
 
 ### Migrating from experimaestro 1.x
 
-```bash
-experimaestro workspace migrate v1-to-v2 [--dry-run] [WORKDIR]
-```
+`workspace migrate v1-to-v2` was removed in 3.0: see
+[Workspaces of experimaestro 1.x](experiments/workspace.md#workspaces-of-experimaestro-1x).
 
 ## Difference between two configurations
 

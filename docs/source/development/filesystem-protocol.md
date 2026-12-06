@@ -27,7 +27,7 @@ numbers, which rot.
 | **Launcher** | local `Popen`, `sbatch`, SSH; provides the `Process` handle | `connectors/`, `launchers/` |
 | **Monitor** | `WorkspaceStateProvider` (TUI, web UI, CLI) and the SSH server | `scheduler/workspace_state_provider.py`, `scheduler/state_provider.py`, `scheduler/remote/server.py` |
 | **Cleanup** | runs at every `WorkspaceStateProvider` start (unless `no_cleanup`) | `scheduler/cleanup.py` |
-| **CLI mutators** | `jobs clean/kill`, `experiments runs prune/tag`, `workspace orphans/stray/migrate` | `cli/`, `scheduler/job_operations.py` |
+| **CLI mutators** | `jobs clean/kill`, `experiments runs prune/tag`, `workspace orphans/stray` | `cli/`, `scheduler/job_operations.py` |
 
 Several actors of each kind may run at the same time, possibly on different
 hosts sharing the workspace over NFS.
@@ -117,8 +117,8 @@ not exist. **Never use `psutil` directly.**
     └── jobs/<task_id>@<hash>.json   one file per token holder
 ```
 
-Legacy files still read (never written): `configs.json`, `xp/<xp>/` (v1
-layout), nested event layouts, `finished_jobs`/`failed_jobs` counters. Nothing
+Legacy files still read (never written): `configs.json` (a workspace with
+the v1 `xp/<xp>/` layout is refused since 3.0), nested event layouts, `finished_jobs`/`failed_jobs` counters. Nothing
 writes or checks a layout version (`WORKSPACE_VERSION` and `status.json`
 `version` are unused).
 
@@ -297,7 +297,6 @@ workspace provider shows it otherwise as ABORTED (derived, never written:
 | `workspace orphans --clean` | as delete job |
 | `experiments runs prune` | `get_run_status`, never the `running` run |
 | `runs tag/untag` | none (read-modify-write of `status.json`) |
-| `workspace migrate` (v1→v2) | none |
 
 ## Invariants
 
@@ -449,10 +448,10 @@ experiment lock is released) and `experiments runs prune` can delete a live
 or crashed run.
 *Tested by* `test_experiment_crash.py::test_crashed_run_is_not_completed`, `test_concurrent_actors.py::test_monitor_sees_crashed_run_as_not_running`.
 
-**D-08 [high, partly fixed] — Destructive operations without locks** (I5). **Fixed** for job deletion, experiment deletion and `orphans --clean` (`liveness.remove_job_directory`); `runs prune` never removes the running run. Kill over RPC and `workspace migrate` are unchanged. Delete job, delete
+**D-08 [high, partly fixed] — Destructive operations without locks** (I5). **Fixed** for job deletion, experiment deletion and `orphans --clean` (`liveness.remove_job_directory`); `runs prune` never removes the running run. Kill over RPC is unchanged. Delete job, delete
 experiment (incl. `delete_jobs=True` over RPC, which does not check whether
 other experiments use the jobs), kill over RPC, `workspace orphans --clean`
-(no state check at all), `runs prune` and `workspace migrate` rely on cached
+(no state check at all), and `runs prune` rely on cached
 states only. `workspace stray --perform` checks `provider.is_live`, which is
 always `False` for the workspace provider.
 *Tested by* `test_concurrent_actors.py::test_orphan_clean_spares_running_job`.

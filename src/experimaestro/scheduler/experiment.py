@@ -862,21 +862,16 @@ class experiment(BaseExperiment):
         return self.workspace.connector.createtoken(name, count)
 
     def __enter__(self):
+        from experimaestro.scheduler.workspace_state_provider import (
+            check_not_v1_workspace,
+        )
         from experimaestro.utils.environment import (
             ExperimentEnvironment,
             ExperimentRunInfo,
         )
 
-        # Check for old experiment layout and warn
-        old_xp_dir = self.workspace.path / "xp"
-        if old_xp_dir.exists() and old_xp_dir.is_dir():
-            logger.warning(
-                "Experimaestro v2 has a modified experiment file layout. "
-                "DO NOT use experimaestro v1 to cleanup orphans. "
-                "You can use 'experimaestro workspace migrate v1-to-v2 %s' to migrate old experiment "
-                "folders to the new structure.",
-                self.workspace.path,
-            )
+        # The experimaestro 1.x layout (xp/) is no longer read
+        check_not_v1_workspace(self.workspace.path)
 
         # Display carbon tracking status
         self._display_carbon_tracking_status()

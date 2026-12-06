@@ -145,55 +145,21 @@ workspaces:
 - Only the most recent `max_failed` failed runs are kept
 - Runs with unknown status are never automatically deleted
 
-## v1 Experiment Layout
+## Workspaces of experimaestro 1.x
 
-Experimaestro v2 can read experiments created with v1 (the `xp/` directory layout).
-The state provider automatically detects and handles both layouts:
-
-**v1 layout** (legacy):
-```
-WORKSPACE_DIR/
-└── xp/
-    └── {experiment-id}/
-        ├── jobs/           # Symlinks to job directories (current run)
-        └── jobs.bak/       # Symlinks to job directories (previous run)
-```
-
-**v2 layout** (current):
-```
-WORKSPACE_DIR/
-└── experiments/
-    └── {experiment-id}/
-        └── {run-id}/
-            ├── status.json
-            └── jobs.jsonl
-```
-
-### Migration (Optional)
-
-If you want to migrate v1 experiments to v2 layout:
+Experimaestro 1.x kept its experiments in `xp/{experiment-id}/` (with `jobs/`
+and `jobs.bak/` folders of symlinks). Since 3.0, this layout is no longer read,
+and a workspace that still has an `xp/` folder is refused, since its jobs would
+be taken for orphans. Convert it first with experimaestro 2.x:
 
 ```bash
-# Preview what will be migrated
-experimaestro workspace migrate v1-to-v2 /path/to/workspace --dry-run
-
-# Perform the migration
-experimaestro workspace migrate v1-to-v2 /path/to/workspace
-
-# Keep remaining files (renamed to xp_MIGRATED_TO_V2)
-experimaestro workspace migrate v1-to-v2 /path/to/workspace --keep-old
+uvx --from 'experimaestro<3' experimaestro --workdir /path/to/workspace \
+    workspace migrate v1-to-v2 --dry-run   # then without --dry-run
 ```
 
-The migration:
-- Moves each experiment from `xp/{exp-id}/` to `experiments/{exp-id}/{run-id}/`
-- Generates a run ID based on the directory's modification time
-- Removes the empty `xp/` directory
-- Creates a broken symlink `xp -> /experimaestro_v2_migrated_workspace_do_not_use_v1`
-
-:::{note}
-Migration is optional. The TUI, web UI, and CLI commands work with both layouts.
-However, new experiments always use the v2 layout.
-:::
+The migration moves each experiment to `experiments/{exp-id}/{run-id}/` and
+leaves a broken `xp` symlink (which experimaestro 3 accepts) so that
+experimaestro 1.x cannot be used on the workspace anymore.
 
 ## Job Execution
 

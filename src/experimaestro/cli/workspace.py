@@ -1,5 +1,5 @@
 # flake8: noqa: T201
-"""``experimaestro workspace``: list, clean up and migrate workspaces"""
+"""``experimaestro workspace``: list and clean up workspaces"""
 
 __lazy_modules__ = ["yaml", "experimaestro.scheduler"]  # PEP 810 (Python 3.15+)
 
@@ -16,13 +16,13 @@ from experimaestro.scheduler import job_operations
 from experimaestro.settings import get_settings
 from experimaestro.utils.disk_usage import folder_size, format_size
 
-from . import RunConfig, check_xp_path, root_config
+from . import RunConfig
 from .remote import RemoteCommand
 
 
 @click.group(cls=RichGroup)
 def workspace():
-    """Workspaces: list, clean up, migrate (alias: ws)"""
+    """Workspaces: list, clean up (alias: ws)"""
 
 
 @workspace.command(name="list")
@@ -193,125 +193,6 @@ def _relative(path: Path, base: Path) -> str:
         return str(path.relative_to(base))
     except ValueError:
         return str(path)
-
-
-def _check_xp_path(ctx, param, path: Path | None):
-    return None if path is None else check_xp_path(ctx, param, path)
-
-
-@workspace.group()
-def migrate():
-    """Migration commands for experimaestro workspace upgrades"""
-    pass
-
-
-@migrate.command("v1-to-v2", cls=RemoteCommand)
-@click.argument("workdir", type=Path, required=False, callback=_check_xp_path)
-@click.option(
-    "--dry-run", is_flag=True, help="Show what would be done without making changes"
-)
-def migrate_v1_to_v2(workdir: Path, dry_run: bool):
-    """Migrate workspace from v1 (xp/) to v2 (experiments/) layout
-
-    This command migrates experiment directories from the old layout:
-        workdir/xp/{experiment-id}/
-    to the new layout:
-        workdir/experiments/{experiment-id}/{run-id}/
-
-    Each old experiment directory becomes a single run directory with the
-    run ID based on its modification time.
-    """
-    from datetime import datetime
-
-    if workdir is None:
-        workdir = root_config().workspace.path
-
-    old_xp_dir = workdir / "xp"
-    new_experiments_dir = workdir / "experiments"
-
-    if not old_xp_dir.exists():
-        cprint(f"No old 'xp' directory found at {old_xp_dir}", "yellow")
-        return
-
-    # List all experiments in the old directory
-    old_experiments = [d for d in old_xp_dir.iterdir() if d.is_dir()]
-
-    if not old_experiments:
-        cprint("No experiments found in xp/ directory", "yellow")
-        return
-
-    cprint(f"Found {len(old_experiments)} experiment(s) to migrate:", "cyan")
-    for exp_dir in old_experiments:
-        cprint(f"  - {exp_dir.name}", "white")
-
-    if dry_run:
-        cprint("\nDRY RUN MODE - showing what would be done:", "yellow")
-
-    migrated = 0
-    for exp_dir in old_experiments:
-        exp_id = exp_dir.name
-
-        # Generate run_id from directory modification time
-        mtime = exp_dir.stat().st_mtime
-        mtime_dt = datetime.fromtimestamp(mtime)
-        run_id = mtime_dt.strftime("%Y%m%d_%H%M%S")
-
-        # Target path
-        new_exp_base = new_experiments_dir / exp_id
-        new_run_dir = new_exp_base / run_id
-
-        # Handle collision
-        suffix = 1
-        while new_run_dir.exists():
-            run_id = f"{mtime_dt.strftime('%Y%m%d_%H%M%S')}.{suffix}"
-            new_run_dir = new_exp_base / run_id
-            suffix += 1
-
-        if dry_run:
-            cprint(f"  {exp_dir} -> {new_run_dir}", "white")
-        else:
-            # Create the parent directory
-            new_exp_base.mkdir(parents=True, exist_ok=True)
-
-            # Move the experiment directory
-            import shutil
-
-            try:
-                shutil.move(str(exp_dir), str(new_run_dir))
-                cprint(
-                    f"  Migrated: {exp_id} -> {new_run_dir.relative_to(workdir)}",
-                    "green",
-                )
-                migrated += 1
-            except Exception as e:
-                cprint(f"  Failed to migrate {exp_id}: {e}", "red")
-
-    if not dry_run:
-        cprint(f"\nMigrated {migrated}/{len(old_experiments)} experiment(s)", "cyan")
-
-        # Handle old xp directory
-        remaining = list(old_xp_dir.iterdir())
-        if remaining:
-            # Rename directory to preserve any leftover files
-            renamed_xp_dir = workdir / "xp_MIGRATED_TO_V2"
-            old_xp_dir.rename(renamed_xp_dir)
-            cprint(
-                f"Renamed 'xp' -> 'xp_MIGRATED_TO_V2' ({len(remaining)} leftover item(s))",
-                "yellow",
-            )
-        else:
-            # Empty directory - remove it
-            old_xp_dir.rmdir()
-            cprint("Removed empty 'xp' directory", "green")
-
-        # Create a broken symlink to prevent v1 from recreating xp/
-        # v1 will find the symlink but fail when trying to use it
-        broken_link = workdir / "xp"
-        if not broken_link.exists() and not broken_link.is_symlink():
-            broken_link.symlink_to("/experimaestro_v2_migrated_workspace_do_not_use_v1")
-            cprint(
-                "Created broken 'xp' symlink to prevent experimaestro v1 usage", "green"
-            )
 
 
 @workspace.command("cleanup", cls=RemoteCommand)

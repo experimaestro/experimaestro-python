@@ -2054,7 +2054,7 @@ class MockExperiment(BaseExperiment):
 
     @property
     def experiment_id(self) -> str:
-        """Return experiment_id (overriding base class if needed for v1 layout)"""
+        """Return experiment_id (overriding the one given by the run folder)"""
         if self._experiment_id_override:
             return self._experiment_id_override
         return super().experiment_id

@@ -1,7 +1,7 @@
 """Tests for WorkspaceStateProvider
 
 Tests cover:
-1. Detection of v1 and v2 experiment layouts
+1. Detection of the experiments (and refusal of the v1 layout)
 2. Event detection when events-*.jsonl files are updated
 3. Reading jobs, tags, dependencies from status.json
 4. Getting experiment runs (multiple runs per experiment)
@@ -156,17 +156,12 @@ def create_v2_experiment(
 
 @pytest.fixture
 def mock_workspace(tmp_path):
-    """Create a comprehensive mock workspace with v1 and v2 experiments.
+    """Create a comprehensive mock workspace with experiments.
 
     Structure:
       workspace/
         .events/experiments/             # flat event files go here
-        xp/                              # v1 layout
-          v1-mixed/
-            jobs/
-              pkg.TaskA/job-a1 -> ...    # done
-              pkg.TaskB/job-b1 -> ...    # error
-        experiments/                     # v2 layout
+        experiments/
           v2-multi-run/
             20260101_100000/             # older run, completed
             20260101_120000/             # current run, active
@@ -175,17 +170,6 @@ def mock_workspace(tmp_path):
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-
-    # v1 experiment with mixed job statuses
-    create_v1_experiment(
-        workspace,
-        "v1-mixed",
-        jobs=[
-            ("pkg.TaskA", "job-a1", "done"),
-            ("pkg.TaskA", "job-a2", "done"),
-            ("pkg.TaskB", "job-b1", "error"),
-        ],
-    )
 
     # v2 experiment with multiple runs
     create_v2_experiment(
@@ -239,25 +223,14 @@ def mock_workspace(tmp_path):
 class TestGetExperiments:
     """Tests for get_experiments() method"""
 
-    def test_detects_v1_and_v2_experiments(self, mock_workspace):
-        """Both v1 and v2 layout experiments should be detected"""
+    def test_detects_experiments(self, mock_workspace):
+        """The experiments should be detected"""
         provider = WorkspaceStateProvider(mock_workspace)
         experiments = provider.get_experiments()
 
         exp_ids = {e.experiment_id for e in experiments}
-        assert "v1-mixed" in exp_ids, "v1 experiment not detected"
         assert "v2-multi-run" in exp_ids, "v2 experiment not detected"
         assert "v2-failed" in exp_ids, "v2 failed experiment not detected"
-
-    def test_experiment_stats_v1(self, mock_workspace):
-        """v1 experiment should report correct job counts"""
-        provider = WorkspaceStateProvider(mock_workspace)
-        exp = provider.get_experiment("v1-mixed")
-
-        assert exp is not None
-        assert exp.total_jobs == 3
-        assert exp.finished_jobs == 2  # 2 done
-        assert exp.failed_jobs == 1  # 1 error
 
     def test_experiment_stats_v2(self, mock_workspace):
         """v2 experiment should report correct job counts from current run"""
@@ -320,15 +293,6 @@ class TestGetExperimentRuns:
         with create_file_lock(lock_path):
             assert current_run().status == ExperimentStatus.RUNNING
 
-    def test_v1_synthetic_run(self, mock_workspace):
-        """v1 experiment should return synthetic 'v1' run"""
-        provider = WorkspaceStateProvider(mock_workspace)
-        runs = provider.get_experiment_runs("v1-mixed")
-
-        assert len(runs) == 1
-        assert runs[0].run_id == "v1"
-        assert runs[0].total_jobs == 3
-
 
 # =============================================================================
 # Tests: Jobs
@@ -357,15 +321,6 @@ class TestGetJobs:
         job_ids = {j.identifier for j in jobs}
         assert "old-job-1" in job_ids
         assert "new-job-1" not in job_ids
-
-    def test_get_jobs_v1(self, mock_workspace):
-        """Should return jobs from v1 experiment"""
-        provider = WorkspaceStateProvider(mock_workspace)
-        jobs = provider.get_jobs("v1-mixed")
-
-        job_ids = {j.identifier for j in jobs}
-        assert "job-a1" in job_ids
-        assert "job-b1" in job_ids
 
     def test_get_jobs_ignores_other_run_events(self, tmp_path):
         """Regression: relaunching an experiment with a different task set must
@@ -1143,20 +1098,6 @@ class TestOrphanJobDetection:
 
         assert len(orphans) == 0
 
-    def test_v1_jobs_not_detected_as_orphans(self, mock_workspace):
-        """Jobs in v1 experiments should NOT be detected as orphans"""
-        provider = WorkspaceStateProvider(mock_workspace)
-        orphans = provider.get_orphan_jobs()
-
-        # The mock_workspace has v1-mixed experiment with jobs:
-        # job-a1, job-a2 (TaskA), job-b1 (TaskB)
-        # These should NOT be in orphans
-        orphan_ids = {j.identifier for j in orphans}
-
-        assert "job-a1" not in orphan_ids, "v1 job-a1 incorrectly detected as orphan"
-        assert "job-a2" not in orphan_ids, "v1 job-a2 incorrectly detected as orphan"
-        assert "job-b1" not in orphan_ids, "v1 job-b1 incorrectly detected as orphan"
-
     def test_v2_jobs_not_detected_as_orphans(self, mock_workspace):
         """Jobs in v2 experiments should NOT be detected as orphans"""
         provider = WorkspaceStateProvider(mock_workspace)
@@ -1225,11 +1166,6 @@ class TestOrphanJobDetection:
         # Get all jobs from all experiments
         all_experiment_jobs = set()
 
-        # v1 experiment jobs
-        v1_jobs = provider.get_jobs("v1-mixed")
-        for j in v1_jobs:
-            all_experiment_jobs.add(j.identifier)
-
         # v2 experiment jobs (all runs)
         for run in provider.get_experiment_runs("v2-multi-run"):
             jobs = provider.get_jobs("v2-multi-run", run_id=run.run_id)
@@ -1252,42 +1188,29 @@ class TestOrphanJobDetection:
             f"Experiment jobs incorrectly detected as orphans: {intersection}"
         )
 
-    def test_orphan_with_v1_and_v2_mixed(self, tmp_path):
-        """Test orphan detection with both v1 and v2 experiments present"""
+    def test_v1_workspace_refused(self, tmp_path):
+        """A workspace with the v1 layout is refused (its jobs would be
+        taken for orphans)"""
+        from experimaestro.scheduler.workspace_state_provider import V1WorkspaceError
+
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-
-        # Create v1 experiment with one job
         create_v1_experiment(
-            workspace,
-            "v1-exp",
-            jobs=[("pkg.TaskA", "v1-job", "done")],
+            workspace, "v1-exp", jobs=[("pkg.TaskA", "v1-job", "done")]
         )
 
-        # Create v2 experiment with one job
-        create_v2_experiment(
-            workspace,
-            "v2-exp",
-            runs=[
-                ("20260101_100000", "completed", [("pkg.TaskB", "v2-job", "done")]),
-            ],
-            current_run="20260101_100000",
-        )
+        with pytest.raises(V1WorkspaceError, match="migrate v1-to-v2"):
+            WorkspaceStateProvider(workspace)
 
-        # Create two orphan jobs
+    def test_migrated_v1_workspace_accepted(self, tmp_path):
+        """The broken xp symlink left by the 2.x migration is accepted"""
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        (workspace / "xp").symlink_to("/experimaestro_v2_migrated_workspace")
         create_orphan_job(workspace, "pkg.TaskC", "orphan-1")
-        create_orphan_job(workspace, "pkg.TaskD", "orphan-2")
 
         provider = WorkspaceStateProvider(workspace)
-        orphans = provider.get_orphan_jobs()
-        orphan_ids = {j.identifier for j in orphans}
-
-        # Only the orphans should be detected
-        assert len(orphans) == 2
-        assert "orphan-1" in orphan_ids
-        assert "orphan-2" in orphan_ids
-        assert "v1-job" not in orphan_ids
-        assert "v2-job" not in orphan_ids
+        assert {j.identifier for j in provider.get_orphan_jobs()} == {"orphan-1"}
 
 
 # =============================================================================
