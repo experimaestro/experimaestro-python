@@ -1,0 +1,39 @@
+#!/bin/bash
+
+# slurm test suite: changes the settings of a pending job
+#
+#   scontrol update JobId=ID Setting=Value...
+#
+# The settings are appended to the "scontrol.log" file. The partition "invalid"
+# is refused; in a partition whose name starts with "down" the job is pending
+# with the reason PartitionDown, otherwise with the reason Priority.
+
+XPM_SLURM_DIR="$(realpath "$(dirname "$0")"/..)/slurm"
+if ! test -d "$XPM_SLURM_DIR"; then
+    echo "Directory $XPM_SLURM_DIR does not exist" 1>&2
+    exit 1
+fi
+
+test "$1" == "update" || exit 1
+shift
+
+jobid=""
+reason=Priority
+for arg in "$@"; do
+    case "$arg" in
+        JobId=*) jobid="${arg#JobId=}";;
+        Partition=invalid)
+            echo "scontrol: error: Invalid partition name specified"
+            exit 1;;
+        Partition=down*) reason=PartitionDown;;
+    esac
+done
+
+job="$XPM_SLURM_DIR/jobs/$jobid"
+if ! test -f "$job.start" || test -f "$job.running"; then
+    echo "scontrol: error: Job is not pending"
+    exit 1
+fi
+
+echo "$@" >> "$XPM_SLURM_DIR/scontrol.log"
+echo "$reason" > "$job.reason"

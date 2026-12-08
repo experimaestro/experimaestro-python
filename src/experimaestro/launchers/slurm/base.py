@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ from experimaestro.connectors import (
 )
 
 if TYPE_CHECKING:
+    from experimaestro.scheduler.interfaces import PendingInfo
     from experimaestro.scheduler.jobs import JobState
 
 logger = logging.getLogger("xpm.slurm")
@@ -179,6 +181,38 @@ class SlurmLauncherInformation:
             return None
 
 
+#: SLURM pending reasons that do not go away by themselves: the job may stay
+#: queued until an administrator (or the user) does something
+STUCK_REASONS = frozenset(
+    {
+        "BadConstraints",
+        "DependencyNeverSatisfied",
+        "InvalidAccount",
+        "InvalidQOS",
+        "JobHeldAdmin",
+        "JobHeldUser",
+        "NodeDown",
+        "PartitionConfig",
+        "PartitionDown",
+        "PartitionInactive",
+        "PartitionNodeLimit",
+        "ReqNodeNotAvail",
+    }
+)
+
+#: Texts of the pending reasons (given as sentences by some SLURM versions)
+#: that do not go away by themselves
+STUCK_MARKS = ("DOWN, DRAINED",)
+
+_REASON_CODE = re.compile(r"\w+")
+
+
+def _resolve(future: asyncio.Future, value) -> None:
+    """Set the result of a future, unless the one waiting for it gave up"""
+    if not future.done():
+        future.set_result(value)
+
+
 class SlurmJobState:
     start: str
     end: str
@@ -227,6 +261,25 @@ class SlurmJobState:
 
         self.start = start
         self.end = end
+
+    def pending_info(self) -> "PendingInfo | None":
+        """Why the job is pending (None if it is not, or if SLURM gives no
+        reason), flagging the reasons that do not go away by themselves"""
+        from experimaestro.scheduler.interfaces import PendingInfo
+
+        text = self.reason.strip()
+        if self.slurm_state != "PENDING" or not text or text == "None":
+            return None
+
+        # The reason is a code, possibly followed by details (e.g.
+        # "ReqNodeNotAvail, UnavailableNodes:n[1-3]"), or a sentence
+        code = text.split(",", 1)[0].strip()
+        if not _REASON_CODE.fullmatch(code):
+            code = text
+        stuck = code in STUCK_REASONS or any(mark in text for mark in STUCK_MARKS)
+        return PendingInfo(
+            reason=code, stuck=stuck, detail=text if text != code else None
+        )
 
     def set_pending_reason(self, reason: str):
         """Update state based on pending reason from squeue"""
@@ -417,7 +470,7 @@ class SlurmProcessWatcher(threading.Thread):
                     finished_jobs.append(jobid)
                     for future, loop in waiters:
                         # Set the result from watcher thread to asyncio loop
-                        loop.call_soon_threadsafe(future.set_result, state)
+                        loop.call_soon_threadsafe(_resolve, future, state)
 
             for jobid in finished_jobs:
                 del self.async_waiters[jobid]
@@ -426,14 +479,14 @@ class SlurmProcessWatcher(threading.Thread):
             for jobid, waiters in list(self.async_state_waiters.items()):
                 state = self.jobs.get(jobid)
                 for future, loop in waiters:
-                    loop.call_soon_threadsafe(future.set_result, state)
+                    loop.call_soon_threadsafe(_resolve, future, state)
             self.async_state_waiters.clear()
 
     def _notify_async_fetched_waiters(self):
         """Notify async waiters waiting for the first fetch"""
         with self.async_waiters_lock:
             for future, loop in self.async_fetched_waiters:
-                loop.call_soon_threadsafe(future.set_result, True)
+                loop.call_soon_threadsafe(_resolve, future, True)
             self.async_fetched_waiters.clear()
 
     def _check_pending_reasons(self, pending_ids: list[str]):
@@ -528,7 +581,14 @@ class SlurmProcessWatcher(threading.Thread):
                 jid for jid, js in self.jobs.items() if js.slurm_state == "PENDING"
             ]
             if pending_ids:
-                self._check_pending_reasons(pending_ids)
+                try:
+                    self._check_pending_reasons(pending_ids)
+                except Exception:
+                    # (e.g. no squeue command): the jobs are still followed
+                    logger.warning(
+                        "Could not get the reasons why SLURM jobs are pending",
+                        exc_info=True,
+                    )
 
             self.last_check_time = datetime.now()
 
@@ -713,6 +773,87 @@ class BatchSlurmProcess(Process):
                 future = watcher.register_async_state_waiter(self.jobid, loop)
                 await future
 
+    async def aio_pending_updates(self):
+        """The SLURM reason why the job is pending, each time it changes
+        (read by the watcher at each poll)"""
+        loop = asyncio.get_running_loop()
+        last = None
+
+        with SlurmProcessWatcher.get(self.launcher) as watcher:
+            while True:
+                jobinfo = await watcher.aio_getjob(self.jobid)
+                if jobinfo is not None:
+                    if jobinfo.slurm_state != "PENDING":
+                        # Running (or over): not queued anymore
+                        if last is not None:
+                            yield None
+                        return
+                    if (info := jobinfo.pending_info()) != last:
+                        last = info
+                        yield info
+
+                # Wait for the next poll
+                await watcher.register_async_state_waiter(self.jobid, loop)
+
+    async def aio_move(self, source: Launcher, target: Launcher) -> str | None:
+        """Changes the options of the pending job to those of another SLURM
+        launcher (``scontrol update``): the job keeps its identifier"""
+        if (
+            not isinstance(source, SlurmLauncher)
+            or not isinstance(target, SlurmLauncher)
+            or target.pilot is not None
+            or target.key != self.launcher.key
+            or target.connector is not self.launcher.connector
+        ):
+            return None
+
+        settings = source.options.changes(target.options)
+        if not settings:
+            logger.info(
+                "SLURM job %s cannot be moved from %s to %s",
+                self.jobid,
+                source.options,
+                target.options,
+            )
+            return None
+
+        if not await asyncio.to_thread(self._scontrol_update, target, settings):
+            return None
+        self.launcher = target
+
+        # The reason why the job is pending is the one of the former options
+        # until SLURM is asked again: wait for a check started after the
+        # change (the first one might be running)
+        loop = asyncio.get_running_loop()
+        with SlurmProcessWatcher.get(self.launcher) as watcher:
+            for _ in range(2):
+                await watcher.register_async_state_waiter(self.jobid, loop)
+
+        return f"SLURM job {self.jobid}: {' '.join(settings)}"
+
+    def _scontrol_update(self, launcher: "SlurmLauncher", settings: list[str]) -> bool:
+        """Changes the settings of the job, returning whether SLURM accepted"""
+        builder = launcher.connector.processbuilder()
+        builder.command = [
+            f"{launcher.binpath}/scontrol",
+            "update",
+            f"JobId={self.jobid}",
+            *settings,
+        ]
+        handler = OutputCaptureHandler()
+        builder.detach = False
+        builder.stdout = Redirect.pipe(handler)
+        builder.environ = launcher.launcherenv
+        code = builder.start().wait()
+        if code != 0:
+            logger.warning(
+                "SLURM refused to change job %s (%s): %s",
+                self.jobid,
+                " ".join(settings),
+                handler.output.decode("utf-8", errors="replace").strip(),
+            )
+        return code == 0
+
     def kill(self):
         logger.warning("Killing slurm job %s", self.jobid)
         builder = self.launcher.connector.processbuilder()
@@ -835,6 +976,39 @@ class SlurmProcessBuilder(ProcessBuilder):
         return BatchSlurmProcess(self.launcher, m.group(1))
 
 
+#: SLURM options that can be changed for a pending job, with the name of the
+#: ``scontrol update`` setting
+_SCONTROL_SETTINGS = {
+    "partition": "Partition",
+    "constraint": "Features",
+    "qos": "QOS",
+    "account": "Account",
+    "time": "TimeLimit",
+    "mem": "MinMemoryNode",
+    "cpus_per_task": "CPUsPerTask",
+    "nodes": "NumNodes",
+    "exclude": "ExcNodeList",
+    "nodelist": "ReqNodeList",
+}
+
+#: Options removed by an empty ``scontrol update`` setting
+_SCONTROL_RESETTABLE = frozenset(
+    {"constraint", "qos", "account", "exclude", "nodelist"}
+)
+
+#: Memory units of ``sbatch --mem``, in mebibytes
+_MEMORY_UNITS = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}
+
+
+def _mebibytes(mem: str) -> int | None:
+    """Memory given as for ``sbatch --mem`` (megabytes, or with a unit) in
+    mebibytes (as for ``scontrol update MinMemoryNode``), None if not valid"""
+    match = re.fullmatch(r"(\d+)([KMGT])?", str(mem).strip().upper())
+    if match is None:
+        return None
+    return math.ceil(int(match[1]) * _MEMORY_UNITS[match[2] or "M"])
+
+
 @dataclass
 class SlurmOptions:
     # Options
@@ -892,6 +1066,33 @@ class SlurmOptions:
                 )
 
         return options
+
+    def changes(self, target: "SlurmOptions") -> list[str] | None:
+        """Settings (for ``scontrol update``) that change a pending job
+        submitted with these options into one submitted with the target ones
+
+        :return: the settings (e.g. ``["Partition=cpu", "Features=avx2"]``),
+            or None if a difference cannot be changed for a pending job
+        """
+        settings = []
+        for key in get_type_hints(SlurmOptions).keys():
+            old, new = getattr(self, key), getattr(target, key)
+            if old == new:
+                continue
+            name = _SCONTROL_SETTINGS.get(key)
+            if name is None:
+                return None
+            if new is None:
+                # Removes the setting, when it can be
+                if key not in _SCONTROL_RESETTABLE:
+                    return None
+                new = ""
+            elif key == "mem":
+                # (scontrol takes mebibytes, without unit)
+                if (new := _mebibytes(new)) is None:
+                    return None
+            settings.append(f"{name}={new}")
+        return settings
 
     def merge(self, other: "SlurmOptions"):
         merged = SlurmOptions()
@@ -975,15 +1176,39 @@ class SlurmLauncher(Launcher):
 
         :param pilot: the pilot options (``None`` to submit each job with
             sbatch); unchanged if not given
-        :param kwargs: SLURM options (see :class:`SlurmOptions`)
+        :param kwargs: SLURM options (see :class:`SlurmOptions`), also set
+            for the fallback launchers
         """
-        return SlurmLauncher(
+        launcher = SlurmLauncher(
             connector=self.connector,
             binpath=self.binpath,
             launcherenv=self.launcherenv,
             options=self.options.merge(SlurmOptions(**kwargs)),
             interval=self.interval,
             pilot=self.pilot if pilot is _KEEP else pilot,
+        )
+        # The fallback launchers are configured the same way
+        launcher.fallback_delay = self.fallback_delay
+        launcher.fallback_threshold = self.fallback_threshold
+        launcher.fallback_retry_delay = self.fallback_retry_delay
+        launcher.fallbacks = [
+            fallback.config(pilot=pilot, **kwargs)
+            if isinstance(fallback, SlurmLauncher)
+            else fallback
+            for fallback in self.fallbacks
+        ]
+        return launcher
+
+    def availability_key(self):
+        """The nodes the jobs are submitted to"""
+        options = self.options
+        return (
+            "slurm",
+            str(self.binpath),
+            options.partition,
+            options.constraint,
+            options.qos,
+            options.nodelist,
         )
 
     def scriptbuilder(self):

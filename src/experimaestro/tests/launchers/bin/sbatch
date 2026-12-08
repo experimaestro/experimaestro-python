@@ -72,10 +72,16 @@ JOBID="$$"
 test -n "$stdout" || stdout="$XPM_SLURM_DIR/jobs/$JOBID.out"
 test -n "$stderr" || stderr="$stdout"
 (
+    # The job does not hold the lock of sbatch
+    exec 9>&-
     export PATH="${CURDIR}/bin:$PATH"
     export SLURM_JOB_ID="$JOBID"
-    # Jobs stay pending while the hold file exists
-    while test -f "$XPM_SLURM_DIR/hold"; do sleep 0.05; done
+    # Jobs stay pending while the hold file exists (unless cancelled)
+    while test -f "$XPM_SLURM_DIR/hold"; do
+        test -f "$XPM_SLURM_DIR/jobs/$JOBID.cancelled" && exit 0
+        sleep 0.05
+    done
+    touch "$XPM_SLURM_DIR/jobs/$JOBID.running"
     eval "$@" "${args[@]}"
     echo $? > "$XPM_SLURM_DIR/jobs/$JOBID.status"
 ) > $stdout 2> $stderr &

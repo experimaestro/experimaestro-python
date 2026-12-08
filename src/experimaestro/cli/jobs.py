@@ -9,6 +9,7 @@ from pathlib import Path
 from termcolor import colored, cprint
 
 from experimaestro.scheduler import job_operations
+from experimaestro.scheduler.job_status import pending_description, shown_pending
 from .inspect import inspect_command
 from .remote import RemoteCommand
 
@@ -131,6 +132,16 @@ def process(
             print(colored(f"FAIL    {job_str}", "red"), end="")
         else:
             print(colored(f"{job.state.name:8}{job_str}", "red"), end="")
+
+        # Why the launcher still queues the job
+        if not kill and (pending := shown_pending(job)) is not None:
+            print(
+                colored(
+                    f" [pending: {pending_description(pending)}]",
+                    "red" if pending.stuck else "dark_grey",
+                ),
+                end="",
+            )
 
         # Show tags if requested (from tags_map)
         if tags:

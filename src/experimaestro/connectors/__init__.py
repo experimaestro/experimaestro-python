@@ -14,7 +14,7 @@ import threading
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from experimaestro.utils import logger
 from experimaestro.locking import Lock, SyncLock
@@ -23,6 +23,8 @@ from experimaestro.utils.asyncio import asyncThreadcheck
 from importlib.metadata import entry_points
 
 if TYPE_CHECKING:
+    from experimaestro.launchers import Launcher
+    from experimaestro.scheduler.interfaces import PendingInfo
     from experimaestro.scheduler.jobs import JobState
 
 
@@ -231,6 +233,27 @@ class Process:
         code = await self.aio_wait()
         logger.debug("Got return code %s for %s", code, self)
         return code
+
+    async def aio_pending_updates(self) -> AsyncIterator["PendingInfo | None"]:
+        """Tells why the process is still queued by its launcher
+
+        Gives the reason each time it changes, and ``None`` once the process
+        is not queued anymore (which ends the iteration). Nothing by default:
+        the launcher does not queue processes, or does not say why.
+        """
+        for pending in ():
+            yield pending
+
+    async def aio_move(self, source: "Launcher", target: "Launcher") -> str | None:
+        """Moves a queued process to another launcher
+
+        Called for a process that its launcher (``source``) queues but may
+        not start, with a fallback launcher (see ``Launcher.fallbacks``).
+
+        :return: What was changed, or None if the process cannot be moved to
+            this launcher (default)
+        """
+        return None
 
     def get_job_state(self, code: int) -> "JobState":
         """Convert a process exit code to a JobState

@@ -1,0 +1,42 @@
+#!/bin/bash
+
+# slurm test suite: the reasons why jobs are pending
+#
+#   squeue --jobs=ID,ID... --format=%i|%r --noheader
+#
+# The reason of a job is read from jobs/ID.reason, or from the "reason" file
+# (all the jobs), and is "Priority" by default
+
+XPM_SLURM_DIR="$(realpath "$(dirname "$0")"/..)/slurm"
+if ! test -d "$XPM_SLURM_DIR"; then
+    echo "Directory $XPM_SLURM_DIR does not exist" 1>&2
+    exit 1
+fi
+
+jobs=""
+format=""
+for arg in "$@"; do
+    case "$arg" in
+        --jobs=*) jobs="${arg#--jobs=}";;
+        --format=*) format="${arg#--format=}";;
+    esac
+done
+
+# Other requests (e.g. the remaining time of a job) are not supported
+test "$format" == "%i|%r" || exit 1
+
+for jobid in ${jobs//,/ }; do
+    job="$XPM_SLURM_DIR/jobs/$jobid"
+    # Only pending jobs have a reason
+    test -f "$job.start" || continue
+    test -f "$job.running" && continue
+    test -f "$job.cancelled" && continue
+    if test -f "$job.reason"; then
+        reason="$(cat "$job.reason")"
+    elif test -f "$XPM_SLURM_DIR/reason"; then
+        reason="$(cat "$XPM_SLURM_DIR/reason")"
+    else
+        reason=Priority
+    fi
+    echo "$jobid|$reason"
+done

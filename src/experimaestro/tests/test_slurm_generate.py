@@ -138,9 +138,24 @@ class TestSlurmGenerateCLI:
         find_launcher_fn = ns["find_launcher"]
 
         req = parse("duration=1h & gpu(mem=20G)*2 & cpu(cores=8)").requirements[0]
-        launcher = find_launcher_fn(req)
+        (launcher,) = find_launcher_fn(req)
         assert isinstance(launcher, SlurmLauncher)
         assert launcher.options.partition == "gpu_a100"
         assert launcher.options.gpus == 2
         assert launcher.options.account == "myproj"
         assert launcher.options.time == "1:0:0"
+
+        # Every matching partition gives a launcher (the first one is used,
+        # the others are its fallbacks)
+        req = parse("duration=30min & cpu(cores=8)").requirements[0]
+        launchers = find_launcher_fn(req)
+        assert all(isinstance(launcher, SlurmLauncher) for launcher in launchers)
+        assert {launcher.options.partition for launcher in launchers} == {
+            "gpu_a100",
+            "cpu_std",
+        }
+        assert all(launcher.options.cpus_per_task == "8" for launcher in launchers)
+
+        # No matching partition
+        req = parse("duration=1h & gpu(mem=20G)*8").requirements[0]
+        assert find_launcher_fn(req) is None

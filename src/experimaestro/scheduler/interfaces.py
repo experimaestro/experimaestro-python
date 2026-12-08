@@ -378,6 +378,35 @@ class FailureDetails:
         )
 
 
+@dataclass(frozen=True)
+class PendingInfo:
+    """Why a job launched by the scheduler is still queued by its launcher
+
+    Given by the process of the job (e.g. the SLURM pending reason), and
+    recorded with the job state by the experiment that runs it.
+    """
+
+    #: The reason given by the launcher (e.g. ``Priority``, ``PartitionDown``)
+    reason: str
+    #: Whether the job may not start by itself (e.g. the nodes are down)
+    stuck: bool = False
+    #: The full text given by the launcher, when it says more than the reason
+    detail: str | None = None
+
+    def state_dict(self) -> dict[str, Any]:
+        return {"reason": self.reason, "stuck": self.stuck, "detail": self.detail}
+
+    @staticmethod
+    def from_state_dict(data: dict[str, Any] | None) -> "PendingInfo | None":
+        if not isinstance(data, dict) or not data.get("reason"):
+            return None
+        return PendingInfo(
+            reason=str(data["reason"]),
+            stuck=bool(data.get("stuck", False)),
+            detail=data.get("detail") or None,
+        )
+
+
 class JobStateUnscheduled(JobState):
     """Job is not yet scheduled"""
 
@@ -653,6 +682,8 @@ class BaseJob:
     resumable: bool
     carbon_metrics: Optional["CarbonMetricsData"]
     execution: Optional["ExecutionInfo"]
+    #: Why the job is still queued by its launcher (scheduled jobs only)
+    pending: PendingInfo | None
     run_group_id: str | None
     _previous_carbon_metrics: Optional["CarbonMetricsData"]
     _progress: list
@@ -675,6 +706,7 @@ class BaseJob:
         self.resumable: bool = False
         self.carbon_metrics: "CarbonMetricsData | None" = None
         self.execution: "ExecutionInfo | None" = None
+        self.pending: PendingInfo | None = None
         self._progress: list = []
         self._process = None
         self._process_dict = None
@@ -746,6 +778,10 @@ class BaseJob:
             # Set endtime when finishing (DONE or ERROR)
             elif new_state.finished():
                 self.endtime = ts
+
+        # A job is only pending while it is queued by its launcher
+        if new_state != JobState.SCHEDULED:
+            self.pending = None
 
         self._state = new_state
 
@@ -948,6 +984,9 @@ class BaseJob:
         # Where the job runs (hosts, allocated resources)
         if self.execution is not None:
             result["execution"] = self.execution.state_dict()
+        # Why the job is still queued by its launcher
+        if self.pending is not None:
+            result["pending"] = self.pending.state_dict()
         # Include run_group_id if set
         if self.run_group_id is not None:
             result["run_group_id"] = self.run_group_id
@@ -1005,6 +1044,29 @@ class BaseJob:
 
         self.status_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(self.status_path, self.state_dict())
+
+    def write_pending_status(self) -> None:
+        """Record why the job is queued (or that it is not anymore) in its
+        status file, so that a monitor started later shows it
+
+        Only the ``pending`` field of the file is changed, and only while the
+        file says that the job is scheduled: once the job process started, it
+        owns the status file.
+        """
+        try:
+            status = json.loads(self.status_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(status, dict) or status.get("state") != "scheduled":
+            return
+        pending = self.pending
+        if pending is None:
+            if "pending" not in status:
+                return
+            del status["pending"]
+        else:
+            status["pending"] = pending.state_dict()
+        atomic_write_json(self.status_path, status)
 
     def apply_event(self, event: "EventBase") -> None:
         """Apply a job event to update this job's state.
@@ -1410,6 +1472,13 @@ class BaseJob:
         # Set state without modifying timestamps (loading from disk)
         if new_state is not None:
             self.set_state(new_state, loading=True)
+
+        # Why the job is queued (cleared by set_state when it is not anymore)
+        self.pending = (
+            PendingInfo.from_state_dict(status_dict.get("pending"))
+            if self._state == JobState.SCHEDULED
+            else None
+        )
 
         # Load process information
         self._process_dict = status_dict.get("process", None)

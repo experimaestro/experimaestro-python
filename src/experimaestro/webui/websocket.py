@@ -27,7 +27,9 @@ from experimaestro.scheduler.job_status import (
     display_state,
     failure_description,
     has_started,
+    pending_description,
     retries_summary,
+    shown_pending,
     status_rank,
 )
 from experimaestro.scheduler.remote.protocol import RemoteMethodNotSupported
@@ -209,6 +211,18 @@ def serialize_job(
     payload["failureDescription"] = failure_description(state)
     # Retries of a resumable job (e.g. "3/3 — exhausted, not restarted")
     payload["retries"] = retries_summary(job, state)
+    # Why the launcher still queues the job (always sent: an update without
+    # it tells that the job is not pending anymore)
+    pending = shown_pending(job, state)
+    payload["pending"] = (
+        None
+        if pending is None
+        else {
+            "reason": pending.reason,
+            "stuck": pending.stuck,
+            "description": pending_description(pending),
+        }
+    )
     return payload
 
 

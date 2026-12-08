@@ -12,6 +12,8 @@ from .scenario import (
     LEARN_FAILED_MARKER,
     LEARN_TIMEOUT,
     LEARN_TIMEOUT_MARKER,
+    LEARN_QUEUED,
+    LEARN_QUEUED_PENDING,
     LEARN_RUNNING,
     LEARN_STUCK,
     OLD_LEARN,
@@ -134,7 +136,12 @@ async def test_jobs_of_current_run(ui):
     assert await ui.visible_jobs() == {LEARN_DONE, LEARN_ERROR, EVAL_DONE}
 
     await ui.open_experiment("sweep")
-    assert await ui.visible_jobs() == {LEARN_RUNNING, EVAL_WAITING, LEARN_STUCK}
+    assert await ui.visible_jobs() == {
+        LEARN_RUNNING,
+        EVAL_WAITING,
+        LEARN_STUCK,
+        LEARN_QUEUED,
+    }
 
 
 async def test_run_history(ui):
@@ -198,7 +205,11 @@ async def test_filter_completion(ui):
     assert await ui.filter_completions("model ") == ["=", "~", "in", "not in"]
     assert "'running'" in await ui.filter_completions("@state = ")
     # Tag values of the displayed run only
-    assert await ui.filter_completions("model = ") == ["'bm25'", "'dense'"]
+    assert await ui.filter_completions("model = ") == [
+        "'bm25'",
+        "'dense'",
+        "'sparse'",
+    ]
     assert await ui.filter_completions("@name = 'pkg.E") == ["'pkg.Evaluate'"]
 
     await ui.open_experiment("baseline")
@@ -294,6 +305,20 @@ async def test_job_detail_failure_details(ui):
     assert detail.failure_message == LEARN_FAILED_MARKER["message"]
     assert detail.failure_location == LEARN_FAILED_MARKER["location"]
     assert detail.failure_job_message is None
+
+
+async def test_job_detail_pending(ui):
+    """A job queued by its launcher: why it is pending, flagged when it may
+    not start by itself"""
+    await ui.open_experiment("sweep")
+    detail = await ui.job_detail(LEARN_QUEUED)
+    assert detail.state == "scheduled"
+    assert detail.pending == LEARN_QUEUED_PENDING.reason
+    assert detail.pending_stuck
+
+    # Not shown for the other jobs
+    detail = await ui.job_detail(EVAL_WAITING)
+    assert (detail.pending, detail.pending_stuck) == (None, False)
 
 
 async def test_job_detail_launcher_failure(ui):

@@ -24,8 +24,12 @@ find "$XPM_SLURM_DIR/jobs" -name "*.start" | while read name; do
         else
             status=FAILED
         fi
-    else
+    elif test -f "$jobid.cancelled"; then
+        status="CANCELLED by 1000"
+    elif test -f "$jobid.running"; then
         status=RUNNING
+    else
+        status=PENDING
     fi
 
     echo "$(basename $jobid)|${status}|$(cat ${jobid}.start)|$(cat ${jobid}.start)|"

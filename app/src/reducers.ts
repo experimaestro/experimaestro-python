@@ -107,6 +107,8 @@ export type Job = {
   retryCount?: number;
   /** Retries of a resumable job, e.g. "3/3 — exhausted, not restarted" */
   retries?: string | null;
+  // Why the launcher still queues the job (scheduled jobs)
+  pending?: PendingInfo | null;
 
   tags: Array<[string, number | string | boolean]>;
 
@@ -123,6 +125,15 @@ export type Job = {
   experimentIds?: Array<string>; // Jobs can belong to multiple experiments
   dependsOn?: Array<string>; // Job IDs this job depends on
   runId?: string;
+};
+
+export type PendingInfo = {
+  // The reason given by the launcher, e.g. "Priority" or "PartitionDown"
+  reason: string;
+  // Whether the job may not start by itself (e.g. the nodes are down)
+  stuck: boolean;
+  // What is shown, e.g. "PartitionDown (may not start by itself)"
+  description: string;
 };
 
 export type FailureDetails = {

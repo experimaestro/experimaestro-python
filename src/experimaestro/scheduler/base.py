@@ -2,6 +2,8 @@ import json
 import logging
 import shutil
 import threading
+import time
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +33,7 @@ from experimaestro.scheduler.interfaces import (
     BaseJob,
     BaseExperiment,
     BaseService,
+    PendingInfo,
     STATE_NAME_TO_JOBSTATE,
     deserialize_to_datetime,
     serialize_timestamp,
@@ -52,6 +55,7 @@ from experimaestro.scheduler.state_provider import CarbonMetricsData
 import concurrent.futures
 
 if TYPE_CHECKING:
+    from experimaestro.launchers import Launcher
     from experimaestro.webui import WebUIServer
     from experimaestro.settings import ServerSettings
     from experimaestro.scheduler.workspace import Workspace
@@ -169,14 +173,19 @@ class Scheduler(StateProvider, threading.Thread):
         self._workspace_logging: dict[Path, tuple[logging.FileHandler, int]] = {}
         self._scheduler_log_file: Path | None = None
 
-        # Last (scheduler_state, failure_reason) written to each experiment's
+        # Last (scheduler_state, failure_reason, pending) written to each experiment's
         # event file per job. Used to deduplicate ExperimentJobStateEvent
         # writes in notify_job_state (avoids huge logs when notify_job_state
         # is called repeatedly without an actual scheduler_state change, e.g.
         # on every JobProgressEvent from the job process).
         self._last_written_scheduler_state: dict[
-            tuple[str, str, str], tuple[str, str | None]
+            tuple[str, str, str], tuple[str, str | None, PendingInfo | None]
         ] = {}
+
+        # Jobs in a row that stayed stuck in the queue of a launcher, and the
+        # last time (monotonic) it happened, by launcher availability key:
+        # past the launcher threshold, the next jobs use their fallbacks
+        self._stuck_launchers: dict[Hashable, tuple[int, float]] = {}
 
     @staticmethod
     def has_instance() -> bool:
@@ -1058,6 +1067,11 @@ class Scheduler(StateProvider, threading.Thread):
         if job.scheduler_state.failure_reason is not None:
             failure_reason = job.scheduler_state.failure_reason.name
 
+        # Why the launcher still queues the job
+        pending = None
+        if job.pending is not None and job.scheduler_state == JobState.SCHEDULED:
+            pending = job.pending.state_dict()
+
         for xp in job.experiments:
             event = ExperimentJobStateEvent(
                 experiment_id=xp.experiment_id,
@@ -1066,18 +1080,20 @@ class Scheduler(StateProvider, threading.Thread):
                 task_id=job.task_id,
                 scheduler_state=job.scheduler_state.name.lower(),
                 failure_reason=failure_reason,
+                pending=pending,
             )
             self._notify_state_listeners_async(event)
 
             # Write to experiment event file for offline monitoring,
-            # but only when the scheduler_state actually changed for this job.
+            # but only when the scheduler_state (or the reason why the job is
+            # queued) actually changed for this job.
             # notify_job_state may be called many times for the same job
             # (e.g. on every progress event from the job process); without
             # this dedup we would append a duplicate ExperimentJobStateEvent
             # to the experiment event log every time.
             last_key = (xp.experiment_id, xp.run_id, job.identifier)
             last = self._last_written_scheduler_state.get(last_key)
-            current = (event.scheduler_state, failure_reason)
+            current = (event.scheduler_state, failure_reason, job.pending)
             if last == current:
                 continue
             self._last_written_scheduler_state[last_key] = current
@@ -1385,6 +1401,145 @@ class Scheduler(StateProvider, threading.Thread):
         finally:
             job.settle(settled)
 
+    async def _follow_pending(self, job: Job, process: "Process") -> None:
+        """Record why the launcher still queues a job, as its process tells it
+
+        The reason is kept with the job, sent with its scheduler state and
+        written in its status file (for the monitors started later).
+        """
+        # Moves the job to a fallback launcher if it stays stuck
+        fallback: asyncio.Task | None = None
+        stuck = False
+        try:
+            async for pending in process.aio_pending_updates():
+                # A job that started is not queued (late answer of the launcher)
+                if pending is not None and job.state != JobState.SCHEDULED:
+                    continue
+
+                stuck = pending is not None and pending.stuck
+                if stuck:
+                    if fallback is None and job.launcher_fallbacks:
+                        fallback = asyncio.create_task(self._fallback(job, process))
+                elif fallback is not None:
+                    fallback.cancel()
+                    fallback = None
+
+                if pending == job.pending:
+                    continue
+                if stuck:
+                    logger.warning(
+                        "Job %s may not start by itself: %s",
+                        job,
+                        pending.detail or pending.reason,
+                    )
+                job.pending = pending
+                self.notify_job_state(job)
+                await asyncio.to_thread(job.write_pending_status)
+
+            # The job left the queue: its launcher starts jobs, unless the
+            # job was stuck (e.g. cancelled)
+            if not stuck:
+                self._launcher_started(job.launcher)
+        except Exception:
+            logger.warning(
+                "Error while following why job %s is queued", job, exc_info=True
+            )
+        finally:
+            if fallback is not None:
+                fallback.cancel()
+
+    def _launcher_stuck(self, launcher: "Launcher") -> None:
+        """Remembers that one more job stayed stuck in the queue of a launcher"""
+        if (key := launcher.availability_key()) is not None:
+            count, _ = self._stuck_launchers.get(key, (0, 0.0))
+            self._stuck_launchers[key] = (count + 1, time.monotonic())
+
+    def _launcher_started(self, launcher: "Launcher") -> None:
+        """A job left the queue of a launcher: forgets the stuck ones"""
+        if (key := launcher.availability_key()) is not None:
+            self._stuck_launchers.pop(key, None)
+
+    def _skipped(self, launcher: "Launcher") -> bool:
+        """Whether the fallbacks of a launcher should be used instead of it:
+        ``fallback_threshold`` jobs in a row stayed stuck in the queue of a
+        launcher with the same availability, the last one less than
+        ``fallback_retry_delay`` seconds ago"""
+        if launcher.fallback_threshold is None:
+            return False
+        if (key := launcher.availability_key()) is None:
+            return False
+        count, last = self._stuck_launchers.get(key, (0, 0.0))
+        return (
+            count >= launcher.fallback_threshold
+            and time.monotonic() - last < launcher.fallback_retry_delay
+        )
+
+    def _choose_launcher(self, job: Job) -> None:
+        """Before launching a job: skips the launchers that left the last
+        jobs stuck (see :meth:`_skipped`), when the job has fallback launchers
+
+        The preferred launcher is tried again after its retry delay.
+        """
+        candidates = [job.launcher, *job.launcher_fallbacks]
+        for ix, launcher in enumerate(candidates):
+            if not self._skipped(launcher):
+                if ix > 0:
+                    logger.warning(
+                        "Job %s: using fallback launcher %s (jobs may not start with %s)",
+                        job,
+                        launcher,
+                        job.launcher,
+                    )
+                    job.launcher = launcher
+                    job.launcher_fallbacks = candidates[ix + 1 :]
+                return
+
+    async def _fallback(self, job: Job, process: "Process") -> None:
+        """Moves a job that stays stuck in the queue of its launcher to its
+        fallback launchers, one after the other
+
+        Cancelled when the job is not stuck anymore.
+        """
+        try:
+            while job.launcher_fallbacks:
+                await asyncio.sleep(job.fallback_delay)
+                self._launcher_stuck(job.launcher)
+
+                while job.launcher_fallbacks:
+                    target = job.launcher_fallbacks.pop(0)
+                    if self._skipped(target):
+                        logger.info(
+                            "Job %s: not moved to %s (jobs may not start with it)",
+                            job,
+                            target,
+                        )
+                        continue
+                    # (not interrupted: once moved, the job has a new launcher)
+                    if await asyncio.shield(self._move(job, process, target)):
+                        break
+        except Exception:
+            logger.warning(
+                "Error while moving job %s to a fallback launcher", job, exc_info=True
+            )
+
+    @staticmethod
+    async def _move(job: Job, process: "Process", target: "Launcher") -> bool:
+        """Moves a queued job to another launcher, if its process can be"""
+        reason = job.pending.reason if job.pending else "?"
+        change = await process.aio_move(job.launcher, target)
+        if change is None:
+            return False
+        logger.warning(
+            "Job %s was stuck in the queue (%s): moved to fallback launcher %s (%s)",
+            job,
+            reason,
+            target,
+            change,
+        )
+        # (also used if the job is launched again)
+        job.launcher = target
+        return True
+
     async def _wait_for_job_process(self, job: Job, process: "Process") -> None:
         """Wait for a running job process to complete and update state.
 
@@ -1394,7 +1549,11 @@ class Scheduler(StateProvider, threading.Thread):
         """
 
         # And now, we wait...
-        code = await process.aio_code()
+        follower = asyncio.create_task(self._follow_pending(job, process))
+        try:
+            code = await process.aio_code()
+        finally:
+            follower.cancel()
         logger.info("Job %s completed with code %s", job, code)
 
         # Record exit code if available
@@ -1585,7 +1744,9 @@ class Scheduler(StateProvider, threading.Thread):
                     if job.resumable and job.retry_count > 0:
                         job.rotate_logs()
 
-                    # Runs the job
+                    # Runs the job (with a fallback launcher if jobs do not
+                    # start with its launcher)
+                    self._choose_launcher(job)
                     process = await job.aio_run()
                     crashpoint("scheduler.job_launched")
 
@@ -1618,6 +1779,7 @@ class Scheduler(StateProvider, threading.Thread):
             self._follow_job_events(job)
 
             # Wait for job to complete while holding locks
+            follower = asyncio.create_task(self._follow_pending(job, process))
             try:
                 logger.debug("Waiting for job %s process to end", job)
 
@@ -1659,6 +1821,9 @@ class Scheduler(StateProvider, threading.Thread):
                     exc_info=True,
                 )
                 state = JobState.ERROR
+
+            finally:
+                follower.cancel()
 
             # Notify locks that job has finished (before releasing)
             await locks.aio_job_finished(job)

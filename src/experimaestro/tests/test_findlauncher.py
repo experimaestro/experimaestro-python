@@ -488,6 +488,40 @@ class TestLauncherFallbackAndErrors:
             in caplog.text
         )
 
+    def test_launchers_by_order_of_preference(self, tmp_path):
+        """launchers.py can return several launchers: the first one is used,
+        the others are its fallbacks"""
+        (tmp_path / "launchers.py").write_text(
+            "from experimaestro.launchers.slurm import SlurmLauncher, SlurmOptions\n"
+            "def find_launcher(requirements, tags=set()):\n"
+            "    return [\n"
+            "        SlurmLauncher(options=SlurmOptions(partition=name))\n"
+            "        for name in ('fast', 'slow', 'slower')\n"
+            "    ]\n"
+        )
+        launcher = LauncherRegistry(tmp_path).find("duration=1h & cpu(cores=2)")
+        assert isinstance(launcher, SlurmLauncher)
+        assert launcher.options.partition == "fast"
+        assert [fallback.options.partition for fallback in launcher.fallbacks] == [
+            "slow",
+            "slower",
+        ]
+
+        # The fallbacks are configured with the launcher
+        configured = launcher.config(time="1:0:0", constraint="avx2")
+        assert [
+            (candidate.options.partition, candidate.options.time)
+            for candidate in (configured, *configured.fallbacks)
+        ] == [("fast", "1:0:0"), ("slow", "1:0:0"), ("slower", "1:0:0")]
+        assert launcher.fallbacks[0].options.time is None
+
+    def test_launchers_py_must_return_launchers(self, tmp_path):
+        (tmp_path / "launchers.py").write_text(
+            "def find_launcher(requirements, tags=set()):\n    return ['slurm']\n"
+        )
+        with pytest.raises(AssertionError, match="did not return a Launcher"):
+            LauncherRegistry(tmp_path).find("duration=1h & cpu(cores=2)")
+
     def test_unmatched_launcher_raises_helpful_error(self, tmp_path, monkeypatch):
         """When launchers.py returns None, find_launcher raises LauncherNotFoundError with tips"""
         from experimaestro.launcherfinder import LauncherNotFoundError, find_launcher

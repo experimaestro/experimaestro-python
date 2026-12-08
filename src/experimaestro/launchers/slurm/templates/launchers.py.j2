@@ -67,47 +67,41 @@ def _get_partition_spec(partition: dict) -> HostSpecification:
 
 
 def find_launcher(requirements: HostRequirement, tags: Set[str] = set()):
-    """Find a SLURM launcher for the given requirements.
+    """Find the SLURM launchers for the given requirements.
 
     Args:
         requirements: Host requirements (CPU memory, GPU memory, duration, etc.)
         tags: Optional tags to filter launchers
 
     Returns:
-        A SlurmLauncher configured for the requirements, or None if no partition matches
+        The SlurmLaunchers configured for the requirements (one for each
+        matching partition, by order of preference: the first one is used,
+        the others are its fallbacks for the jobs that it may not start, e.g.
+        when its nodes are down), or None if no partition matches
     """
-    connector = LocalConnector.instance()
-    best_match = None
-    best_partition = None
-    best_priority = -1
-
-    # Try each partition in priority order
+    # Matching partitions (in priority order)
+    matches = []
     for partition in PARTITIONS:
-        spec = _get_partition_spec(partition)
-        match = requirements.match(spec)
+        match = requirements.match(_get_partition_spec(partition))
+        if match is not None:
+            matches.append((match, partition))
 
-        if match is None:
-            continue
-
-        priority = partition["priority"]
-
-        # Select best match based on priority
-        if CONSIDER_PRIORITY:
-            if priority > best_priority:
-                best_match = match
-                best_partition = partition
-                best_priority = priority
-        else:
-            # First match wins (partitions already sorted by priority)
-            best_match = match
-            best_partition = partition
-            break
-
-    if best_match is None or best_partition is None:
+    if not matches:
         return None
 
+    if CONSIDER_PRIORITY:
+        # Highest priority first (the first one among equal priorities)
+        matches.sort(key=lambda m: -m[1]["priority"])
+
+    return [_launcher(match, partition) for match, partition in matches]
+
+
+def _launcher(match, partition: dict) -> SlurmLauncher:
+    """The launcher for requirements matched by a partition"""
+    connector = LocalConnector.instance()
+
     # Build SlurmOptions
-    req = best_match.requirement
+    req = match.requirement
 
     # Calculate resources needed
     gpus_needed = len(req.accelerators) if req.accelerators else 0
@@ -121,15 +115,15 @@ def find_launcher(requirements: HostRequirement, tags: Set[str] = set()):
 
     # Build options
     options = SlurmOptions(
-        partition=best_partition["name"],
+        partition=partition["name"],
 {%- if default_account %}
         account=DEFAULT_ACCOUNT,
 {%- endif %}
     )
 
     # Set QoS if configured for this partition
-    if best_partition["qos"]:
-        options.qos = best_partition["qos"]
+    if partition["qos"]:
+        options.qos = partition["qos"]
 
     # Set GPU count if needed
     if gpus_needed > 0:

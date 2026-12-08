@@ -511,7 +511,19 @@ class BrowserDriver:
             failure_location=await self._text_or_none(modal, ".failure-location code"),
             failure_job_message=await self._job_message(modal),
             execution=await self._text_or_none(modal, ".job-detail-execution"),
+            **await self._shown_pending(modal),
         )
+
+    @staticmethod
+    async def _shown_pending(modal) -> dict:
+        """Why the job is pending, if shown"""
+        pending = modal.locator(".job-detail-pending")
+        if not await pending.count():
+            return {}
+        return {
+            "pending": await pending.get_attribute("data-reason"),
+            "pending_stuck": await pending.get_attribute("data-stuck") == "true",
+        }
 
     @classmethod
     async def _job_message(cls, modal: Locator) -> str | None:

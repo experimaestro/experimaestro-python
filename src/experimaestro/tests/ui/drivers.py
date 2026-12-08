@@ -115,6 +115,10 @@ class JobDetail:
     failure_job_message: str | None = None
     #: Where the job runs (hosts and resources), None if not shown
     execution: str | None = None
+    #: Why the launcher still queues the job (its reason), None if not shown
+    pending: str | None = None
+    #: Whether the job is shown as possibly not starting by itself
+    pending_stuck: bool = False
 
 
 @dataclass

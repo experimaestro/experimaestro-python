@@ -15,11 +15,13 @@ const COLOR: { [key: string]: string } = {
 
 const DARK_TEXT = new Set(["warning", "info", "light"]);
 
-// The failure of an error state (from the server, shared with the TUI)
+// The failure of an error state (from the server, shared with the TUI), or
+// why a scheduled job is still queued by its launcher
 export type Failure = {
   failureReason?: string | null;
   failureIcon?: string | null;
   failureDescription?: string | null;
+  pending?: { reason: string; stuck: boolean; description: string } | null;
 };
 
 export const StatusBadge = ({
@@ -59,6 +61,20 @@ export const StatusBadge = ({
       {status}
     </Badge>
   );
+  // A queued job: why it is pending on hover, marked if it may not start
+  const pending = failure?.pending;
+  if (!reason && pending) {
+    return (
+      <span
+        className="status-badge-pending"
+        data-stuck={pending.stuck ? "true" : undefined}
+        title={`${status}: ${pending.description}`}
+      >
+        {badge}
+        {pending.stuck && <span className="status-badge-icon">⚠</span>}
+      </span>
+    );
+  }
   if (!reason) return badge;
   // The failure icon after the badge (some icons, as ❌, are red like the badge)
   return (

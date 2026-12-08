@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# slurm test suite: cancels pending jobs (running jobs are left alone)
+
+XPM_SLURM_DIR="$(realpath "$(dirname "$0")"/..)/slurm"
+if ! test -d "$XPM_SLURM_DIR"; then
+    echo "Directory $XPM_SLURM_DIR does not exist" 1>&2
+    exit 1
+fi
+
+for jobid in "$@"; do
+    job="$XPM_SLURM_DIR/jobs/$jobid"
+    if test -f "$job.start" && ! test -f "$job.running"; then
+        touch "$job.cancelled"
+    fi
+done

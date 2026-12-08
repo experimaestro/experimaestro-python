@@ -178,6 +178,15 @@ class Job(BaseJob, Resource):
         self.workspace = workspace or Workspace.CURRENT
         self.launcher = launcher or self.workspace.launcher if self.workspace else None
 
+        # Launchers the job can be moved to (by order of preference) when its
+        # launcher queues it but may not start it, and how long to wait first
+        self.launcher_fallbacks: list["Launcher"] = (
+            list(self.launcher.fallbacks) if self.launcher else []
+        )
+        self.fallback_delay: float = (
+            self.launcher.fallback_delay if self.launcher else 0
+        )
+
         if run_mode == RunMode.NORMAL:
             assert self.workspace is not None, "No experiment has been defined"
             assert self.launcher is not None, (

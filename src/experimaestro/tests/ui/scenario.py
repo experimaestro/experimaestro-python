@@ -25,6 +25,7 @@ from experimaestro.scheduler.interfaces import (
     ExperimentStatus,
     JobFailureStatus,
     JobState,
+    PendingInfo,
 )
 from experimaestro.carbon.storage import CarbonRecord, CarbonStorage
 from experimaestro.scheduler.execution import ExecutionInfo
@@ -57,6 +58,8 @@ class JobSpec:
     failed_marker: dict | None = None
     #: Where the job runs (None: not recorded)
     execution: ExecutionInfo | None = None
+    #: Why the launcher still queues the job (scheduled jobs)
+    pending: PendingInfo | None = None
 
     @property
     def scriptname(self) -> str:
@@ -113,6 +116,9 @@ LEARN_RUNNING_EXECUTION = ExecutionInfo(
 )
 EVAL_WAITING = "b2evalwaiting"
 LEARN_STUCK = "b3learnstuck"
+#: Queued by SLURM on a partition that is down
+LEARN_QUEUED = "b4learnqueued"
+LEARN_QUEUED_PENDING = PendingInfo("PartitionDown", stuck=True)
 ABLATION_DONE = "d1ablationdone"
 ABLATION_NOT_RUN = "d2ablationnotrun"
 ORPHAN_DONE = "c1orphandone"
@@ -212,6 +218,15 @@ EXPERIMENTS = [
                     ),
                     JobSpec(
                         LEARN_STUCK, "pkg.Learn", "running", {"model": "dense"}, [], 2
+                    ),
+                    JobSpec(
+                        LEARN_QUEUED,
+                        "pkg.Learn",
+                        "scheduled",
+                        {"model": "sparse"},
+                        [],
+                        3,
+                        pending=LEARN_QUEUED_PENDING,
                     ),
                 ],
             )
@@ -411,6 +426,7 @@ class ScenarioProvider(OfflineStateProvider):
             updated_at="2026-01-01T00:00:00",
         )
         job.execution = spec.execution
+        job.pending = spec.pending
         self.jobs[spec.identifier] = job
         return job
 

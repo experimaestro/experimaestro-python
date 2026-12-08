@@ -11,6 +11,7 @@ from .scenario import (
     EVAL_DONE,
     LEARN_DONE,
     LEARN_ERROR,
+    LEARN_QUEUED,
     LEARN_RUNNING,
     LEARN_STUCK,
     ORPHAN_DATA_SIZE,
@@ -68,11 +69,11 @@ async def test_delete_refuses_running_job(ui, provider):
 
 
 async def test_kill_experiment(ui, provider):
-    # One of the two running jobs cannot be killed
+    # One of the two running jobs cannot be killed; the queued one is killed
     assert await ui.kill_experiment("sweep") == Notification(
-        "warning", "Killed 1 of 2 jobs (1 failed)"
+        "warning", "Killed 2 of 3 jobs (1 failed)"
     )
-    assert provider.killed == [LEARN_RUNNING]
+    assert set(provider.killed) == {LEARN_RUNNING, LEARN_QUEUED}
 
 
 async def test_kill_experiment_without_running_jobs(ui, provider):

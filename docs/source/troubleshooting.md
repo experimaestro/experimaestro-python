@@ -59,8 +59,13 @@ A job starts once its dependencies are done and its resources are free:
   the workspace) hold it; see [Tokens](experiments/tokens.md).
 - **The job is running in another experiment**: a job shared by two
   experiments is run once, and the second one waits for it.
-- **The launcher queues it**: e.g. a SLURM job pending in the queue (shown in
-  the job details).
+- **The launcher queues it**: a SLURM job pending in the queue is shown as
+  *scheduled*, with the reason given by SLURM (see
+  [Pending jobs](#slurm-pending)). A job flagged with ⚠ may not start by
+  itself (e.g. the nodes of its partition are down): give
+  [fallback launchers](#launcher-fallbacks) in the launcher file so that such
+  jobs are moved automatically, or change the job by hand
+  (`scontrol update jobid=… partition=…`).
 
 ## The experiment does not start
 

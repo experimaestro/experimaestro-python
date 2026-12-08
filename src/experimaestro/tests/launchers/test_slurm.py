@@ -16,10 +16,15 @@ from experimaestro.launchers.slurm import (
 from experimaestro.launchers.slurm.base import (
     BatchSlurmProcess,
     SlurmJobState,
+    SlurmOptions,
     SlurmProcessWatcher,
 )
 from experimaestro.scheduler.base import Scheduler
-from experimaestro.scheduler.interfaces import FailureDetails, JobFailureStatus
+from experimaestro.scheduler.interfaces import (
+    FailureDetails,
+    JobFailureStatus,
+    PendingInfo,
+)
 from experimaestro import field, ResumableTask, Param, Task
 from experimaestro.scheduler import JobState
 import shutil
@@ -409,6 +414,98 @@ def test_slurm_rejection_recorded(tmp_path: Path):
     assert FailureDetails.from_path(tmp_path, "task") == FailureDetails(
         code=1, message="Rejected by SLURM (reason: PartitionTimeLimit)"
     )
+
+
+@pytest.mark.parametrize(
+    "reason, expected",
+    [
+        ("Priority", PendingInfo("Priority")),
+        ("Resources", PendingInfo("Resources")),
+        ("QOSMaxJobsPerUserLimit", PendingInfo("QOSMaxJobsPerUserLimit")),
+        ("None", None),
+        ("", None),
+        ("PartitionDown", PendingInfo("PartitionDown", stuck=True)),
+        ("JobHeldAdmin", PendingInfo("JobHeldAdmin", stuck=True)),
+        ("BadConstraints", PendingInfo("BadConstraints", stuck=True)),
+        (
+            "ReqNodeNotAvail, UnavailableNodes:n[1-3]",
+            PendingInfo(
+                "ReqNodeNotAvail",
+                stuck=True,
+                detail="ReqNodeNotAvail, UnavailableNodes:n[1-3]",
+            ),
+        ),
+        (
+            "Nodes required for job are DOWN, DRAINED or reserved for jobs in "
+            "higher priority partitions",
+            PendingInfo(
+                "Nodes required for job are DOWN, DRAINED or reserved for jobs "
+                "in higher priority partitions",
+                stuck=True,
+            ),
+        ),
+    ],
+)
+def test_slurm_pending_info(reason: str, expected: PendingInfo | None):
+    """The SLURM pending reason, and whether it goes away by itself"""
+    state = SlurmJobState("PENDING", None, None)
+    state.set_pending_reason(reason)
+    assert state.pending_info() == expected
+
+
+def test_slurm_pending_info_running():
+    """A job that runs is not pending (the reason is kept between polls)"""
+    state = SlurmJobState("RUNNING", None, None)
+    state.reason = "Priority"
+    assert state.pending_info() is None
+
+
+@pytest.mark.parametrize(
+    "source, target, expected",
+    [
+        # Another partition, with its constraint and QoS
+        (
+            SlurmOptions(partition="gpu", time="1:0:0"),
+            SlurmOptions(partition="gpu2", constraint="a100", qos="long", time="1:0:0"),
+            ["QOS=long", "Partition=gpu2", "Features=a100"],
+        ),
+        # A constraint that the target does not have is removed
+        (
+            SlurmOptions(partition="gpu", constraint="a100", exclude="n1"),
+            SlurmOptions(partition="cpu"),
+            ["Partition=cpu", "Features=", "ExcNodeList="],
+        ),
+        (
+            SlurmOptions(partition="cpu", mem="4000M", cpus_per_task="4"),
+            SlurmOptions(partition="cpu", mem="8000M", cpus_per_task="8"),
+            ["MinMemoryNode=8000", "CPUsPerTask=8"],
+        ),
+        # The memory is given in mebibytes
+        (SlurmOptions(mem="4000"), SlurmOptions(mem="8G"), ["MinMemoryNode=8192"]),
+        (SlurmOptions(mem="4000"), SlurmOptions(mem="2000K"), ["MinMemoryNode=2"]),
+        (SlurmOptions(mem="4000"), SlurmOptions(mem="much"), None),
+        # The QoS and the account of the target are the default ones
+        (
+            SlurmOptions(partition="gpu", qos="long", account="lab"),
+            SlurmOptions(partition="gpu"),
+            ["Account=", "QOS="],
+        ),
+        # Nothing to change
+        (SlurmOptions(partition="cpu"), SlurmOptions(partition="cpu"), []),
+        # Cannot be changed for a pending job
+        (SlurmOptions(partition="gpu", gpus=1), SlurmOptions(partition="gpu"), None),
+        (
+            SlurmOptions(partition="gpu", gpus=1),
+            SlurmOptions(partition="gpu2", gpus=2),
+            None,
+        ),
+        # Cannot be removed
+        (SlurmOptions(partition="gpu", time="1:00"), SlurmOptions(partition="g"), None),
+    ],
+)
+def test_slurm_options_changes(source, target, expected):
+    """Settings changing a pending job to the options of a fallback launcher"""
+    assert source.changes(target) == expected
 
 
 def test_launcher_failure_without_message(tmp_path: Path):

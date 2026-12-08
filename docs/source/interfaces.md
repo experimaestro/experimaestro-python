@@ -71,6 +71,9 @@ Then open `http://localhost:12345` in your browser.
 - **Failure reasons**: the status of a failed job tells why it failed with the
   icon of the TUI (❌ the job failed, 🔗 a dependency failed, ⏱ timeout,
   💾 memory, 🚫 rejected by the launcher); hover it for the description
+- **Pending reasons**: hovering the status of a scheduled job tells why its
+  launcher still queues it (e.g. the SLURM reason); a ⚠ marks the jobs that
+  may not start by themselves (see [Pending jobs](#pending-jobs))
 - **Job actions**: hovering a job in the job list shows its actions at the
   end of the row, each with a key acting on the hovered job (shown when
   hovering the icon): details (`i`), logs (`l`), copy `<task id>/<job id>`
@@ -664,6 +667,23 @@ through SSH, or on a machine without the SLURM commands — and kept once the
 job has ended. Only the last run of a job is described: a retry replaces it.
 Jobs can be selected by host or partition with the `@host` and `@partition`
 [filter](#job-filter-expressions) fields.
+
+## Pending jobs
+
+A *scheduled* job was handed to its launcher, which has not started it yet
+(e.g. a job in the SLURM queue). Both interfaces show why, when the launcher
+tells it: the SLURM pending reason (`Priority`, `Resources`, …) is in the job
+details, and in the TUI status bar when the job is highlighted. A job whose
+reason does not go away by itself (nodes down or drained, partition down,
+held job, …) is marked with ⚠ in the job lists: it is moved to a
+[fallback launcher](#launcher-fallbacks) if its launcher
+has one, and otherwise waits for someone to do something.
+
+The reason is recorded by the running experiment each time it checks its
+jobs (see [the SLURM launcher](#slurm-pending)), so it is
+shown by any monitor — also through SSH, or on a machine without the SLURM
+commands — but is not updated once the experiment has stopped.
+`experimaestro jobs list` shows it as well.
 
 ## Failure details
 

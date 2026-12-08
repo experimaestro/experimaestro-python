@@ -336,6 +336,9 @@ class ExperimentJobStateEvent(ExperimentEventBase, JobEventBase):
 
     scheduler_state: str = ""
     failure_reason: str | None = None
+    #: Why the launcher still queues the job (``PendingInfo.state_dict()``),
+    #: for a scheduled job
+    pending: dict | None = None
     run_id: str = ""
     tags: list[JobTag] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)

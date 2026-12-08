@@ -17,9 +17,12 @@ from rich.text import Text
 from experimaestro.cli.filter import FILTER_SYNTAX_HINT, FilterContext, createFilter
 from experimaestro.scheduler.interfaces import FailureDetails, JobState
 from experimaestro.scheduler.job_status import (
+    STUCK_ICON,
     failure_description,
     has_started,
+    pending_description,
     retries_summary,
+    shown_pending,
     status_rank,
 )
 from experimaestro.scheduler.state_provider import StateProvider
@@ -573,6 +576,11 @@ class JobDetailView(Widget):
         failure_reason = job.state.failure_reason if job.state else None
         if failure_reason:
             status_text += f" ({failure_reason.name}: {failure_description(job.state)})"
+        if (pending := shown_pending(job)) is not None:
+            icon = f"{STUCK_ICON} " if pending.stuck else ""
+            status_text += (
+                f" | {icon}Pending: {escape_markup(pending_description(pending))}"
+            )
         if retries := retries_summary(job):
             status_text += f" | Retries: {retries}"
 
@@ -940,6 +948,9 @@ class JobsTreeView(Widget):
             )
             status_name = resolved_state.name if resolved_state else "unknown"
             status_icon = resolved_state.icon if resolved_state else "?"
+            # Queued by the launcher, and may not start by itself
+            if (pending := shown_pending(job, resolved_state)) and pending.stuck:
+                status_icon += f" {STUCK_ICON}"
             tags = self._tags_map.get(job.identifier, {})
 
             # Progress (for running jobs)
@@ -1955,6 +1966,9 @@ class JobsTable(Vertical):
                     status_text = "🏃"
             else:
                 status_text = resolved_state.icon if resolved_state else "❓"
+                # Queued by the launcher, and may not start by itself
+                if (pending := shown_pending(job, resolved_state)) and pending.stuck:
+                    status_text += f" {STUCK_ICON}"
 
             # Show both icons when states conflict (scheduler/exec)
             if conflict_state is not None:
@@ -2096,6 +2110,8 @@ class JobsTable(Vertical):
                     )
                     if failure_reason:
                         status_text += f" ({failure_reason.name})"
+                    if (pending := shown_pending(job, resolved_state)) is not None:
+                        status_text += f" (pending: {pending_description(pending)})"
                     if conflict_state is not None:
                         exec_name = resolved_state.name if resolved_state else "?"
                         status_text = (

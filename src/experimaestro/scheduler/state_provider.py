@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from experimaestro.logs.source import LocalLogSource
 from experimaestro.scheduler.state_status import (
     ExperimentEventBase,
+    ExperimentJobStateEvent,
     ServiceAddedEvent,
     ServiceEventBase,
     ServiceStateChangedEvent,
@@ -50,6 +51,7 @@ from experimaestro.scheduler.interfaces import (
     JobState,
     JobStateError,
     JobFailureStatus,
+    PendingInfo,
     STATE_NAME_TO_JOBSTATE,
     deserialize_to_datetime,
 )
@@ -1113,6 +1115,26 @@ class OfflineStateProvider(StateProvider):
     # Event handling methods
     # =========================================================================
 
+    def _apply_job_pending(self, event: "ExperimentJobStateEvent") -> None:
+        """Update why a cached job is queued from a scheduler state event
+
+        The scheduler tells it with the ``scheduled`` state of the job; the
+        job is not pending anymore once it runs (:meth:`BaseJob.set_state`).
+        """
+        if event.scheduler_state != "scheduled":
+            return
+        pending = PendingInfo.from_state_dict(event.pending)
+        with self._cache_lock:
+            for job in self._job_cache.values():
+                if job.identifier == event.job_id and (
+                    not event.task_id or job.task_id == event.task_id
+                ):
+                    # A job that started is not queued (late event)
+                    started = job.state == JobState.RUNNING or job.state.finished()
+                    if pending is None or not started:
+                        job.pending = pending
+                    break
+
     def apply_event(self, event: "EventBase") -> None:
         """Apply an event to cached jobs and experiments
 
@@ -1189,6 +1211,8 @@ class OfflineStateProvider(StateProvider):
             event, (ExperimentJobStateEvent, JobSubmittedEvent, ActionAddedEvent)
         ):
             self._apply_to_cached_experiments(event)
+            if isinstance(event, ExperimentJobStateEvent):
+                self._apply_job_pending(event)
             self._update_cached_queries(event)
 
         # Experiment/run events (a new run, a run that ended): which run is
@@ -1883,6 +1907,7 @@ class MockJob(BaseJob):
         job.resumable = d.get("resumable", False)
         job.max_retries = d.get("max_retries")
         job.apply_execution(d.get("execution"))
+        job.pending = PendingInfo.from_state_dict(d.get("pending"))
         return job
 
     def update_from_state_dict(self, d: dict) -> None:
@@ -1919,6 +1944,7 @@ class MockJob(BaseJob):
         if carbon_dict := d.get("carbon_metrics"):
             self.carbon_metrics = CarbonMetricsData(**carbon_dict)
         self.execution = ExecutionInfo.from_state_dict(d.get("execution"))
+        self.pending = PendingInfo.from_state_dict(d.get("pending"))
         if run_group_id := d.get("run_group_id"):
             self.run_group_id = run_group_id
         if self.path is None and (path := d.get("path")) is not None:

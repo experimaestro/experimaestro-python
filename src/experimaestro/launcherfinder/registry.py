@@ -178,10 +178,20 @@ class LauncherRegistry:
 
         if self.find_launcher_fn is not None:
             for spec in specs.requirements:
-                if launcher := self.find_launcher_fn(spec, tags):
-                    assert isinstance(launcher, Launcher), (
-                        f"{self.find_launcher_fn} did not return a Launcher but {type(launcher)}"
+                if found := self.find_launcher_fn(spec, tags):
+                    # One launcher, or several ones by order of preference:
+                    # the first one is used, the others are its fallbacks
+                    launchers = (
+                        list(found) if isinstance(found, (list, tuple)) else [found]
                     )
+                    for launcher in launchers:
+                        assert isinstance(launcher, Launcher), (
+                            f"{self.find_launcher_fn} did not return a Launcher "
+                            f"(or a list of launchers) but {type(launcher)}"
+                        )
+                    launcher, *fallbacks = launchers
+                    if fallbacks:
+                        launcher.fallbacks = fallbacks
                     return launcher
 
         return None

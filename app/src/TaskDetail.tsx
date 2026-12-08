@@ -83,6 +83,20 @@ export const TaskDetailBody = ({ job }: { job: Job }) => {
               : ""}
           </div>
 
+          {job.pending && (
+            <>
+              <span className={classes.what}>Pending</span>
+              <div
+                className="job-detail-pending"
+                data-reason={job.pending.reason}
+                data-stuck={job.pending.stuck ? "true" : undefined}
+              >
+                {job.pending.stuck ? "⚠ " : ""}
+                {job.pending.description}
+              </div>
+            </>
+          )}
+
           {job.failure && (job.failure.message || job.failure.code !== null) && (
             <>
               <span className={classes.what}>Failure</span>

@@ -5,7 +5,12 @@ same jobs come out in the same order. The web server sends the rank with each
 job (``statusRank``) instead of the frontend keeping its own table.
 """
 
-from experimaestro.scheduler.interfaces import BaseExperiment, BaseJob, JobState
+from experimaestro.scheduler.interfaces import (
+    BaseExperiment,
+    BaseJob,
+    JobState,
+    PendingInfo,
+)
 from experimaestro.scheduler.state_provider import StateProvider
 
 #: Status order (lower first): active jobs, then pending, failed and done ones
@@ -66,6 +71,28 @@ def failure_description(state: JobState | None) -> str | None:
     if reason is None:
         return None
     return FAILURE_DESCRIPTIONS.get(reason.name, reason.name.lower())
+
+
+#: Marks the jobs that may not start by themselves (see :class:`PendingInfo`)
+STUCK_ICON = "⚠"
+
+
+def shown_pending(job: BaseJob, state: JobState | None = None) -> PendingInfo | None:
+    """Why a job queued by its launcher is pending, if this is to be shown
+
+    :param state: the displayed state of the job (defaults to its state)
+    """
+    state = state or job.state
+    if state is not None and (state == JobState.RUNNING or state.finished()):
+        return None
+    return job.pending
+
+
+def pending_description(pending: PendingInfo) -> str:
+    """What the UIs show for a pending job, e.g. ``PartitionDown (may not
+    start by itself)``"""
+    text = pending.detail or pending.reason
+    return f"{text} (may not start by itself)" if pending.stuck else text
 
 
 def has_started(state: JobState | None) -> bool:

@@ -23,6 +23,7 @@ from textual.widgets import (
 )
 
 from experimaestro.carbon.utils import format_co2_kg
+from experimaestro.scheduler.job_status import STUCK_ICON
 from experimaestro.scheduler.state_provider import StateProvider
 import experimaestro.tui.app
 from experimaestro.tui.app import ExperimaestroUI
@@ -455,7 +456,19 @@ class TuiDriver:
             failure_location=self._shown_failure(view, "location"),
             failure_job_message=self._shown_failure(view, "job_message"),
             execution=self._shown_execution(),
+            **self._shown_pending(job),
         )
+
+    def _shown_pending(self, job) -> dict:
+        """Why the job is pending, if the status line shows it"""
+        status = str(self.app.query_one("#job-status-label", Label).render())
+        if "Pending: " not in status:
+            return {}
+        assert job.pending is not None and job.pending.reason in status
+        return {
+            "pending": job.pending.reason,
+            "pending_stuck": STUCK_ICON in status,
+        }
 
     def _shown_execution(self) -> str | None:
         """Where the job runs, if shown"""

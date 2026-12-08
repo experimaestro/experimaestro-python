@@ -1245,6 +1245,8 @@ class WorkspaceStateProvider(OfflineStateProvider):
                                 reset = self._reload_restarted_job(job)
                     if reset is not None:
                         self._notify_state_listeners(reset)
+                # Why the launcher still queues the job
+                self._apply_job_pending(event)
 
         if isinstance(event, ExperimentEventBase):
             self._update_cached_queries(event)

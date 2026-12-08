@@ -181,6 +181,10 @@ The `list` command has additional options:
 
 - `--count N` or `-c N`: Limit output to the N most recent jobs
 
+A job queued by its launcher is followed by the reason given by the launcher
+(e.g. `[pending: Priority]` for a SLURM job), in red when the job may not
+start by itself (see [Pending jobs](interfaces.md#pending-jobs)).
+
 ```bash
 # Show only the 10 most recent jobs
 experimaestro jobs list -c 10

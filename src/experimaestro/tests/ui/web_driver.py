@@ -326,6 +326,8 @@ class WebDriver:
             failure_location=(job.get("failure") or {}).get("location"),
             failure_job_message=(job.get("failure") or {}).get("job_message"),
             execution=(job.get("execution") or {}).get("summary"),
+            pending=(job.get("pending") or {}).get("reason"),
+            pending_stuck=(job.get("pending") or {}).get("stuck", False),
         )
 
     async def follow_dependency(self, job_id: str, dependency_id: str) -> JobDetail:

@@ -1,6 +1,6 @@
 from pathlib import Path, PosixPath, WindowsPath
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from experimaestro.commandline import AbstractCommand, Job, CommandLineJob
 from experimaestro.connectors import Connector
 from experimaestro.connectors.local import ProcessBuilder, LocalConnector
@@ -60,12 +60,43 @@ class Launcher(ABC):
     priority: float
     """Priority for launcher selection (higher values = higher priority)"""
 
+    fallbacks: list["Launcher"]
+    """Launchers to use instead of this one, by order of preference, for a job
+    that this launcher queues but may not start (e.g. SLURM nodes that are
+    down): the job is moved to the first one that accepts it"""
+
+    fallback_delay: float
+    """Time (in seconds) a queued job stays flagged as possibly not starting
+    before it is moved to a fallback launcher; it should be longer than the
+    time between two checks of the job state"""
+
+    fallback_threshold: int | None
+    """Number of jobs in a row that stayed stuck in the queue of this launcher
+    (``fallback_delay``) after which the next jobs are launched with a fallback
+    launcher directly (3 by default; None to always try this launcher)"""
+
+    fallback_retry_delay: float
+    """Time (in seconds) after which a job is launched with this launcher
+    again, once the threshold was reached (1 hour by default)"""
+
     def __init__(self, connector: Connector, *, priority: float = 0):
         self.connector = connector
         self.environ: dict[str, str] = {}
         self.notificationURL: str | None = None
         self.submit_listeners = []
         self.priority = priority
+        self.fallbacks = []
+        self.fallback_delay = 600
+        self.fallback_threshold = 3
+        self.fallback_retry_delay = 3600
+
+    def availability_key(self) -> Hashable | None:
+        """Identifies what this launcher needs to start a job (e.g. a SLURM
+        partition): launchers with the same key are unavailable together.
+
+        None (default) if the launcher cannot be unavailable.
+        """
+        return None
 
     def setenv(self, key: str, value: str):
         self.environ[key] = value
