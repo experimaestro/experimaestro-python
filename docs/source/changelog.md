@@ -5,7 +5,9 @@
 New in 3.0: [plans](experiments/plans.md) (alpha), the recommended way to
 declare parameter sweeps (`experimaestro tools refactor yaml-to-plan` [converts
 YAML files](experiments/plans.md#moving-from-yaml-files)); the file browser of the web UI (previews of the files
-of a job folder, also on remote workspaces); a reorganised documentation
+of a job folder, also on remote workspaces); [remote projects](cli.md#remote-projects)
+(`experimaestro run --sync NAME` copies the project to a remote host and runs
+the experiment there); a reorganised documentation
 ([installation](installation.md), [concepts](concepts.md),
 [troubleshooting](troubleshooting.md)).
 

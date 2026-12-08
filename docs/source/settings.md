@@ -321,5 +321,8 @@ experimaestro -w my-cluster jobs list
 experimaestro -w my-cluster --uv-offline monitor --web
 ```
 
+To copy a project to the remote host and run its experiments there, see
+[Remote Projects](cli.md#remote-projects).
+
 All SSH settings can be overridden by CLI flags (`--remote-shell-init`, `--uv-offline`,
 `--remote-python`, `--remote-xpm`, `-o`, `--remote-logging`).

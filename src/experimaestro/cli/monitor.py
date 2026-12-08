@@ -10,6 +10,7 @@ from termcolor import cprint
 from experimaestro.settings import get_settings
 
 from . import root_config
+from .project import dry_run_option, remote_options
 
 
 def _run_monitor_ui(
@@ -146,6 +147,8 @@ def _configure_watcher(watcher: str, polling_interval: float):
     help="Port for web server (default: 12345 or from settings.yaml)",
 )
 @_watcher_options
+@remote_options
+@dry_run_option
 def monitor(
     console: bool,
     web: bool,
@@ -155,12 +158,16 @@ def monitor(
     port: int | None,
     watcher: str,
     polling_interval: float,
+    remote: str | None,
+    sync: str | None,
+    dry_run: bool,
 ):
     """Monitor the experiments of a workspace (--console or --web)
 
     The workspace is the one selected with `experimaestro -w ID`,
     `experimaestro --workdir PATH` or `experimaestro --ssh HOST:PATH`; a
-    workspace with SSH settings is monitored remotely.
+    workspace with SSH settings is monitored remotely, as is the workspace of
+    a remote of remote.yaml (--remote or --sync).
 
     \b
     Examples:
@@ -172,11 +179,15 @@ def monitor(
     if console == web and not events_viewer:
         raise click.UsageError("Choose one of --console or --web")
     cfg = root_config()
+    cfg.set_project(remote, sync, dry_run=dry_run)
+    if dry_run:
+        cfg.project.explain_monitor(cfg.remote)
+        return
     _configure_watcher(watcher, polling_interval)
 
     state_provider = cfg.state_provider()
-    if (remote := cfg.remote) is not None:
-        title = remote.host
+    if (remote_workspace := cfg.remote) is not None:
+        title = remote_workspace.host
         workdir = state_provider.local_cache_dir
     else:
         title = ""

@@ -379,7 +379,9 @@ For example, `@state = 'error' and model = 'bm25'` selects the failed jobs whose
 When experiments run on remote servers (e.g., HPC clusters, cloud instances),
 you can monitor them from your local machine using SSH tunneling. Monitoring a
 [remote workspace](cli.md#remote-ssh-workspaces) establishes an SSH connection, starts a monitoring server on the remote
-host, and communicates via JSON-RPC over the SSH channel.
+host, and communicates via JSON-RPC over the SSH channel. For a
+[project copied to the remote host](cli.md#remote-projects), `monitor --remote NAME`
+uses the experimaestro version of the project.
 
 ### Basic Usage
 

@@ -3,7 +3,7 @@
 ## Overview
 
 ```
-experimaestro [-w WORKSPACE | --workdir PATH | --ssh HOST:PATH] COMMAND
+experimaestro [-w WORKSPACE | --workdir PATH | --ssh HOST:PATH | --remote NAME | --sync NAME] COMMAND
   run           Run an experiment
   monitor       Monitor the experiments of a workspace (local or SSH)
   experiments   Experiments (alias: xp): list, dag, copy, runs, services, actions, carbon
@@ -44,7 +44,8 @@ shortcuts.
 A workspace is remote when it has [SSH settings](settings.md#remote-workspaces-ssh)
 (`experimaestro -w my-cluster …`), or when it is given with `--ssh HOST:PATH`.
 All the commands work on a remote workspace, except `run` (experiments are run
-on the host of their workspace):
+on the host of their workspace, see [](#remote-projects) to start them from your
+machine):
 
 - `monitor`, `experiments list`, `experiments dag`, `experiments services list`
   and `jobs list/kill/clean` read the workspace through a monitoring server
@@ -96,6 +97,86 @@ experimaestro --ssh myserver:/workspace -o "-p 2222" -o "-i ~/.ssh/mykey" experi
 # With custom experimaestro path on remote
 experimaestro --ssh host:/workspace --remote-xpm /path/to/venv/bin/experimaestro jobs log mymodule.MyTask/abc123
 ```
+
+(remote-projects)=
+## Remote Projects
+
+A common workflow is to copy a project to a cluster and run its experiments
+there. The remotes of a project are described in a `remote.yaml` file, in the
+project folder (do not version it: it depends on the user):
+
+```yaml
+gpu:
+  host: user@gpu.example.com
+  folder: projects/my-project      # remote project folder (relative to the home)
+  workdir: /scratch/experiments    # remote workspace (monitor, jobs, ...)
+
+cluster:
+  workspace: my-cluster            # or: a remote workspace of settings.yaml, giving
+  folder: work/my-project          # host, workdir, shell_init and options
+  command: uv run --offline experimaestro
+```
+
+Then, from the project folder:
+
+```bash
+# Copy the project, and run an experiment in the remote folder
+uv run experimaestro run --sync gpu experiments/xps.py:debug
+
+# Monitor the remote workspace, with the experimaestro version of the project
+uv run experimaestro monitor --remote gpu --web
+
+# The other commands (the option is given before the command)
+uv run experimaestro --remote gpu jobs list
+```
+
+| Option | Description |
+|--------|-------------|
+| `--sync NAME` | Copy the current folder to the remote one with rsync, then use it |
+| `--remote NAME` | Use the remote folder as it is (nothing is copied) |
+| `run --dry-run`, `monitor --dry-run` | Explain what would be done (files to copy or delete, remote command) without doing it. The remote host is only contacted to list the files (`--sync`). Not to be confused with `run --run-mode dry_run`, which loads the experiment (on the remote host) without running its jobs |
+| `run --detach` | Return once the experiment is started, without following its output |
+| `run --output-name NAME` | Name of the output files (default: experiment and time) |
+
+**Running.** `run` does not depend on the SSH connection: the experiment goes on
+if it drops, and Ctrl+C only stops following the output. In the remote folder,
+`run/<experiment>-<time>.out` and `.err` contain the output, `.pid` the host and
+process ID (`kill` it to stop the experiment), and `.exit` the exit code once it
+is over. `--console`, `--show`, `--list-patches` and the run modes other than
+`normal` run in the terminal instead, without output files. `--web` cannot be
+used: use `monitor`.
+
+The workspace of the experiment is chosen on the remote host, by *its*
+`settings.yaml`, unless `--workspace` or `--workdir` is given (or is in
+`run_args`).
+
+**Copying.** The project is copied with `rsync -az`, `.git` included. The files
+ignored by git, `.venv`, the usual caches (`__pycache__`, `.ruff_cache`,
+`node_modules`, …), `remote.yaml` and the outputs are not copied. Nothing is deleted on the remote host unless `sync.delete` is set.
+
+| `remote.yaml` key | Description |
+|-----|-------------|
+| `folder` | Project folder on the remote host (required) |
+| `host` | SSH host (required without `workspace`) |
+| `workdir` | Path of the remote workspace (required by the commands other than `run`, without `workspace`) |
+| `workspace` | ID of a [remote workspace](settings.md#remote-workspaces-ssh) of the local settings |
+| `command` | Command running experimaestro in the folder (default: `uv run experimaestro`) |
+| `shell_init`, `options` | As in the [SSH settings](settings.md#ssh-settings) |
+| `output` | Folder of the output files (default: `run`) |
+| `run_args` | List of arguments added to `experimaestro run` |
+| `sync.exclude` | More files not to copy (list of rsync patterns) |
+| `sync.include` | Files to copy even if ignored by git (list of rsync patterns) |
+| `sync.delete` | Delete the remote files that do not exist locally (default: `false`) |
+| `sync.extra` | Additional rsync options (list, e.g. `[-v, --bwlimit=1000]`); their filters take precedence |
+| `sync.options` | rsync options replacing the default ones: `-az`, and the default exclusions (only `remote.yaml` and the outputs are then always excluded). E.g. `[-azv, --exclude=.venv]` |
+
+:::{warning}
+Jobs import the code of the remote folder when they start: copying a new version
+changes what the queued jobs of a running experiment will run.
+:::
+
+Some clusters kill the processes of a user at logout (`KillUserProcesses` of
+systemd), and the experiment with them.
 
 (running-experiments)=
 ## Running Experiments

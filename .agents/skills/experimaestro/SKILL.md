@@ -855,7 +855,10 @@ history:
 ## Monitoring and Managing Jobs
 
 The workspace is given **before** the command: `-w ID` (from the settings),
-`--workdir PATH` or `--ssh HOST:PATH` (remote; every command but `run`).
+`--workdir PATH` or `--ssh HOST:PATH` (remote; every command but `run`). With a
+`remote.yaml` file in the project folder, `run --sync NAME` copies the project to a
+remote host (rsync) and runs the experiment there (output in `run/*.{out,err}`), and
+`monitor --remote NAME` monitors it (`--remote` never copies).
 
 ```bash
 # TUI (terminal)

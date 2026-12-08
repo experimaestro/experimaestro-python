@@ -17,7 +17,7 @@ hidden but must never be renamed.
 import copy
 import sys
 import click
-from rich_click import RichGroup, RichHelpConfiguration
+from rich_click import RichCommand, RichGroup, RichHelpConfiguration
 
 import logging
 from functools import cached_property, update_wrapper
@@ -29,7 +29,14 @@ from importlib.metadata import entry_points
 from experimaestro.experiments.cli import experiments_cli
 from experimaestro.settings import WorkspaceSettings, find_workspace, get_workspace
 
-from .remote import RemoteWorkspace, SSHOptions, ssh_options
+from .project import (
+    RemoteProject,
+    forwarded_args,
+    output_name,
+    remote_options,
+    run_options,
+)
+from .remote import RAW_ARGS, RemoteWorkspace, SSHOptions, ssh_options
 
 if TYPE_CHECKING:
     from experimaestro.scheduler.state_provider import StateProvider
@@ -67,6 +74,9 @@ class RunConfig:
         #: SSH options (a remote workspace given with ``--ssh``, overrides)
         self.ssh = SSHOptions()
 
+        #: The project on a remote host (``--remote`` or ``--sync``)
+        self.project: RemoteProject | None = None
+
         #: Root options passed along to the remote commands
         self.root_args: list[str] = []
 
@@ -80,6 +90,30 @@ class RunConfig:
             self._workspace = None
             self._provider = None
 
+    def set_project(
+        self, remote: str | None, sync: str | None, *, dry_run: bool = False
+    ):
+        """Sets the remote project (if any is given)"""
+        self._load_project(remote, sync)
+        if dry_run:
+            if self.project is None:
+                raise click.UsageError(
+                    "--dry-run needs --remote or --sync (to check an experiment, "
+                    "use run --run-mode dry_run)"
+                )
+            self.project.dry_run = True
+
+    def _load_project(self, remote: str | None, sync: str | None):
+        if remote is None and sync is None:
+            return
+        if (remote is not None and sync is not None) or self.project is not None:
+            raise click.UsageError("--remote and --sync can only be given once")
+        if self.ssh.is_set:
+            raise click.UsageError("--ssh cannot be used with --remote or --sync")
+        name = sync if remote is None else remote
+        self.project = RemoteProject.load(name, sync=sync is not None)
+        self._provider = None
+
     @property
     def workspace_spec(self) -> str | None:
         """The workspace as given on the command line (ID or path), if any"""
@@ -90,6 +124,15 @@ class RunConfig:
     @property
     def remote(self) -> RemoteWorkspace | None:
         """The selected workspace, if it is remote"""
+        if self.project is not None:
+            if self.workspace_id:
+                raise click.UsageError(
+                    "--workspace cannot be used with --remote or --sync "
+                    "(the workspace is given in remote.yaml)"
+                )
+            workdir = None if self.workdir is None else str(self.workdir)
+            return self.project.workspace(self.ssh, workdir)
+
         settings = None
         if self.workspace_id and self.workdir is None:
             settings = get_workspace(self.workspace_id, include_remote=True)
@@ -212,6 +255,7 @@ class RootGroup(RichGroup):
     default=None,
     help="Remote workspace PATH on HOST, reached through SSH (e.g. user@server:/path)",
 )
+@remote_options
 @ssh_options
 @click.pass_context
 def cli(
@@ -223,6 +267,8 @@ def cli(
     workspace: str | None,
     workdir: Path | None,
     ssh_target: str | None,
+    remote: str | None,
+    sync: str | None,
     **ssh_kwargs,
 ):
     if quiet:
@@ -251,6 +297,7 @@ def cli(
     ctx.obj.set_workspace(workdir, workspace)
     ctx.obj.ssh.set_target(ssh_target)
     ctx.obj.ssh.update(**ssh_kwargs)
+    ctx.obj.set_project(remote, sync)
     ctx.obj.root_args = [
         *(["--quiet"] if quiet else []),
         *(["--debug"] if debug else []),
@@ -272,16 +319,68 @@ def version():
 # --- Run an experiment
 
 
-def _run(**kwargs):
-    if (remote := root_config().remote) is not None:
+class RunCommand(RichCommand):
+    """Keeps the arguments, to run the same command on a remote host"""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        ctx.meta[RAW_ARGS] = list(args)
+        return super().parse_args(ctx, args)
+
+
+def _run_project(project: RemoteProject, detach: bool, name: str | None, kwargs):
+    """Run an experiment in the project folder of a remote host"""
+    from experimaestro.run_mode import RunMode
+
+    if kwargs["web"]:
         raise click.UsageError(
-            f"Experiments cannot be run on a remote workspace ({remote})"
+            "run --web does not work with --remote or --sync: use "
+            f"`experimaestro monitor --remote {project.name} --web`"
+        )
+    ctx = click.get_current_context()
+    cfg = root_config()
+
+    # The workspace is chosen on the remote host, unless given
+    args = list(cfg.root_args)
+    if cfg.workspace_id:
+        args.extend(["--workspace", cfg.workspace_id])
+    if cfg.workdir is not None:
+        args.extend(["--workdir", str(cfg.workdir)])
+    args.extend(["run", *project.config.run_args])
+    args.extend(forwarded_args(ctx.meta[RAW_ARGS]))
+
+    if (
+        kwargs["list_patches"]
+        or kwargs["show"]
+        or kwargs["console"]
+        or kwargs["run_mode"] != RunMode.NORMAL
+    ):
+        ctx.exit(project.run_attached(args))
+    name = name or output_name(kwargs["yaml_file"])
+    ctx.exit(project.run(args, name, detach=detach))
+
+
+def _run(remote, sync, dry_run, detach, output_name, **kwargs):
+    cfg = root_config()
+    cfg.set_project(remote, sync, dry_run=dry_run)
+    if cfg.project is not None:
+        return _run_project(cfg.project, detach, output_name, kwargs)
+    if detach or output_name:
+        raise click.UsageError("--detach and --output-name need --remote or --sync")
+    if (workspace := cfg.remote) is not None:
+        raise click.UsageError(
+            f"Experiments cannot be run on a remote workspace ({workspace})"
         )
     return experiments_cli.callback(**kwargs)
 
 
-run = copy.copy(experiments_cli)
-run.callback = update_wrapper(_run, experiments_cli.callback)
+run = run_options(
+    RunCommand(
+        "run",
+        callback=_run,
+        params=list(experiments_cli.params),
+        help=experiments_cli.help,
+    )
+)
 cli.add_command(run, "run")
 
 
