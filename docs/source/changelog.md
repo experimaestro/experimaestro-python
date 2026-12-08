@@ -31,7 +31,7 @@ What 2.x deprecated is removed or changed:
   `jobs inspect`), and `experimaestro run PARAMS.json`.
 - Workspaces of experimaestro 1.x (`xp/` folder) are refused, and
   `workspace migrate v1-to-v2` is removed: migrate with experimaestro 2.x first
-  (see [the workspace layout](experiments/workspace.md#workspaces-of-experimaestro-1x)).
+  (see [the workspace layout](experiments/workspace.md#workspaces-of-experimaestro-1-x)).
 - `Job.jobpath` (`Job.path`), `Listener.job_submitted`/`job_state`/`service_add`
   (the `on_*` methods), `mock_modules(decorators=)`, `Array`, `Choice`,
   `configmethod`, `config_only`, `typingutils.get_list`, and the aliases

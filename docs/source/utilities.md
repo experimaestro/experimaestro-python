@@ -32,7 +32,7 @@ if result.errors:
 
 Since experimaestro 2.4, paths inside `params.json` objects are stored relative
 to the job root or workspace (see
-[serialization](serialization.md#paths-in-paramsjson)), so they survive a copy
+[serialization](serialization.md#paths-in-params-json)), so they survive a copy
 without any rewriting. The top-level `"workspace"` field is still rewritten to
 point to the destination workspace, and entries written by older versions
 (absolute `{"type": "path", "value": "/..."}`) are rewritten as before for

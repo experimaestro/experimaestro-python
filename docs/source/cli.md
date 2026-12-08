@@ -450,7 +450,7 @@ experimaestro experiments copy
 - Jobs that already exist at the destination are skipped
 
 **Path encoding:** Since experimaestro 2.4, `params.json` stores paths relative to
-the job root or workspace (see [serialization](serialization.md#paths-in-paramsjson)),
+the job root or workspace (see [serialization](serialization.md#paths-in-params-json)),
 so copying a job between workspaces does not require rewriting paths inside the file.
 The top-level `"workspace"` field — and any absolute paths produced by older
 versions — are still rewritten for backward compatibility.
@@ -503,7 +503,7 @@ See {ref}`slurm-pilots`.
 ### Migrating from experimaestro 1.x
 
 `workspace migrate v1-to-v2` was removed in 3.0: see
-[Workspaces of experimaestro 1.x](experiments/workspace.md#workspaces-of-experimaestro-1x).
+[Workspaces of experimaestro 1.x](experiments/workspace.md#workspaces-of-experimaestro-1-x).
 
 ## Difference between two configurations
 

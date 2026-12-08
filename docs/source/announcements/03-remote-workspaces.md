@@ -1,6 +1,7 @@
 ---
 title: "Remote (SSH) workspaces"
 category: announcements
+since: "2.8"
 ---
 
 Experiments usually run on a cluster, while you sit at your laptop. Since 2.8,
@@ -66,9 +67,9 @@ manage them from elsewhere.
 
 ## Documentation
 
-- [Connectors and remote machines](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html)
-- [Remote workspace settings](https://experimaestro-python.readthedocs.io/en/stable/settings.html#remote-workspaces-ssh)
+- [Connectors and remote machines](../connectors/index.md)
+- [Remote workspace settings](../settings.md#remote-workspaces-ssh)
   (SSH settings, reconnection)
-- [Remote monitoring via SSH](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#remote-monitoring-via-ssh)
+- [Remote monitoring via SSH](../interfaces.md#remote-monitoring-via-ssh)
   (how it works, version compatibility, troubleshooting)
-- [Command line: remote workspaces](https://experimaestro-python.readthedocs.io/en/stable/cli.html#remote-ssh-workspaces)
+- [Command line: remote workspaces](../cli.md#remote-ssh-workspaces)

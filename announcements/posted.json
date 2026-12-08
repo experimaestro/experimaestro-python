@@ -1,0 +1,52 @@
+{
+  "00-whats-new.md": {
+    "date": "2026-12-07T07:26:40+00:00",
+    "title": "Experimaestro 3.0",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/319"
+  },
+  "01-web-ui.md": {
+    "date": "2026-12-07T07:28:35+00:00",
+    "title": "The web UI, rebuilt",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/320"
+  },
+  "02-monitoring.md": {
+    "date": "2026-12-07T07:28:37+00:00",
+    "title": "Monitoring: job details, inspector and dependency graphs",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/321"
+  },
+  "03-remote-workspaces.md": {
+    "date": "2026-12-07T07:28:39+00:00",
+    "title": "Remote (SSH) workspaces",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/322"
+  },
+  "04-plans.md": {
+    "date": "2026-12-07T07:28:41+00:00",
+    "title": "Experimental plans for parameter sweeps (alpha)",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/323"
+  },
+  "05-clusters.md": {
+    "date": "2026-12-07T07:28:43+00:00",
+    "title": "Running on clusters: SLURM pilots, Python environments, offline data",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/324"
+  },
+  "06-workspace-management.md": {
+    "date": "2026-12-07T07:28:45+00:00",
+    "title": "Workspace management: archive folders, copies and orphan jobs",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/325"
+  },
+  "07-analysis-actions.md": {
+    "date": "2026-12-07T07:28:47+00:00",
+    "title": "After the run: analysis and actions",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/326"
+  },
+  "08-xpm-mlboard.md": {
+    "date": "2026-12-07T07:28:49+00:00",
+    "title": "ML dashboards with xpm-mlboard: TensorBoard, Weights & Biases, tables",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/327"
+  },
+  "09-carbon.md": {
+    "date": "2026-12-07T07:28:51+00:00",
+    "title": "Carbon footprint of a project",
+    "url": "https://github.com/experimaestro/experimaestro-python/discussions/328"
+  }
+}

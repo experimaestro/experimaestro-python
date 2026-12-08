@@ -1,6 +1,7 @@
 ---
 title: "The web UI, rebuilt"
 category: announcements
+since: "3.0"
 ---
 
 Until 2.0, the web UI showed less than the terminal UI (TUI), and some of it no
@@ -10,11 +11,11 @@ status order, the same checks and messages when killing or deleting. Use
 whichever fits the moment: the TUI over an SSH session, the web UI to dig into
 logs, files and graphs.
 
-![Web UI: the jobs of an experiment](https://raw.githubusercontent.com/experimaestro/experimaestro-python/master/docs/source/img/webui-tasks.png)
+![Web UI: the jobs of an experiment](../img/webui-tasks.png)
 
 Start it with an experiment (`experimaestro run --web`), or on any workspace,
 local or
-[remote](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html):
+[remote](../connectors/index.md):
 
 ```bash
 experimaestro --workdir /path/to/workspace monitor --web --port 12345
@@ -60,6 +61,6 @@ to copy an experiment id or folder in the experiment list.
 
 ## Documentation
 
-- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html)
+- [Monitoring interfaces](../interfaces.md)
   (features, page URLs, keyboard shortcuts)
-- [Job filter expressions](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#job-filter-expressions)
+- [Job filter expressions](../interfaces.md#job-filter-expressions)

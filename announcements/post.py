@@ -1,17 +1,27 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6"]
+# dependencies = ["pyyaml>=6", "docutils"]
 # ///
 # A command line tool: printing is intended
 # ruff: noqa: T201
-"""Post the announcements of this folder as GitHub Discussions.
+"""Post the announcements of the documentation as GitHub Discussions.
 
-Each ``NN-slug.md`` file starts with a YAML front matter block giving the
-discussion ``title`` and ``category`` (default: ``announcements``); the rest
-of the file is the discussion body. Discussions are created with
-``gh api graphql``, so ``gh`` must be logged in with an account that can
-create discussions in the repository.
+The announcements are the ``NN-slug.md`` pages of ``docs/source/announcements``.
+Each starts with a YAML front matter block giving the discussion ``title``,
+its ``category`` (default: ``announcements``) and the ``docs_version`` its
+links point to (default: ``stable``; use ``latest`` when announcing what is
+not released yet); ``since`` is only used by the documentation. The rest of
+the file is the discussion body.
+
+The pages are written for the documentation: their relative links to other
+pages (``../cli.md#anchor``) are posted as links to the online documentation,
+the other relative links (images) as links to the files on GitHub, and the
+links to a section of the page (``#anchor``, the identifier of the section in
+the HTML page) with the anchor GitHub gives to its heading.
+
+Discussions are created with ``gh api graphql``, so ``gh`` must be logged in
+with an account that can create discussions in the repository.
 
 Without ``--post``, nothing is created: the announcement is only shown (dry
 run). What was posted is recorded in ``posted.json``, and an announcement is
@@ -35,13 +45,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+from docutils.nodes import make_id
 
-FOLDER = Path(__file__).resolve().parent
-POSTED = FOLDER / "posted.json"
+HERE = Path(__file__).resolve().parent
+DOCS = HERE.parent / "docs" / "source"
+FOLDER = DOCS / "announcements"
+POSTED = HERE / "posted.json"
 OWNER, NAME = "experimaestro", "experimaestro-python"
 DEFAULT_CATEGORY = "announcements"
+DEFAULT_DOCS_VERSION = "stable"
+DOCS_URL = "https://experimaestro-python.readthedocs.io/en"
+RAW_URL = f"https://raw.githubusercontent.com/{OWNER}/{NAME}/master/docs/source"
 FILE_RE = re.compile(r"^\d\d-.+\.md$")
 FRONT_MATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+# A fenced code block
+CODE = r"^(?P<fence>```+|~~~+).*?^(?P=fence)[ \t]*$"
+CODE_RE = re.compile(CODE, re.DOTALL | re.MULTILINE)
+# A fenced code block (kept as is), or the target of a link or image
+LINK_RE = re.compile(
+    rf"(?P<code>{CODE})|\]\((?P<target>[^()\s]+)\)", re.DOTALL | re.MULTILINE
+)
+HEADING_RE = re.compile(r"^#+ +(.+?) *$", re.MULTILINE)
 
 REPOSITORY_QUERY = """
 query($owner: String!, $name: String!) {
@@ -77,6 +101,60 @@ class Announcement:
         return self.path.name
 
 
+def github_anchors(body: str) -> dict[str, str]:
+    """The anchor GitHub gives to each heading, by its anchor in the documentation
+
+    They differ, e.g. "Upgrading from 2.x" is ``upgrading-from-2-x`` in the
+    documentation (the identifier in the HTML page) and ``upgrading-from-2x``
+    on GitHub.
+    """
+    headings = HEADING_RE.findall(CODE_RE.sub("", body))
+    return {
+        make_id(heading): re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+        for heading in headings
+    }
+
+
+def absolute_target(
+    target: str, path: Path, docs_version: str, anchors: dict[str, str]
+) -> str:
+    """The URL of a link target of a documentation page
+
+    Links to documentation pages go to the online documentation, links to
+    other files (images) to the file on GitHub, links within the page to the
+    anchor GitHub gives to the heading; URLs are kept.
+    """
+    if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+        return target
+    if target.startswith("#"):
+        if target[1:] not in anchors:
+            raise SystemExit(f"{path.name}: no heading for the link {target}")
+        return f"#{anchors[target[1:]]}"
+    file, _, fragment = target.partition("#")
+    resolved = (path.parent / file).resolve()
+    if not resolved.is_file() or not resolved.is_relative_to(DOCS):
+        raise SystemExit(f"{path.name}: {target} is not a file of the documentation")
+    relative = resolved.relative_to(DOCS)
+    if relative.suffix != ".md":
+        return f"{RAW_URL}/{relative.as_posix()}"
+    url = f"{DOCS_URL}/{docs_version}/{relative.with_suffix('.html').as_posix()}"
+    return f"{url}#{fragment}" if fragment else url
+
+
+def absolute_links(body: str, path: Path, docs_version: str) -> str:
+    """Makes the relative links of a documentation page absolute"""
+
+    anchors = github_anchors(body)
+
+    def replace(match: re.Match) -> str:
+        if match["code"]:
+            return match[0]
+        target = absolute_target(match["target"], path, docs_version, anchors)
+        return f"]({target})"
+
+    return LINK_RE.sub(replace, body)
+
+
 def parse(path: Path) -> Announcement:
     text = path.read_text(encoding="utf-8")
     match = FRONT_MATTER_RE.match(text)
@@ -85,7 +163,8 @@ def parse(path: Path) -> Announcement:
     meta = yaml.safe_load(match.group(1)) or {}
     if not meta.get("title"):
         raise SystemExit(f"{path.name}: the front matter has no title")
-    body = text[match.end() :].strip() + "\n"
+    docs_version = str(meta.get("docs_version") or DEFAULT_DOCS_VERSION)
+    body = absolute_links(text[match.end() :].strip() + "\n", path, docs_version)
     return Announcement(
         path=path,
         title=str(meta["title"]),

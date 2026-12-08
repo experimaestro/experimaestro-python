@@ -1,6 +1,7 @@
 ---
 title: "Carbon footprint of a project"
 category: announcements
+since: "2.11"
 ---
 
 The footprint of a research project is not that of its final training run: it
@@ -65,6 +66,6 @@ for one experiment with `experiment(..., no_environmental_impact=True)`.
 
 ## Documentation
 
-- [Carbon footprint of a project](https://experimaestro-python.readthedocs.io/en/stable/experiments/carbon.html)
-- [Experiment tags](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#experiment-tags)
-- [Carbon tracking settings](https://experimaestro-python.readthedocs.io/en/stable/settings.html#carbon-tracking)
+- [Carbon footprint of a project](../experiments/carbon.md)
+- [Experiment tags](../interfaces.md#experiment-tags)
+- [Carbon tracking settings](../settings.md#carbon-tracking)

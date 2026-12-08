@@ -1,6 +1,7 @@
 ---
 title: "Monitoring: job details, inspector and dependency graphs"
 category: announcements
+since: "2.12"
 ---
 
 When a sweep of 200 jobs has 12 failures, you want to know which ones failed,
@@ -9,7 +10,7 @@ opening log files one by one. The TUI and the web UI now answer these
 questions directly, and new tools show what a job (or an exported model) was
 built from.
 
-![TUI: the details of a job](https://raw.githubusercontent.com/experimaestro/experimaestro-python/master/docs/source/img/tui-job-details.png)
+![TUI: the details of a job](../img/tui-job-details.png)
 
 ## In both interfaces
 
@@ -54,7 +55,7 @@ The TUI shows the same inspector for the selected job.
 
 ## Dependency graphs
 
-![Dependency graph with a stack of similar evaluations](https://raw.githubusercontent.com/experimaestro/experimaestro-python/master/docs/source/img/DAG_example.png)
+![Dependency graph with a stack of similar evaluations](../img/DAG_example.png)
 
 `experimaestro dag` (or `experimaestro experiments dag`, 2.8) draws the
 dependency graph of an experiment run: jobs coloured by status, similar nodes
@@ -73,9 +74,9 @@ The same view is the *Graph* tab of the web UI.
 
 ## Documentation
 
-- [Monitoring interfaces](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html):
-  [failure details](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#failure-details),
-  [hosts and resources](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#hosts-and-resources),
-  [experiment tags](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#experiment-tags)
-- Command line: [dependency graphs](https://experimaestro-python.readthedocs.io/en/stable/cli.html#experiment-dag-visualization)
-  and the [parameter inspector](https://experimaestro-python.readthedocs.io/en/stable/cli.html#job-parameters-inspector-experimaestro-jobs-inspect)
+- [Monitoring interfaces](../interfaces.md):
+  [failure details](../interfaces.md#failure-details),
+  [hosts and resources](../interfaces.md#hosts-and-resources),
+  [experiment tags](../interfaces.md#experiment-tags)
+- Command line: [dependency graphs](../cli.md#experiment-dag-visualization)
+  and the [parameter inspector](../cli.md#job-parameters-inspector-experimaestro-jobs-inspect)

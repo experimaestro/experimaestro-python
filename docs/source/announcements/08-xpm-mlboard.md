@@ -1,6 +1,7 @@
 ---
 title: "ML dashboards with xpm-mlboard: TensorBoard, Weights & Biases, tables"
 category: announcements
+since: "2.10"
 ---
 
 Following the training curves and comparing the results of a sweep usually
@@ -82,4 +83,4 @@ any service you write:
 ## Documentation
 
 - [xpm-mlboard README](https://github.com/experimaestro/xpm-mlboard#readme)
-- [Services](https://experimaestro-python.readthedocs.io/en/stable/services.html)
+- [Services](../services.md)

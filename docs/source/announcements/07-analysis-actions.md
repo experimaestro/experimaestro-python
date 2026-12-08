@@ -1,6 +1,7 @@
 ---
 title: "After the run: analysis and actions"
 category: announcements
+since: "2.9"
 ---
 
 Once the jobs of a sweep are done, two questions come next: how do the results
@@ -87,5 +88,5 @@ changelog).
 
 ## Documentation
 
-- [Analysing experiment results](https://experimaestro-python.readthedocs.io/en/stable/experiments/analysis.html)
-- [Experiment actions](https://experimaestro-python.readthedocs.io/en/stable/experiments/actions.html)
+- [Analysing experiment results](../experiments/analysis.md)
+- [Experiment actions](../experiments/actions.md)

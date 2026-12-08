@@ -1,6 +1,7 @@
 ---
 title: "Experimental plans for parameter sweeps (alpha)"
 category: announcements
+since: "3.0"
 ---
 
 A sweep is rarely a plain grid: some values are shared by every run, a few
@@ -142,7 +143,7 @@ equivalences are:
 
 ## Documentation
 
-- [Plans](https://experimaestro-python.readthedocs.io/en/stable/experiments/plans.html)
+- [Plans](../experiments/plans.md)
   (concepts, operators, scopes, a tutorial, the full migration table)
-- [Grid search in YAML files](https://experimaestro-python.readthedocs.io/en/stable/experiments/grid_search.html)
-- [Feature stability](https://experimaestro-python.readthedocs.io/en/stable/stability.html)
+- [Grid search in YAML files](../experiments/grid_search.md)
+- [Feature stability](../stability.md)

@@ -1,6 +1,7 @@
 ---
 title: "Running on clusters: SLURM pilots, Python environments, offline data"
 category: announcements
+since: "2.11"
 ---
 
 On a SLURM cluster, the time lost is often not in the jobs: it is in the queue
@@ -99,9 +100,9 @@ identifiers of the tasks using it.
 
 ## Documentation
 
-- [SLURM launcher](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#slurm):
-  [pilot allocations](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#pilot-allocations-beta),
-  [Python environments](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#python-environments-chosen-on-the-node),
-  [launcher file](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html#launcher-file)
-- [Prepare configurations](https://experimaestro-python.readthedocs.io/en/stable/experiments/prepare.html)
-- [Failure details](https://experimaestro-python.readthedocs.io/en/stable/interfaces.html#failure-details)
+- [SLURM launcher](../launchers/index.md#slurm):
+  [pilot allocations](../launchers/index.md#pilot-allocations-beta),
+  [Python environments](../launchers/index.md#python-environments-chosen-on-the-node),
+  [launcher file](../launchers/index.md#launcher-file)
+- [Prepare configurations](../experiments/prepare.md)
+- [Failure details](../interfaces.md#failure-details)

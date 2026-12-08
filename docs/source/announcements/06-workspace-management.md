@@ -1,6 +1,7 @@
 ---
 title: "Workspace management: archive folders, copies and orphan jobs"
 category: announcements
+since: "2.7"
 ---
 
 A workspace grows with every experiment: results to keep safe when the scratch
@@ -65,7 +66,7 @@ delete them one by one or all at once.
 
 ## Documentation
 
-- [Auxiliary folders](https://experimaestro-python.readthedocs.io/en/stable/settings.html#auxiliary-folders-beta)
-- [Copying experiments](https://experimaestro-python.readthedocs.io/en/stable/cli.html#copy-command)
-  and [workspace management](https://experimaestro-python.readthedocs.io/en/stable/cli.html#workspaces-management)
-- [Paths in params.json](https://experimaestro-python.readthedocs.io/en/stable/serialization.html#paths-in-params-json)
+- [Auxiliary folders](../settings.md#auxiliary-folders-beta)
+- [Copying experiments](../cli.md#copy-command)
+  and [workspace management](../cli.md#workspaces-management)
+- [Paths in params.json](../serialization.md#paths-in-params-json)

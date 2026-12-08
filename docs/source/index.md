@@ -179,6 +179,7 @@ cli
 experiments/workspace
 stability
 changelog
+announcements/index
 ```
 
 ```{toctree}

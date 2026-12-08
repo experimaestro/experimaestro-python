@@ -1,6 +1,7 @@
 ---
 title: "Experimaestro 3.0"
 category: announcements
+since: "3.0"
 ---
 
 Experimaestro 3.0 is out. Twelve minor releases after 2.0 (February), a lot
@@ -19,7 +20,7 @@ of a project can be added up. 3.0 gathers all of this, and adds:
 **3.0 removes what 2.x deprecated.** Your results are kept (task identifiers
 are computed as before, so the jobs already run are reused), but code that
 still uses a deprecated form has to be updated: see
-[Upgrading from 2.x](#upgrading-from-2x) below. Most changes are mechanical,
+[Upgrading from 2.x](#upgrading-from-2-x) below. Most changes are mechanical,
 and the most common one is done by a command.
 
 This post opens a short series, one post per topic, published over the coming
@@ -54,21 +55,21 @@ Look for these titles in the [Announcements](https://github.com/experimaestro/ex
 
 ## The documentation was reorganised
 
-The [documentation](https://experimaestro-python.readthedocs.io/en/stable/) is
+The [documentation](../index.md) is
 now organised by what you want to do (get started, define tasks, run, monitor,
 get help, reference), and several pages are new:
 
-- [Installation](https://experimaestro-python.readthedocs.io/en/stable/installation.html)
-  and a [tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html)
+- [Installation](../installation.md)
+  and a [tutorial](../tutorial.md)
   covering configurations, tasks, plans, launchers and monitoring on a small
   example;
-- [Concepts and glossary](https://experimaestro-python.readthedocs.io/en/stable/concepts.html):
+- [Concepts and glossary](../concepts.md):
   configuration, identifier, tag, job, workspace, launcher... each with a link
   to the page describing it;
-- [Troubleshooting](https://experimaestro-python.readthedocs.io/en/stable/troubleshooting.html):
+- [Troubleshooting](../troubleshooting.md):
   a task that runs again although it already ran, a task that fails, a job
   that stays waiting, a job shown as running whose process is dead;
-- [Feature stability](https://experimaestro-python.readthedocs.io/en/stable/stability.html):
+- [Feature stability](../stability.md):
   what *alpha* and *beta* mean, and which features are concerned.
 
 Many examples were also fixed along the way, and are now checked when the
@@ -84,7 +85,7 @@ pip install -U experimaestro   # or: uv add "experimaestro>=3"
 already run are found and reused. What 2.x deprecated is removed, which can
 require changes:
 
-- **Bare default values** (`x: Param[int] = 23`) and `field(ignore_default=23)`
+- **Bare default values** (`x: Param[int] = 23`) and `field(ignore_default=<value>)`
   are refused: write `field(default=23, ignore_default=True)` (same
   identifiers). `experimaestro tools refactor default-values PATH --perform`
   rewrites them for you.
