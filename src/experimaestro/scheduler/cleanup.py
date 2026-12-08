@@ -925,7 +925,7 @@ def _check_stray_jobs(
     # Create callbacks
     def kill_stray_jobs():
         """Kill all stray jobs"""
-        outcome = job_operations.kill_jobs(provider, stray_jobs)
+        outcome = job_operations.kill_stray_jobs(provider, stray_jobs)
         logger.info("Stray jobs: %s", outcome.message)
 
     actions = {

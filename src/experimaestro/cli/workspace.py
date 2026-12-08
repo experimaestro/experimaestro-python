@@ -312,13 +312,13 @@ def cleanup(cfg: RunConfig):
     "--kill", is_flag=True, help="Kill running stray jobs (requires --perform)"
 )
 @click.option(
-    "--delete", is_flag=True, help="Delete non-running stray jobs (requires --perform)"
+    "--delete", is_flag=True, help="Delete finished orphan jobs (requires --perform)"
 )
 @click.option("--perform", is_flag=True, help="Actually perform the operation")
 @click.option(
     "--force",
     is_flag=True,
-    help="Bypass safety checks (e.g., when scheduler is running)",
+    help="Include the jobs that a run that is not closed may need",
 )
 @click.option("--size", is_flag=True, help="Show size of each job folder")
 @click.option("--fullpath", is_flag=True, help="Show full paths")
@@ -333,27 +333,31 @@ def stray(
     size: bool,
     fullpath: bool,
 ):
-    """Manage stray jobs (jobs not associated with any experiment)
+    """Manage stray jobs (running jobs that no experiment needs anymore)
 
-    Stray jobs are jobs that exist on disk but are not referenced by any
+    Stray jobs are running jobs that are not in the latest run of any
     experiment. This can happen when:
 
     \b
-    - An experiment plan changes and a job is no longer needed
-    - An experiment is deleted but jobs remain on disk
-    - Jobs are manually created outside of experiments
+    - An experiment is relaunched with another plan
+    - An experiment is deleted while its jobs are running
 
-    Safety: By default, this command will warn if an experiment appears to be
-    running (scheduler active). Use --force to bypass this check.
+    The finished orphan jobs (not in any run) are listed too. A killed stray
+    job that is part of a former run is not an orphan: it is kept until this
+    run is removed (see "experiments runs prune").
+
+    Safety: until the latest run of an experiment has ended normally, the jobs
+    it needs are not known (e.g. callbacks may submit jobs), and the running jobs
+    of its former runs are left out. Use --force to include them.
 
     Examples:
 
     \b
-    # List all stray jobs
+    # List the stray jobs and the finished orphan jobs
     experimaestro workspace stray
 
     \b
-    # List stray jobs with sizes
+    # List them with their sizes
     experimaestro workspace stray --size
 
     \b
@@ -365,11 +369,11 @@ def stray(
     experimaestro workspace stray --kill --perform
 
     \b
-    # Delete non-running stray jobs
+    # Delete the finished orphan jobs
     experimaestro workspace stray --delete --perform
 
     \b
-    # Kill and delete all stray jobs (dangerous!)
+    # Kill all stray jobs, even if they may be needed, and delete orphan jobs
     experimaestro workspace stray --kill --delete --perform --force
     """
     from experimaestro.scheduler.workspace_state_provider import WorkspaceStateProvider
@@ -377,27 +381,31 @@ def stray(
 
     provider = WorkspaceStateProvider.get_instance(ctx.obj.workspace.path)
 
-    # Safety check: warn if scheduler appears to be running
-    if provider.is_live and not force:
-        cprint(
-            "Warning: Scheduler appears to be running. Stray detection may be inaccurate.",
-            "yellow",
-        )
-        cprint("Use --force to proceed anyway.", "yellow")
-        if perform:
-            cprint("Aborting due to active scheduler.", "red")
-            return
-
-    # Get stray jobs (running orphans) and all orphan jobs
-    stray_jobs = provider.get_stray_jobs()
+    # Stray (running) jobs, and orphan jobs
+    stray_jobs, unclosed = provider.find_stray_jobs(include_unclosed=force)
     stray_jobs = [j for j in stray_jobs if j.path and j.path.exists()]
 
-    orphan_jobs = provider.get_orphan_jobs()
-    orphan_jobs = [j for j in orphan_jobs if j.path and j.path.exists()]
+    if unclosed:
+        names = ", ".join(unclosed)
+        cprint(
+            f"The latest run is running, or did not end normally: {names}",
+            "yellow",
+        )
+        if force:
+            cprint("Some of the jobs below may still be needed (--force).", "yellow")
+        else:
+            cprint(
+                "Running jobs it may still need are left out "
+                "(use --force to include them).",
+                "yellow",
+            )
 
-    # Finished orphans = orphans that are not stray (not running)
-    stray_ids = {j.identifier for j in stray_jobs}
-    finished_jobs = [j for j in orphan_jobs if j.identifier not in stray_ids]
+    # (the running orphan jobs are either stray, or left out above)
+    finished_jobs = [
+        j
+        for j in provider.get_orphan_jobs()
+        if j.path and j.path.exists() and job_operations.check_kill_job(j) is not None
+    ]
 
     if not stray_jobs and not finished_jobs:
         cprint("No stray or orphan jobs found.", "green")
@@ -435,7 +443,7 @@ def stray(
             state_color = "white"
 
         # Show job info
-        print(colored(f"{state_name:10}{job_str}", state_color), end="")
+        print(colored(f"{state_name:12}{job_str}", state_color), end="")
 
         # Show size if requested
         if size and job.path and job.path.exists():
@@ -450,6 +458,8 @@ def stray(
                 if outcome.ok:
                     cprint("  KILLED", "light_red")
                     killed_count += 1
+                    if runs := provider.runs_of_job(job):
+                        print(f"  Files kept: still referenced by {', '.join(runs)}")
                 else:
                     cprint(f"  KILL FAILED: {outcome.message}", "red")
             else:
@@ -457,7 +467,11 @@ def stray(
 
         # Delete finished jobs if requested (orphan partials are cleaned once,
         # at the end)
-        if delete and job_operations.check_delete_job(job) is None:
+        if (
+            delete
+            and job in finished_jobs
+            and job_operations.check_delete_job(job) is None
+        ):
             if perform:
                 outcome = job_operations.delete_job(provider, job, cleanup=False)
                 if outcome.ok:

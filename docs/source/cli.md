@@ -572,9 +572,17 @@ experimaestro workspace cleanup
 # Jobs that are not part of any experiment
 experimaestro workspace orphans [--size] [--clean] [--no-folders]
 
-# Stray jobs (not associated with any experiment), killing or deleting them
-experimaestro workspace stray [--size] [--kill] [--delete] [--perform]
+# Stray jobs (running, but not in the latest run of any experiment) and finished
+# orphan jobs: kill the former, delete the latter
+experimaestro workspace stray [--size] [--kill] [--delete] [--perform] [--force]
 ```
+
+Until the latest run of an experiment has ended normally, it may still need the
+running jobs of the former runs (e.g. callbacks may submit them): `workspace
+stray` (and the TUI and web UI) leave them out, unless `--force` is given.
+
+A killed stray job that is part of a former run keeps its files until this run
+is removed (`experiments runs prune`).
 
 ### SLURM pilots (beta)
 

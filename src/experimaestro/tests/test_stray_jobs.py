@@ -5,12 +5,15 @@ This happens when an experiment plan changes (e.g., same experiment ID is relaun
 with different parameters).
 """
 
+import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import logging
 
 import pytest
+from click.testing import CliRunner
 
 from experimaestro import (
     Task,
@@ -21,6 +24,10 @@ from experimaestro import (
     experiment,
     GracefulExperimentExit,
 )
+from experimaestro.cli import cli
+from experimaestro.locking import create_file_lock
+from experimaestro.scheduler import job_operations
+from experimaestro.scheduler.state_provider import MockJob
 from experimaestro.scheduler.workspace import RunMode
 from experimaestro.tests.utils import wait_for
 from experimaestro.scheduler import JobState
@@ -60,7 +67,7 @@ def test_stray_job_detection():
     2. Wait for task to start running
     3. Exit experiment without waiting (using GracefulExperimentExit)
     4. Start same experiment (same ID) with task(value=2)
-    5. The first job should now be detected as stray
+    5. The first job is stray, but left out while the experiment is live
     6. Signal first task to finish
     7. Verify stray detection works correctly
     """
@@ -102,7 +109,9 @@ def test_stray_job_detection():
                 # Check for stray jobs using a fresh state provider
                 provider = WorkspaceStateProvider(workdir_path)
 
-                stray_jobs = provider.get_stray_jobs()
+                # The run is live: it may still submit task1
+                assert provider.get_stray_jobs() == []
+                stray_jobs, _ = provider.find_stray_jobs(include_unclosed=True)
 
                 # At least the first task should be stray (running but not in current experiment)
                 # Note: task2 might also appear as stray temporarily because status.json
@@ -201,7 +210,7 @@ def test_completed_job_not_stray():
     Scenario:
     1. Start experiment, run and complete a job
     2. Start a new run of the same experiment with a different job
-    3. The first job should be orphan (not in the new run) but NOT stray (not running)
+    3. The first job is not stray (not running), nor orphan (it is in the first run)
     """
     with tempfile.TemporaryDirectory(prefix="xpm_completed_test_") as workdir:
         workdir_path = Path(workdir)
@@ -230,7 +239,6 @@ def test_completed_job_not_stray():
                 f.write("done")
 
         # Phase 2: Start a new run with a different job
-        # This makes the old job an orphan (not in current run)
         with experiment(workdir_path, experiment_id) as _:
             task2 = ControllableTask.C(value=2)
             task2.submit(run_mode=RunMode.DRY_RUN)
@@ -264,3 +272,128 @@ def test_completed_job_not_stray():
             # Signal task2 to finish
             with open(wait_path2, "w") as f:
                 f.write("done")
+
+
+# --- Workspaces written by hand: which runs are complete
+
+TASK_ID = "pkg.learn"
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    """A workspace where the job folders with a ``running`` file are running"""
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "jobs").mkdir()
+    (tmp_path / ".__experimaestro__").touch()
+
+    from_disk = MockJob.from_disk.__func__
+
+    def running_from_disk(cls, job_path, *args, **kwargs):
+        job = from_disk(cls, job_path, *args, **kwargs)
+        if job is not None and (job_path / "running").exists():
+            job.state = JobState.RUNNING
+        return job
+
+    monkeypatch.setattr(MockJob, "from_disk", classmethod(running_from_disk))
+    return tmp_path
+
+
+def add_run(workspace: Path, run_id: str, jobs: list[str], **status):
+    run_dir = workspace / "experiments" / "xp" / run_id
+    run_dir.mkdir(parents=True)
+    status = {"experiment_id": "xp", "run_id": run_id, **status}
+    (run_dir / "status.json").write_text(json.dumps(status))
+    (run_dir / "jobs.jsonl").write_text(
+        "".join(
+            json.dumps({"job_id": job, "task_id": TASK_ID, "tags": {}}) + "\n"
+            for job in jobs
+        )
+    )
+    for job in jobs:
+        add_running_job(workspace, job)
+
+
+def add_running_job(workspace: Path, job: str):
+    path = workspace / "jobs" / TASK_ID / job
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "running").touch()
+
+
+def stray_ids(workspace: Path, **kwargs) -> set[str]:
+    provider = WorkspaceStateProvider(workspace, no_cleanup=True)
+    return {job.identifier for job in provider.find_stray_jobs(**kwargs)[0]}
+
+
+@pytest.mark.parametrize(
+    "status,stray",
+    [
+        ("done", {"old"}),
+        # Running (it may submit any job), or crashed
+        ("running", set()),
+        # Interrupted: some jobs may not have been submitted
+        ("failed", set()),
+    ],
+)
+def test_stray_only_once_run_closed(workspace, status, stray):
+    add_run(workspace, "20250101_000000", ["old", "kept"], status="failed")
+    add_run(workspace, "20250102_000000", ["kept"], status=status)
+    assert stray_ids(workspace) == stray
+    assert stray_ids(workspace, include_unclosed=True) == {"old"}
+
+
+def test_run_without_status_is_not_closed(workspace):
+    """The run directory is created before its status.json"""
+    add_run(workspace, "20250101_000000", ["old"], status="done")
+    (workspace / "experiments" / "xp" / "20250102_000000").mkdir()
+    assert stray_ids(workspace) == set()
+
+
+def test_running_job_of_deleted_experiment_is_stray(workspace):
+    add_running_job(workspace, "deleted")
+    assert stray_ids(workspace) == {"deleted"}
+
+    # ... unless a run is live
+    add_run(workspace, "20250101_000000", [], status="running")
+    assert stray_ids(workspace) == {"deleted"}
+    lock = create_file_lock(workspace / "experiments" / "xp" / "lock")
+    with lock:
+        assert stray_ids(workspace) == set()
+
+
+def test_cli_stray(workspace, monkeypatch):
+    add_run(workspace, "20250101_000000", ["old"], status="failed")
+    add_run(workspace, "20250102_000000", [], status="running")
+    killed = []
+    monkeypatch.setattr(
+        WorkspaceStateProvider,
+        "kill_job",
+        lambda self, job, perform=False: killed.append(job.identifier),
+    )
+
+    def stray(*args):
+        result = CliRunner().invoke(
+            cli, ["--workdir", str(workspace), "workspace", "stray", *args]
+        )
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    assert "is running, or did not end normally: xp" in stray("--kill", "--perform")
+    assert killed == []
+
+    output = stray("--kill", "--delete", "--perform", "--force")
+    assert killed == ["old"]
+    assert "still referenced by xp/20250101_000000" in output
+    assert (workspace / "jobs" / TASK_ID / "old").exists()
+
+
+def test_kill_stray_jobs_reads_them_again():
+    """A job shown as stray may be part of a run started since"""
+    job = SimpleNamespace(
+        task_id=TASK_ID,
+        identifier="job",
+        state=JobState.RUNNING,
+        scheduler_state=JobState.RUNNING,
+    )
+    provider = SimpleNamespace(get_stray_jobs=lambda refresh: [])
+    outcome = job_operations.kill_stray_jobs(provider, [job])
+    assert outcome.message == "No stray jobs to kill"

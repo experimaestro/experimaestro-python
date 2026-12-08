@@ -455,8 +455,8 @@ or crashed run.
 experiment (incl. `delete_jobs=True` over RPC, which does not check whether
 other experiments use the jobs), kill over RPC, `workspace orphans --clean`
 (no state check at all), and `runs prune` rely on cached
-states only. `workspace stray --perform` checks `provider.is_live`, which is
-always `False` for the workspace provider.
+states only. **Fixed** for `workspace stray`: only the
+experiments whose latest run is `done` have stray jobs.
 *Tested by* `test_concurrent_actors.py::test_orphan_clean_spares_running_job`.
 
 **D-09 [low] — Experiment lock leaked on `DirtyGitError`.** The error is raised

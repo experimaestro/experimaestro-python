@@ -80,6 +80,25 @@ def kill_jobs(
     return _count(killed, len(running), len(running) - killed, "Killed")
 
 
+def kill_stray_jobs(
+    provider: "StateProvider", shown: list[BaseJob] | None = None
+) -> Outcome:
+    """Kill the stray jobs
+
+    The stray jobs are read again: a job that was stray may be part of a run
+    started since.
+
+    Args:
+        shown: Only kill the stray jobs that are among these (those the user
+            was asked to confirm)
+    """
+    jobs = provider.get_stray_jobs(refresh=True)
+    if shown is not None:
+        keys = {(job.task_id, job.identifier) for job in shown}
+        jobs = [job for job in jobs if (job.task_id, job.identifier) in keys]
+    return kill_jobs(provider, jobs, nothing="No stray jobs to kill")
+
+
 def check_kill_experiment(
     provider: "StateProvider", experiment_id: str
 ) -> Outcome | None:

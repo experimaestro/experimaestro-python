@@ -389,14 +389,10 @@ class StateProvider(Derived):
         return []
 
     def get_stray_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
-        """Get stray jobs (running jobs not associated with any active experiment)
+        """Get stray jobs (running jobs not in the latest run of any experiment)
 
-        Stray jobs are a subset of orphan jobs - they are orphan jobs that are
-        currently running or scheduled. These represent jobs where the experimental
-        plan changed but the job process is still running.
-
-        Returns:
-            List of running/scheduled jobs not in any active experiment
+        These are not always orphan jobs: a job of a former run is stray (its
+        experiment was relaunched with another plan), but not orphan.
         """
         # Default implementation: filter orphan jobs to running ones
         return [

@@ -245,6 +245,9 @@ class _JobListPanel(Vertical):
 
         self.app.push_screen(KillConfirmScreen("job", job.identifier), handle_kill)
 
+    def _kill_jobs(self, jobs: list) -> job_operations.Outcome:
+        return job_operations.kill_jobs(self.state_provider, jobs)
+
     def _kill_all(self, title: str, nothing: str) -> None:
         running = [j for j in self.jobs if job_operations.check_kill_job(j) is None]
         if not running:
@@ -253,9 +256,7 @@ class _JobListPanel(Vertical):
 
         def handle_kill_all(confirmed: bool) -> None:
             if confirmed:
-                notify_outcome(
-                    self, job_operations.kill_jobs(self.state_provider, running)
-                )
+                notify_outcome(self, self._kill_jobs(running))
                 self.refresh_jobs()
 
         self.app.push_screen(
@@ -305,6 +306,9 @@ class StrayJobsPanel(_JobListPanel):
 
     def _action_kill_all(self) -> None:
         self._kill_all("all stray jobs", "No stray jobs to kill")
+
+    def _kill_jobs(self, jobs: list) -> job_operations.Outcome:
+        return job_operations.kill_stray_jobs(self.state_provider, jobs)
 
 
 class OrphanJobsPanel(_JobListPanel):

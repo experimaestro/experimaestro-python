@@ -210,8 +210,11 @@ class RemoteAPI(ABC):
 
     @abstractmethod
     def get_stray_jobs(self, *, refresh: bool = False) -> list[BaseJob]:
-        """Get stray jobs (running jobs not associated with any active
-        experiment): the orphan jobs that are running or scheduled"""
+        """Get stray jobs: the running or scheduled jobs that are not in the
+        latest run of any experiment (those of former runs are not orphan jobs)
+
+        The jobs of an experiment whose latest run is not closed are left out:
+        it may still submit them."""
 
     @abstractmethod
     def get_carbon_totals(

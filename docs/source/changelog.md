@@ -8,6 +8,8 @@
 - Jobs queued by their launcher show why they are pending, and can be moved to
   [fallback launchers](#launcher-fallbacks).
 - `SlurmLauncher` accepts `priority`.
+- [Stray jobs](cli.md#cleaning-up): an experiment has none until its latest run
+  has ended normally, and the running jobs of deleted experiments are stray.
 
 ## Version 3.0 (2026)
 

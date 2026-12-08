@@ -58,6 +58,7 @@ from experimaestro.scheduler.liveness import (
     JobInUseError,
     experiment_is_live,
     is_removal_leftover,
+    latest_run_dir,
     remove_job_directory,
     run_is_live,
 )
@@ -2058,60 +2059,115 @@ class WorkspaceStateProvider(OfflineStateProvider):
         return rels
 
     def _fetch_stray_jobs(self, *, refresh: bool = False) -> list[MockJob]:
-        """Get stray jobs (running jobs not in the latest run of any experiment)
+        return self.find_stray_jobs(refresh=refresh)[0]
 
-        A stray job is a running job that was submitted by a previous run of an
-        experiment, but the experiment has since been relaunched with different
-        parameters (i.e., a new run was started).
+    def find_stray_jobs(
+        self, *, include_unclosed: bool = False, refresh: bool = False
+    ) -> tuple[list[MockJob], list[str]]:
+        """Find the stray jobs: running, and not in the latest run of any experiment
 
-        Uses the provider's loaded experiments to collect job full_ids from
-        latest runs, then checks non-latest run jobs for running state on disk.
+        They are jobs of former runs (the experiment was relaunched with
+        another plan), or of no run at all (e.g. the experiment was deleted).
+
+        Until a run is closed, it may submit any job (e.g. from a callback), and
+        a run that did not end normally may miss jobs: unless the latest run of
+        an experiment ended normally, the jobs of the experiment are left out.
+        While such a run is live, so are the jobs of no run.
+
+        The runs are read from disk, not from the caches: jobs may be killed
+        based on the answer.
+
+        Args:
+            include_unclosed: Do not leave these jobs out
 
         Returns:
-            List of MockJob objects for running jobs not in any current experiment
+            The stray jobs, and the experiments whose latest run is not closed
         """
-        # Collect full_ids of jobs in the latest run of each experiment
-        latest_run_full_ids: set[str] = set()
-        experiment_ids = self._get_known_experiment_ids()
+        wanted: set[str] = set()
+        candidates: dict[str, ExperimentJobInformation] = {}
+        unclosed: list[str] = []
+        live_unclosed = False
 
-        for experiment_id in experiment_ids:
-            current_run_id = self.get_current_run(experiment_id)
-            if current_run_id is None:
-                continue
-            run_dir = (
-                self.workspace_path / "experiments" / experiment_id / current_run_id
-            )
-            if not run_dir.is_dir():
-                continue
-            exp = self._get_or_load_experiment(experiment_id, current_run_id, run_dir)
-            for job_info in exp.job_infos.values():
-                latest_run_full_ids.add(
-                    MockJob.make_full_id(job_info.task_id, job_info.job_id)
-                )
+        def full_ids(exp: MockExperiment) -> dict[str, ExperimentJobInformation]:
+            return {
+                MockJob.make_full_id(info.task_id, info.job_id): info
+                for info in exp.job_infos.values()
+            }
 
-        logger.debug(
-            "Stray detection: %d jobs in latest runs", len(latest_run_full_ids)
+        experiments_base = self.workspace_path / "experiments"
+        experiment_dirs = (
+            sorted(path for path in experiments_base.iterdir() if path.is_dir())
+            if experiments_base.is_dir()
+            else []
         )
+        for experiment_dir in experiment_dirs:
+            latest_dir = latest_run_dir(experiment_dir)
+            if latest_dir is None:
+                continue
 
-        # Now scan all non-latest runs for running jobs
-        stray_jobs: list[MockJob] = []
-        seen_full_ids: set[str] = set()
+            # The status is read before the jobs (status.json is read here,
+            # jobs.jsonl when job_infos is used); a run without status.json is
+            # being created
+            has_status = (latest_dir / "status.json").exists()
+            latest = MockExperiment.from_disk(latest_dir, self.workspace_path)
+            closed = (
+                has_status
+                and latest is not None
+                and latest.status == ExperimentStatus.DONE
+            )
+            if not closed:
+                unclosed.append(experiment_dir.name)
+                live_unclosed |= experiment_is_live(experiment_dir)
+            if latest is not None:
+                wanted.update(full_ids(latest))
 
-        for experiment_id in experiment_ids:
-            for run in self.get_experiment_runs(experiment_id):
-                for job_info in run.job_infos.values():
-                    full_id = MockJob.make_full_id(job_info.task_id, job_info.job_id)
-                    if full_id in latest_run_full_ids or full_id in seen_full_ids:
-                        continue
-                    seen_full_ids.add(full_id)
+            for run_dir in experiment_dir.iterdir():
+                if (
+                    run_dir.is_symlink()
+                    or not run_dir.is_dir()
+                    or run_dir.name.startswith(".")
+                    or run_dir.name == latest_dir.name
+                ):
+                    continue
+                run = MockExperiment.from_disk(run_dir, self.workspace_path)
+                if run is None:
+                    continue
+                if closed or include_unclosed:
+                    candidates.update(full_ids(run))
+                else:
+                    wanted.update(full_ids(run))
 
-                    # Load job from disk to check its actual state
-                    job = self._get_or_load_job(job_info.job_id, job_info.task_id)
-                    if job.state and job.state.running():
-                        logger.debug("Stray job found: %s", full_id)
-                        stray_jobs.append(job)
+        stray_jobs = []
+        for full_id, info in candidates.items():
+            if full_id not in wanted:
+                job = self._get_or_load_job(info.job_id, info.task_id)
+                if job.state and job.state.running():
+                    stray_jobs.append(job)
 
-        return stray_jobs
+        # Running jobs of no run
+        if include_unclosed or not live_unclosed:
+            stray_jobs.extend(
+                job
+                for job in self.get_orphan_jobs(refresh=refresh)
+                if job.state
+                and job.state.running()
+                and (key := MockJob.make_full_id(job.task_id, job.identifier))
+                not in wanted
+                and key not in candidates
+            )
+
+        logger.debug("%d stray jobs (unclosed: %s)", len(stray_jobs), unclosed)
+        return stray_jobs, unclosed
+
+    def runs_of_job(self, job: BaseJob) -> list[str]:
+        """The runs (``<experiment>/<run>``) a job is part of"""
+        return [
+            f"{experiment_id}/{run.run_id}"
+            for experiment_id in sorted(self._get_known_experiment_ids())
+            for run in self.get_experiment_runs(experiment_id)
+            if (info := run.job_infos.get(job.identifier)) is not None
+            and info.task_id == job.task_id
+        ]
 
     def _collect_referenced_job_paths(self) -> set[Path]:
         """Collect all job paths referenced by experiments

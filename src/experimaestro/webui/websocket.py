@@ -1385,11 +1385,7 @@ class WebSocketHandler:
         """Kill every stray (running orphan) job, then send the updated list"""
         await self._notify_outcome(
             websocket,
-            lambda: job_operations.kill_jobs(
-                self.state_provider,
-                self.state_provider.get_stray_jobs(),
-                nothing="No stray jobs to kill",
-            ),
+            lambda: job_operations.kill_stray_jobs(self.state_provider),
         )
         await self._handle_orphans(websocket, payload)
 
