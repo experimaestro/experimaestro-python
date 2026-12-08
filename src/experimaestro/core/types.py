@@ -400,6 +400,12 @@ class ObjectType(Type):
 
         # Get the module
         module = inspect.getmodule(self.originaltype)
+        if module is None:
+            raise RuntimeError(
+                f"Cannot find the module {self.originaltype.__module__} defining "
+                f"{self.originaltype.__qualname__}: it is not in sys.modules "
+                "(define the class in a module that can be imported)"
+            )
         self._module = module.__name__
         self._package = module.__package__
 

@@ -150,6 +150,41 @@ class SpecificationLoader:
                 self.python_path.add((yaml_file.parent / path).resolve())
 
 
+def load_experiment_file(module_name: str, path: Path):
+    """Loads an experiment file as the module `module_name`
+
+    The module is registered in `sys.modules`, which is needed by the
+    configurations and tasks that the file defines.
+    """
+    spec = importlib.util.spec_from_file_location(module_name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+
+    previous = sys.modules.get(module_name)
+    previous_file = previous and vars(previous).get("__file__")
+    if previous and not (previous_file and Path(previous_file) == path):
+        # Replacing it could break the code using it
+        logger.warning(
+            "The experiment file %s has the name of another module (%s): "
+            "rename it if it defines configurations or tasks",
+            path,
+            previous_file or "built-in",
+        )
+        spec.loader.exec_module(mod)
+        return mod
+
+    sys.modules[module_name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        # As for import: a module that failed is not kept
+        if previous:
+            sys.modules[module_name] = previous
+        else:
+            sys.modules.pop(module_name, None)
+        raise
+    return mod
+
+
 def run_pre_experiment(pre_experiment: str | None):
     """Executes the pre-experiment script (a file path or a module name)"""
     if pre_experiment:
@@ -313,11 +348,7 @@ def load_yaml_experiment(  # noqa: C901
             xp_file = xp_file.with_suffix(".py")
         xp_file: Path = Path(yaml_file).parent / xp_file
         module_name = xp_file.with_suffix("").name
-        spec = importlib.util.spec_from_file_location(
-            module_name, str(xp_file.absolute())
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = load_experiment_file(module_name, xp_file.absolute())
     else:
         # Module
         try:
