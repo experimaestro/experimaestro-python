@@ -5,6 +5,7 @@ from collections import Counter
 
 from experimaestro.launchers import DynamicLauncher
 from experimaestro.launchers.direct import DirectLauncher
+from experimaestro.launchers.slurm import SlurmLauncher, SlurmOptions
 from experimaestro.connectors.local import LocalConnector
 from experimaestro.scriptbuilder import PythonScriptBuilder
 
@@ -27,6 +28,17 @@ class TestLauncherPriority:
         """Test setting custom priority."""
         launcher = DirectLauncher(connector, priority=5)
         assert launcher.priority == 5
+
+    def test_slurm_priority(self, connector):
+        """The priority of a SLURM launcher, kept by config()"""
+        launcher = SlurmLauncher(
+            connector=connector, options=SlurmOptions(partition="fast"), priority=10
+        )
+        assert launcher.priority == 10
+        assert launcher.config(gpus_per_node=1).priority == 10
+
+        slow = SlurmLauncher(connector=connector, priority=1)
+        assert DynamicLauncher([slow, launcher]).launchers == [launcher, slow]
 
     def test_negative_priority(self, connector):
         """Test that negative priorities are allowed."""

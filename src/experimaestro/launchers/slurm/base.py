@@ -1139,14 +1139,16 @@ class SlurmLauncher(Launcher):
         launcherenv: dict[str, str] = None,
         binpath="/usr/bin",
         pilot: PilotOptions | None = None,
+        priority: float = 0,
     ):
         """
         Arguments:
             main: Main slurm launcher to avoid launching too many polling jobs
             interval: seconds between polling job statuses
             pilot: run the jobs in pilot allocations (beta)
+            priority: priority within a DynamicLauncher (higher = preferred)
         """
-        super().__init__(connector or LocalConnector.instance())
+        super().__init__(connector or LocalConnector.instance(), priority=priority)
         self.binpath = Path(binpath)
         self.interval = interval
         self.launcherenv = launcherenv
@@ -1186,6 +1188,7 @@ class SlurmLauncher(Launcher):
             options=self.options.merge(SlurmOptions(**kwargs)),
             interval=self.interval,
             pilot=self.pilot if pilot is _KEEP else pilot,
+            priority=self.priority,
         )
         # The fallback launchers are configured the same way
         launcher.fallback_delay = self.fallback_delay
