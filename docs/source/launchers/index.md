@@ -71,6 +71,9 @@ jobs are flagged (⚠ *may not start by itself*) and a warning is logged.
 (launcher-fallbacks)=
 #### Fallback launchers
 
+:::{versionadded} 3.1.0
+:::
+
 A launcher can have *fallback* launchers, by order of preference. A job that
 stays flagged as possibly not starting for `fallback_delay` seconds (10
 minutes by default) is moved to the first fallback that SLURM accepts — and

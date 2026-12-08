@@ -101,6 +101,9 @@ experimaestro --ssh host:/workspace --remote-xpm /path/to/venv/bin/experimaestro
 (remote-projects)=
 ## Remote Projects
 
+:::{versionadded} 3.1.0
+:::
+
 A common workflow is to copy a project to a cluster and run its experiments
 there. The remotes of a project are described in a `remote.yaml` file, in the
 project folder (do not version it: it depends on the user):
