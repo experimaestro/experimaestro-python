@@ -1540,13 +1540,31 @@ class WorkspaceStateProvider(OfflineStateProvider):
             ):
                 continue
 
-            # Use MockExperiment.from_disk to load the experiment
-            mock_exp = MockExperiment.from_disk(run_dir, self.workspace_path)
-            if mock_exp is not None:
-                _mark_aborted(mock_exp, run_dir)
-                runs.append(mock_exp)
+            if (run := self._load_run(experiment_id, run_dir)) is not None:
+                runs.append(run)
 
         return runs
+
+    def _load_run(self, experiment_id: str, run_dir: Path) -> MockExperiment | None:
+        """A run of an experiment, with its pending events applied
+
+        The cached experiment when there is one (the current run, kept up to
+        date by the events): the answer is the same object as that of
+        :meth:`get_experiments`. Otherwise, status.json does not hold the job
+        states of a run that has not ended (they are in the event files): the
+        pending events are applied, as in :meth:`_create_experiment`.
+        """
+        with self._cache_lock:
+            cached = self._experiment_cache.get((experiment_id, run_dir.name))
+        if cached is not None:
+            return cached
+
+        run = MockExperiment.from_disk(run_dir, self.workspace_path)
+        if run is not None:
+            # The events of the other runs are ignored (MockExperiment._apply_event)
+            self._apply_pending_experiment_events(run, experiment_id)
+            self._check_aborted(run, run_dir)
+        return run
 
     def get_scheduler_log_path(self) -> Path | None:
         """Return the most recent experimaestro scheduler log in this workspace."""

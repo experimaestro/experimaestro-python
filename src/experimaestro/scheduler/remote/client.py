@@ -1532,9 +1532,13 @@ class RemoteStateProviderClient(OfflineStateProvider):
         # Update the job states and counts: the job events received next are
         # applied to them (see OfflineStateProvider.apply_event), so the
         # states must match the counts
+        # An answer without job states (e.g. from an older server) never replaces
+        # the counts of the job states already known: they would go back to
+        # those of status.json, which does not have the jobs of a run that has
+        # not ended
         if job_states := MockExperiment.parse_job_states(d.get("job_states", {})):
             exp.set_job_states(job_states)
-        else:
+        elif not exp.job_states:
             if "finished_jobs" in d:
                 exp._finished_jobs = d["finished_jobs"]
             if "failed_jobs" in d:

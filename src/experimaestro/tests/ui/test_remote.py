@@ -491,6 +491,60 @@ def test_cached_answers(remote_provider, caplog):
     assert sent == ["get_tags_map"]
 
 
+def test_runs_of_live_experiment_keep_job_counts(tmp_path):
+    """The runs of an experiment that has not ended have the job states of its
+    events (not yet in status.json), and reading them does not reset the job
+    counts of the experiment list"""
+    from experimaestro.locking import create_file_lock
+    from experimaestro.tests.test_workspace_state_provider import (
+        create_v2_experiment,
+    )
+
+    workspace = tmp_path / "workspace"
+    run_id = "20260101_120000"
+    jobs = [("pkg.Task", f"job-{i}", "running") for i in range(3)]
+    exp_dir = create_v2_experiment(
+        workspace,
+        "live",
+        runs=[("20260101_100000", "done", []), (run_id, "running", jobs)],
+        current_run=run_id,
+    )
+    events_dir = workspace / ".events" / "experiments"
+    events_dir.mkdir(parents=True)
+    (events_dir / "live-0.jsonl").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "event_type": "ExperimentJobStateEvent",
+                    "experiment_id": "live",
+                    "run_id": run_id,
+                    "job_id": job_id,
+                    "task_id": "pkg.Task",
+                    "scheduler_state": "done",
+                }
+            )
+            + "\n"
+            for job_id in ("job-0", "job-1")
+        )
+    )
+
+    def finished(provider):
+        (experiment,) = provider.get_experiments()
+        return experiment.finished_jobs
+
+    # The run is live: its experiment lock is held
+    with create_file_lock(exp_dir / "lock"):
+        provider = pipe_client(workspace)
+        try:
+            assert finished(provider) == 2
+            runs = {run.run_id: run for run in provider.get_experiment_runs("live")}
+            assert runs[run_id].finished_jobs == 2
+            assert finished(provider) == 2
+        finally:
+            provider.disconnect()
+            provider.transport.provider.close()
+
+
 async def test_old_remote_graph(remote_provider):
     """The web UI shows that an older remote cannot send the graph"""
     remote_provider._server_methods -= {"get_run_objects"}
