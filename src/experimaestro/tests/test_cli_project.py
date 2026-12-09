@@ -4,6 +4,7 @@ The remote host is the local one (see ``test_cli_remote``), and its home is a
 temporary directory.
 """
 
+import json
 import os
 import shutil
 import signal
@@ -353,6 +354,21 @@ def test_dry_run(setup):
     assert result.returncode == 0, result.err
     assert "copy" not in result.out.lower()
     assert [path.name for path in setup.folder.iterdir()] == ["old"]
+
+
+def test_sync_plan(setup):
+    """plan runs in the remote folder, in this terminal"""
+    result = setup.xpm("plan", "show", "--remote", "there", "--dry-run", "xp.yaml")
+    assert result.returncode == 0, result.err
+    assert "experimaestro plan show xp.yaml" in result.out
+
+    result = setup.xpm("plan", "show", "--sync", "there", "-c", "a=1", "xp.yaml")
+    assert result.returncode == 0, result.err
+    shown = json.loads(result.out)
+    assert (shown["id"], shown["a"]) == ("synced-xp", "1")
+    assert shown["file"] == str(setup.folder / "xp")
+    assert (setup.folder / "xp.py").is_file()
+    assert not (setup.folder / "run").exists()
 
 
 def test_run_exit_code(setup):

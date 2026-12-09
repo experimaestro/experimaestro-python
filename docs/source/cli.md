@@ -137,7 +137,7 @@ uv run experimaestro --remote gpu jobs list
 |--------|-------------|
 | `--sync NAME` | Copy the current folder to the remote one with rsync, then use it |
 | `--remote NAME` | Use the remote folder as it is (nothing is copied) |
-| `run --dry-run`, `monitor --dry-run` | Explain what would be done (files to copy or delete, remote command) without doing it. The remote host is only contacted to list the files (`--sync`). Not to be confused with `run --run-mode dry_run`, which loads the experiment (on the remote host) without running its jobs |
+| `run --dry-run`, `plan … --dry-run`, `monitor --dry-run` | Explain what would be done (files to copy or delete, remote command) without doing it. The remote host is only contacted to list the files (`--sync`). Not to be confused with `run --run-mode dry_run`, which loads the experiment (on the remote host) without running its jobs |
 | `run --detach` | Return once the experiment is started, without following its output |
 | `run --output-name NAME` | Name of the output files (default: experiment and time) |
 
@@ -145,9 +145,10 @@ uv run experimaestro --remote gpu jobs list
 if it drops, and Ctrl+C only stops following the output. In the remote folder,
 `run/<experiment>-<time>.out` and `.err` contain the output, `.pid` the host and
 process ID (`kill` it to stop the experiment), and `.exit` the exit code once it
-is over. `--console`, `--show`, `--list-patches` and the run modes other than
-`normal` run in the terminal instead, without output files. `--web` cannot be
-used: use `monitor`.
+is over. `--console` and the run modes other than `normal` run in the terminal
+instead, without output files. `--web` cannot be used: use `monitor`.
+`plan list` and `plan show` also accept `--remote` and `--sync`: they then run
+in the remote folder, in the terminal.
 
 The workspace of the experiment is chosen on the remote host, by *its*
 `settings.yaml`, unless `--workspace` or `--workdir` is given (or is in
@@ -193,7 +194,8 @@ experimaestro run [OPTIONS] MODULE[:NAME]    # the same, from a module
 ```
 
 See [Plans](experiments/plans.md) for experiment definitions (a
-module with several of them and no `NAME` lists them). A YAML file gives a
+module with several of them needs a `NAME`: `experimaestro plan list MODULE`
+lists them). A YAML file gives a
 single configuration (`experiment: MODULE:NAME` to run one of a definition,
 see
 [Single configurations in YAML files](experiments/plans.md#single-configurations-in-yaml-files)).
@@ -207,17 +209,39 @@ see
 | `--workdir PATH` | Specify working directory directly |
 | `--console` | Use the terminal (Textual) UI |
 | `--web` | Start the web interface (host, port and token from the `server` section of the [settings](settings.md)) |
+| `--env KEY VALUE` | Set environment variable (can be repeated) |
+| `--xpm-config-dir PATH` | Custom experimaestro config directory |
+| `--debug` | Enable debug logging |
+
+and the options giving the experiment, shared with `plan`:
+
+| Option | Description |
+|--------|-------------|
 | `--pre-yaml FILE` | Load YAML file before the main one (can be repeated) |
 | `--post-yaml FILE` | Load YAML file after the main one (can be repeated) |
 | `-c KEY=VALUE` | Override configuration values (with a plan: a last patch, refused on a field the plan varies) |
 | `--file PATH` | Python file containing the `run` function |
 | `--module-name NAME` | Python module containing the `run` function |
-| `--env KEY VALUE` | Set environment variable (can be repeated) |
-| `--xpm-config-dir PATH` | Custom experimaestro config directory |
-| `--show` | Print merged configuration and exit (with a plan: the plan's expression as a comment, the shared fields, then each patch; with a single patch, a YAML file running it alone) |
-| `--list-patches` | Print the plan's expression (as a comment), the patches of the plan and their ids, and exit (a YAML file: `default`) |
-| `--patch ID` | Run only this patch of the plan (can be repeated) |
-| `--debug` | Enable debug logging |
+| `--patch ID` | Only this patch of the plan (can be repeated) |
+
+### Checking an experiment: plan
+
+`experimaestro plan` (also `experiments plan`) loads the experiment as `run`
+does, with the same arguments, and prints what `run` would run, without
+running anything:
+
+```bash
+experimaestro plan list xps/sweep.py            # the patches and their ids
+experimaestro plan show xps/sweep.py            # the shared values, then each patch
+experimaestro plan show xps/sweep.py --patch ID > best.yaml   # one patch, as a YAML file
+```
+
+| Command | Description |
+|---------|-------------|
+| `plan list TARGET` | Print the plan's expression (as a comment), then the ids of its patches (a YAML file of a single configuration: `default`). A module with several definitions and no `NAME`: their names, ids and titles |
+| `plan show TARGET` | Print the plan's expression (as a comment), the shared fields, then each patch; with a single patch, a YAML file running it alone. A YAML file: its merged configuration (`--pre-yaml`, `--post-yaml`, `-c`), as JSON |
+
+To see the jobs and their identifiers, use `run --run-mode dry_run` (below).
 
 ### Run Modes
 

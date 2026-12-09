@@ -374,7 +374,7 @@ def _load_experiment(file: YamlFile, modules: dict[type, str]) -> Experiment:
     """Loads the experiment of a YAML file (its module is imported)"""
     initial_path = [Path(p or ".").resolve() for p in sys.path]
     loaded: LoadedExperiment = load_yaml_experiment(
-        str(file.path), [], [], [], None, None, False
+        str(file.path), [], [], [], None, None
     )
     run = loaded.helper
     if loaded.definition is not None:

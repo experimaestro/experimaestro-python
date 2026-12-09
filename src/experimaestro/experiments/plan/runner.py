@@ -1,4 +1,4 @@
-"""Running definitions from the command line (``experimaestro run``)"""
+"""Running and inspecting definitions from the command line (``run``, ``plan``)"""
 
 import dataclasses
 import importlib
@@ -49,13 +49,36 @@ class PlanTarget:
     file: Path | None = None
 
 
-@attr.define(kw_only=True)
-class PlanOptions:
-    list_patches: bool = False
-    patches: list[str] = attr.Factory(list)
-    show: bool = False
-    extra_conf: list[str] = attr.Factory(list)
-    argv: list[str] = attr.Factory(list)
+@attr.define
+class ResolvedTarget:
+    """The resolved plan of a definition given on the command line"""
+
+    definition: ExperimentDefinition
+    plan: Plan
+    #: The plan's expression (None for a YAML file)
+    expression: str | None
+
+
+class SeveralDefinitions(click.UsageError):
+    """A module with several definitions, none of them named"""
+
+    def __init__(self, where: str, definitions: dict[str, ExperimentDefinition]):
+        self.definitions = definitions
+        super().__init__(
+            f"{where} defines several experiments ({', '.join(definitions)}):"
+            f" give one as {where}:NAME (see `experimaestro plan list {where}`)"
+        )
+
+
+def format_definitions(definitions: dict[str, ExperimentDefinition]) -> str:
+    """One line per definition: its name, id and title"""
+    width = max(len(name) for name in definitions)
+    lines = []
+    for name, definition in definitions.items():
+        title = definition.effective_title
+        title = f"  {title}" if title else ""
+        lines.append(f"{name:<{width}}  {definition.id}{title}")
+    return "\n".join(lines)
 
 
 def _names(names: str) -> list[str] | None:
@@ -189,15 +212,9 @@ def load_definitions(target: PlanTarget):
 
     names = target.names
     if names is None:
-        if len(definitions) == 1:
-            names = list(definitions)
-        else:
-            width = max(len(name) for name in definitions)
-            for name, definition in definitions.items():
-                title = definition.effective_title
-                title = f"  {title}" if title else ""
-                print(f"{name:<{width}}  {definition.id}{title}")  # noqa: T201
-            sys.exit(0)
+        if len(definitions) > 1:
+            raise SeveralDefinitions(where, definitions)
+        names = list(definitions)
 
     if len(names) > 1:
         raise click.UsageError(
@@ -451,8 +468,14 @@ def _import_experiment(definition: ExperimentDefinition) -> ExperimentDefinition
     return dataclasses.replace(definition, experiment=value)
 
 
-def prepare_definition(loaded, options: PlanOptions):
-    """Resolves the plan of a definition, and gives the helper running it"""
+def resolve_plan(
+    loaded: LoadedExperiment, extra_conf: list[str], patches: list[str]
+) -> ResolvedTarget:
+    """Resolves the plan of a definition, keeping only the given patches
+
+    ``extra_conf`` (the ``-c`` values) is a last patch, except for a YAML file
+    (where it was merged in the configuration).
+    """
     definition: ExperimentDefinition = loaded.definition
     for path in loaded.python_path:
         if str(path) not in sys.path:
@@ -461,7 +484,7 @@ def prepare_definition(loaded, options: PlanOptions):
     cls = definition._spec_class()
 
     try:
-        extra = command_line_patch(cls, options.extra_conf)
+        extra = None if loaded.from_yaml else command_line_patch(cls, extra_conf)
         resolved = definition.resolve()
         if extra is not None:
             _check_not_varied(resolved, extra)
@@ -475,37 +498,40 @@ def prepare_definition(loaded, options: PlanOptions):
         None if loaded.from_yaml else plan_expression(definition, loaded.module, extra)
     )
 
-    if options.patches:
+    if patches:
         by_id = {p.id: p for p in resolved.patches}
-        unknown = [i for i in options.patches if i not in by_id]
+        unknown = [i for i in patches if i not in by_id]
         if unknown:
             raise click.UsageError(
                 f"unknown patch {', '.join(unknown)}; the patches are:\n"
                 + format_patches(resolved, expression)
             )
-        resolved = Plan(cls, [by_id[i] for i in options.patches])
+        resolved = Plan(cls, [by_id[i] for i in patches])
+    return ResolvedTarget(definition, resolved, expression)
 
-    if options.list_patches:
-        print(format_patches(resolved, expression))  # noqa: T201
-        sys.exit(0)
-    if options.show:
-        if len(resolved) == 1 and loaded.reference is not None:
-            print(  # noqa: T201
-                format_yaml_file(loaded.reference, resolved.patches[0], expression)
-            )
-        else:
-            print(format_show(resolved, expression))  # noqa: T201
-        sys.exit(0)
 
-    record = plan_record(definition, resolved, options.argv, expression)
-    first = resolved.patches[0].spec
+def show_plan(loaded: LoadedExperiment, resolved: ResolvedTarget) -> str:
+    """What ``plan show`` prints for a definition"""
+    plan, expression = resolved.plan, resolved.expression
+    if len(plan) == 1 and loaded.reference is not None:
+        return format_yaml_file(loaded.reference, plan.patches[0], expression)
+    return format_show(plan, expression)
+
+
+def prepare_definition(
+    loaded: LoadedExperiment, resolved: ResolvedTarget, argv: list[str]
+) -> LoadedExperiment:
+    """Gives the run function of a resolved definition, and what it receives"""
+    definition, plan = resolved.definition, resolved.plan
+    record = plan_record(definition, plan, argv, resolved.expression)
+    first = plan.patches[0].spec
     experiment = definition.experiment
     assert not isinstance(experiment, str)
     if definition.takes_plan:
-        argument: Any = resolved
-    elif len(resolved) > 1:
+        argument: Any = plan
+    elif len(plan) > 1:
         raise click.ClickException(
-            f"{definition.id}: the plan has {len(resolved)} patches, and"
+            f"{definition.id}: the plan has {len(plan)} patches, and"
             " run(helper, spec) takes one specification: use"
             " run(helper, plan: Plan[Spec]) (or --patch ID)"
         )

@@ -197,9 +197,9 @@ def test_run_converted(project):
     """The converted experiments are run as documented"""
     convert(project, "xps", "--perform")
 
-    def run(*args):
+    def xpm(*args):
         process = subprocess.run(
-            [sys.executable, "-m", "experimaestro", "run", *args],
+            [sys.executable, "-m", "experimaestro", *args],
             cwd=project,
             capture_output=True,
             text=True,
@@ -207,12 +207,14 @@ def test_run_converted(project):
         assert process.returncode == 0, process.stdout + process.stderr
         return process.stdout
 
-    patches = run("xps/grid.py", "--list-patches")
+    patches = xpm("plan", "list", "xps/grid.py")
     # 2 x 3 x 2 x 2, after the comment
     expression, *ids = patches.strip().splitlines()
     assert len([i for i in ids if not i.startswith("#")]) >= 24
-    run("xps/child.py", "--run-mode", "dry_run", "--workdir", str(project / "ws"))
-    shown = run("xps/X_Y/_1_train.py", "--show")
+    xpm(
+        "run", "xps/child.py", "--run-mode", "dry_run", "--workdir", str(project / "ws")
+    )
+    shown = xpm("plan", "show", "xps/X_Y/_1_train.py")
     assert "id: train" in shown and "seed: 12" in shown
 
 

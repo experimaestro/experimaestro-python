@@ -15,6 +15,7 @@ from experimaestro.settings import get_settings
 from . import RunConfig, pass_workdir, root_config
 from .remote import RemoteCommand
 from .dag import dag
+from .plan import plan
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ def experiments(cfg: RunConfig, workdir: Path | None, workspace: str | None):
 
 
 experiments.add_command(dag, "dag")
+experiments.add_command(plan, "plan")
 
 
 @experiments.command("list")

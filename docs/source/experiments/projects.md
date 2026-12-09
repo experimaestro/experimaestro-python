@@ -130,8 +130,8 @@ types), imports the module, and calls its `run(helper, spec)` function. See the
 [CLI experiment runner](cli-runner.md) for the full list of
 YAML options (`id`, `file`/`module`, `pythonpath`, `imports`, `pre_experiment`,
 `dirty_git`, …) and the [CLI documentation](../cli.md#running-experiments) for
-the command-line flags (`--run-mode`, `-c`, `--pre-yaml`/`--post-yaml`,
-`--show`, …).
+the command-line flags (`--run-mode`, `-c`, `--pre-yaml`/`--post-yaml`, …);
+`experimaestro plan show` prints the merged configuration without running it.
 
 ## Anatomy of a fuller project
 

@@ -230,9 +230,10 @@ experimaestro --workdir /path/to/workspace workspace orphans
 - `--run-mode DRY_RUN` (and `GENERATE_ONLY`, `PREPARE`) walks the experimental
   plan without executing anything — the fastest way to check what a change
   would submit
-- `--list-patches` prints the runs of a plan and their ids; `--show` prints
-  the fields shared by all of them and what each one changes (or the merged
-  YAML configuration), which usually explains an unexpected parameter
+- `experimaestro plan list` prints the runs of a plan and their ids;
+  `experimaestro plan show` prints the fields shared by all of them and what
+  each one changes (or the merged YAML configuration), which usually explains
+  an unexpected parameter
 - keep `dirty_git: error` on experiments meant to be reproducible, so that a
   result can always be traced back to a commit (and
   [pin the libraries](experiments/projects.md#developing-a-project-and-its-libraries-together) you develop

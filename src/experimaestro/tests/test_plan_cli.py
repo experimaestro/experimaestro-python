@@ -1,4 +1,4 @@
-"""Tests of `experimaestro run` with plan modules and YAML files"""
+"""Tests of `experimaestro run` and `experimaestro plan` with plan modules and YAML files"""
 
 import json
 import sys
@@ -26,6 +26,20 @@ def run(tmp_path, monkeypatch):
         return result
 
     yield invoke
+    _unload_fixtures()
+
+
+@pytest.fixture
+def plan(run):
+    """Invokes `experimaestro plan COMMAND ARGS` (``run``: unloads the fixtures)"""
+
+    def invoke(command, *args):
+        return CliRunner().invoke(cli, ["plan", command, *args])
+
+    return invoke
+
+
+def _unload_fixtures():
     for name in list(sys.modules):
         if name in (
             "plans_fixture",
@@ -36,8 +50,14 @@ def run(tmp_path, monkeypatch):
             sys.modules.pop(name, None)
 
 
-def test_list_definitions(run):
+def test_list_definitions(run, plan):
+    # run needs a name
     result = run("plans_fixture")
+    assert result.exit_code == 2
+    assert "plans_fixture defines several experiments (training, ablation" in (
+        result.output
+    )
+    result = plan("list", "plans_fixture")
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert "training    plans_fixture.training  A training" in lines
@@ -46,8 +66,8 @@ def test_list_definitions(run):
     assert "retitled    retitled  Another title" in lines
 
 
-def test_list_patches(run):
-    result = run("plans_fixture:training", "--list-patches")
+def test_list_patches(plan):
+    result = plan("list", "plans_fixture:training")
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
         "# base >> grid(model.layers, [2, 4]) * grid(lr, [0.001, 0.0001])",
@@ -56,7 +76,7 @@ def test_list_patches(run):
         "layers=4,lr=0.001",
         "layers=4,lr=0.0001",
     ]
-    result = run("plans_fixture:ablation", "--list-patches")
+    result = plan("list", "plans_fixture:ablation")
     assert result.output.splitlines() == [
         '# base >> named("reference", {}) + {decay: 0.1} + {model.dim: 64}',
         "reference",
@@ -102,14 +122,14 @@ def test_command_line_patch(run):
     assert "no field 'nothing'" in result.output
 
 
-def test_show(run):
-    result = run("plans_fixture:training", "--show")
+def test_show(plan):
+    result = plan("show", "plans_fixture:training")
     assert result.exit_code == 0, result.output
     assert "seed: 12" in result.output
     assert "layers=4,lr=0.001:\n  model.layers: 4\n  lr: 0.001" in result.output
 
 
-def test_expression_with_variable_names(run, tmp_path):
+def test_expression_with_variable_names(plan, tmp_path):
     # The variables of the module (and of the modules it imports) name the
     # plans they hold
     module = tmp_path / "named_plans_fixture.py"
@@ -131,10 +151,10 @@ def test_expression_with_variable_names(run, tmp_path):
     )
     sys.path.insert(0, str(tmp_path))
     try:
-        result = run("named_plans_fixture:xp", "--list-patches")
+        result = plan("list", "named_plans_fixture:xp")
         assert result.exit_code == 0, result.output
         assert result.output.splitlines()[0] == "# base >> layers + checks"
-        result = run("named_plans_fixture:more", "--show")
+        result = plan("show", "named_plans_fixture:more")
         assert result.exit_code == 0, result.output
         lines = result.output.splitlines()
         assert lines[:2] == [
@@ -142,7 +162,7 @@ def test_expression_with_variable_names(run, tmp_path):
             "# Shared by all the patches",
         ]
         # -c: a last patch
-        result = run("named_plans_fixture:xp", "-c", "lr=0.5", "--list-patches")
+        result = plan("list", "named_plans_fixture:xp", "-c", "lr=0.5")
         assert result.output.splitlines()[0] == (
             "# base >> layers + checks >> {lr: 0.5}"
         )
@@ -180,7 +200,7 @@ def _fake_library(monkeypatch, folder: Path):
     spec.loader.exec_module(module)
 
 
-def test_expression_names_from_the_project_only(run, tmp_path, monkeypatch):
+def test_expression_names_from_the_project_only(plan, tmp_path, monkeypatch):
     # The plans held by the modules of another project are not named
     _fake_library(monkeypatch, tmp_path / "library")
 
@@ -196,10 +216,10 @@ def test_expression_names_from_the_project_only(run, tmp_path, monkeypatch):
             "fake_library.seeds", "local.seeds"
         )
     )
-    result = run(str(package / "xps" / "seeds.py"), "--list-patches")
+    result = plan("list", str(package / "xps" / "seeds.py"))
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[0] == "# grid(seed, [1, 2]) + {decay: 1}"
-    result = run(str(package / "xps" / "local_seeds.py"), "--list-patches")
+    result = plan("list", str(package / "xps" / "local_seeds.py"))
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[0] == "# local.seeds + {decay: 1}"
 
@@ -208,7 +228,7 @@ def test_expression_names_from_the_project_only(run, tmp_path, monkeypatch):
     folder.mkdir()
     (folder / "toplevel_seeds.py").write_text(EXPERIMENT)
     try:
-        result = run(str(folder / "toplevel_seeds.py"), "--list-patches")
+        result = plan("list", str(folder / "toplevel_seeds.py"))
         assert result.exit_code == 0, result.output
         assert result.output.splitlines()[0] == "# grid(seed, [1, 2]) + {decay: 1}"
     finally:
@@ -271,7 +291,7 @@ def test_plan_is_recorded(run, tmp_path):
     assert data["patches"][2]["tags"] == {"dim": 64}
 
 
-def test_yaml_plan_function(run, tmp_path):
+def test_yaml_plan_function(run, plan, tmp_path):
     # module: with run(helper, plan: Plan[Spec]): a plan of one patch
     config = tmp_path / "plan.yaml"
     config.write_text(
@@ -281,7 +301,7 @@ def test_yaml_plan_function(run, tmp_path):
     assert result.exit_code == 0, result.output
     assert "TITLE A plan function run from a YAML file PATCHES 1" in result.output
     assert "RUN default layers=4 lr=0.01 decay=0.0" in result.output
-    result = run(str(config), "--list-patches")
+    result = plan("list", str(config))
     assert result.output.splitlines()[-1:] == ["default"]
 
     # A grid search is refused
@@ -294,9 +314,9 @@ def test_yaml_plan_function(run, tmp_path):
     assert "run(helper, plan: Plan[Spec])" in result.output
 
 
-def test_list_patches_of_a_yaml_file(run, tmp_path):
+def test_list_patches_of_a_yaml_file(run, plan, tmp_path):
     (tmp_path / "plain.yaml").write_text("id: plain\nmodule: plans_fixture\n")
-    result = run(str(tmp_path / "plain.yaml"), "--list-patches")
+    result = plan("list", str(tmp_path / "plain.yaml"))
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[-1:] == ["default"]
     result = run(str(tmp_path / "plain.yaml"), "--patch", "default")
@@ -318,8 +338,8 @@ def test_yaml_grid_search(run, tmp_path):
     assert result.output.count("GRID ") == 2
 
 
-def test_export_a_patch_as_a_yaml_file(run, tmp_path):
-    result = run("plans_fixture:training", "--patch", "layers=4,lr=0.001", "--show")
+def test_export_a_patch_as_a_yaml_file(run, plan, tmp_path):
+    result = plan("show", "plans_fixture:training", "--patch", "layers=4,lr=0.001")
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert lines[:4] == [
@@ -413,9 +433,9 @@ def test_yaml_plan_function_title_from_the_docstring(run, tmp_path):
 # --- Targets: Python files and modules of one definition
 
 
-def test_python_file_target(run, monkeypatch):
+def test_python_file_target(run, plan, monkeypatch):
     monkeypatch.chdir(FIXTURES)
-    result = run("proj/xps/rates.py", "--list-patches")
+    result = plan("list", "proj/xps/rates.py")
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
         "# grid(lr, [0.1, 0.01])",
@@ -427,7 +447,7 @@ def test_python_file_target(run, monkeypatch):
     assert "RUN lr=0.01 lr=0.01 seed=0" in result.output
 
     # The module imports another definition: only its own one counts
-    result = run("proj/xps/rates_seeds.py", "--list-patches")
+    result = plan("list", "proj/xps/rates_seeds.py")
     assert result.exit_code == 0, result.output
     assert len(result.output.splitlines()) == 7
     assert result.output.splitlines()[:2] == [
@@ -470,7 +490,7 @@ def test_single_definition_default_id(run, monkeypatch, tmp_path):
     assert (tmp_path / "workdir" / "experiments" / "rates").is_dir()
 
 
-def test_python_file_in_a_package(run, tmp_path):
+def test_python_file_in_a_package(plan, tmp_path):
     from experimaestro.experiments.plan.runner import file_module_name
 
     package = tmp_path / "pkgroot" / "pkgxp"
@@ -489,7 +509,7 @@ def test_python_file_in_a_package(run, tmp_path):
         "pkgxp.xps.lr",
         tmp_path / "pkgroot",
     )
-    result = run(str(package / "xps" / "lr.py"), "--list-patches")
+    result = plan("list", str(package / "xps" / "lr.py"))
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[1:] == ["lr=0.5", "lr=0.25"]
 

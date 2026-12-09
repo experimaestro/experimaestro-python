@@ -130,7 +130,7 @@ xp = ExperimentDefinition(
 ```
 
 ```console
-$ experimaestro run myproject/xps/penalties.py --list-patches
+$ experimaestro plan list myproject/xps/penalties.py
 # base >> penalty_grid + checks
 penalty=0.02
 penalty=0.05
@@ -139,14 +139,15 @@ normalized    normalized=True
 low-lr        lr=0.0005
 $ experimaestro run myproject/xps/penalties.py --patch penalty=0.05
 $ experimaestro run myproject/xps/penalties.py -c seed=3   # a last patch
-$ experimaestro run myproject/xps/penalties.py --show      # shared fields, then each patch
-$ experimaestro run myproject/xps/penalties.py --patch low-lr --show > low-lr.yaml
+$ experimaestro plan show myproject/xps/penalties.py      # shared fields, then each patch
+$ experimaestro plan show myproject/xps/penalties.py --patch low-lr > low-lr.yaml
 ```
 
-`--list-patches` and `--show` start with the plan's
-[expression](#plan-expressions), as a comment. The other options of
-`experimaestro run` (workspace, `--run-mode`, `--web`, `--console`, ...) are
-the same as with a YAML file.
+`experimaestro plan` prints what `run` would run, without running it: `plan
+list` and `plan show` take the same arguments as `run` (`-c`, `--patch`, ...)
+and start with the plan's [expression](#plan-expressions), as a comment. The
+other options of `experimaestro run` (workspace, `--run-mode`, `--web`,
+`--console`, ...) are the same as with a YAML file.
 
 ## Specifications from configurations
 
@@ -217,7 +218,7 @@ xp = ExperimentDefinition(
 ```
 
 ```console
-$ experimaestro run classifier/xps/sizes.py --list-patches
+$ experimaestro plan list classifier/xps/sizes.py
 # grid(model.hidden_dim, [64, 256]) + named("big", {model.hidden_dim: 1024, encoder.size: 512})
 hidden_dim=64
 hidden_dim=256
@@ -405,7 +406,7 @@ a keyword gives the tag's name (`.tag(kl=v.kl)`).
 
 A plan expression remembers how it was written: `str(plan)` gives it, with
 parentheses only where Python precedence needs them (`(a + b) * c`,
-`a >> (b >> c)`). `--list-patches`, `--show` and `plan.json` show the
+`a >> (b >> c)`). `plan list`, `plan show` and `plan.json` show the
 expression of the plan run, where the plans held in the variables of the
 experiment's module are written with their names, so that
 `base >> penalty_grid + checks` is shown as written instead of expanded:
@@ -511,7 +512,7 @@ needs the second form (or `--patch ID`).
 | Argument | Runs |
 | --- | --- |
 | `path/to/xp.py` | the only definition of a Python file (`path/to/xp.py:NAME` picks one of several) |
-| `module` | the only definition of a module; with several, lists them |
+| `module` | the only definition of a module (with several, `experimaestro plan list module` lists them) |
 | `module:NAME` | the definition bound to `NAME` |
 
 A Python file is imported as a module: in a package (folders with
@@ -569,7 +570,7 @@ patch (5 × 3 = 15 runs). The id is the file's, `penalties_seeds`: another
 experiment.
 
 ```console
-$ experimaestro run myproject/xps/penalties_seeds.py --list-patches
+$ experimaestro plan list myproject/xps/penalties_seeds.py
 # penalties.xp.plan >> grid(seed, [12, 13, 14])
 penalty=0.02,seed=12
 penalty=0.02,seed=13
@@ -645,7 +646,7 @@ $ experimaestro run best.yaml
 ```
 
 The plan is a single patch (id `default`, the only one listed by
-`--list-patches`): `run(helper, plan: Plan[S])` iterates over it as over any
+`plan list`): `run(helper, plan: Plan[S])` iterates over it as over any
 plan; the same holds for a YAML file naming the run function with `module:`
 or `file:` (see [The CLI experiment runner](cli-runner.md)). Lists and
 ranges of the grid search below are refused: the runs to compare belong in a
@@ -653,13 +654,13 @@ plan.
 
 ### Exporting a patch of a plan
 
-With a single patch (`--patch ID`, or a plan of one patch), `--show` prints
+With a single patch (`--patch ID`, or a plan of one patch), `plan show` prints
 a YAML file running that patch alone: the plan's expression, the
 experiment, the patch it comes from, and the whole specification (the metadata fields, `title` and so on,
 only when they are set):
 
 ```console
-$ experimaestro run myproject/xps/penalties.py --patch penalty=0.05 --show > best.yaml
+$ experimaestro plan show myproject/xps/penalties.py --patch penalty=0.05 > best.yaml
 $ cat best.yaml
 # base >> penalty_grid + checks
 # Patch penalty=0.05 of myproject.xps.penalties:xp

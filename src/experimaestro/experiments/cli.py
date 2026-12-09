@@ -248,17 +248,13 @@ def write_plan_record(xp: "Experiment", record: dict | None):
         (Path(xp.workdir) / "plan.json").write_text(json.dumps(record, indent=2))
 
 
-def load_yaml_experiment(  # noqa: C901
+def merge_yaml(
     yaml_file: str,
     pre_yaml: list[str],
     post_yaml: list[str],
     extra_conf: list[str],
-    module_name: str | None,
-    xp_file: Path | None,
-    show: bool,
-) -> "LoadedExperiment":
-    """Loads an experiment from its YAML file(s)"""
-    # --- Loads the YAML
+) -> tuple[dict, "SpecificationLoader"]:
+    """Loads and merges the YAML file(s) of an experiment, with ``-c`` values"""
     conf_loader = SpecificationLoader()
     for y in pre_yaml:
         conf_loader.load(Path(y))
@@ -266,13 +262,25 @@ def load_yaml_experiment(  # noqa: C901
     for y in post_yaml:
         conf_loader.load(Path(y))
 
-    # --- Merge the YAMLs
     configuration = {}
     for yaml_dict in conf_loader.yamls:
         deep_merge(configuration, yaml_dict)
 
     if extra_conf:
         deep_merge(configuration, from_dotlist(extra_conf))
+    return configuration, conf_loader
+
+
+def load_yaml_experiment(  # noqa: C901
+    yaml_file: str,
+    pre_yaml: list[str],
+    post_yaml: list[str],
+    extra_conf: list[str],
+    module_name: str | None,
+    xp_file: Path | None,
+) -> "LoadedExperiment":
+    """Loads an experiment from its YAML file(s)"""
+    configuration, conf_loader = merge_yaml(yaml_file, pre_yaml, post_yaml, extra_conf)
 
     # --- A single configuration of an experiment (experiment: module:name)
     python_path = list(conf_loader.python_path)
@@ -282,9 +290,6 @@ def load_yaml_experiment(  # noqa: C901
             raise click.UsageError(
                 "experiment: cannot be used with module: or --module-name/--file"
             )
-        if show:
-            print(json.dumps(configuration))  # noqa: T201
-            sys.exit(0)
         del configuration["experiment"]
         configuration.pop("file", None)
         for path in python_path:
@@ -371,9 +376,6 @@ def load_yaml_experiment(  # noqa: C901
         # run(helper, plan: Plan[Spec]): a plan of one patch
         from experimaestro.experiments.plan.runner import yaml_run_function
 
-        if show:
-            print(json.dumps(configuration))  # noqa: T201
-            sys.exit(0)
         return LoadedExperiment(
             definition=yaml_run_function(helper, configuration),
             python_path=python_path,
@@ -401,10 +403,6 @@ def load_yaml_experiment(  # noqa: C901
             f"in module {module_name}"
         )
 
-    if show:
-        print(json.dumps(configuration))  # noqa: T201
-        sys.exit(0)
-
     # Move to an object container
     try:
         xp_spec: ExperimentSpecification = validate_attrs(schema, configuration)
@@ -427,12 +425,99 @@ def load_yaml_experiment(  # noqa: C901
     )
 
 
+TARGET_METAVAR = "YAML_FILE|FILE.py[:NAME]|MODULE[:NAME]"
+
+
+def target_options(command: click.Command) -> click.Command:
+    """The experiment and its values (``run``, ``plan list`` and ``plan show``)
+
+    Applied to a command (the options are appended to its parameters), so that
+    the target is its first argument.
+    """
+    decorators = [
+        click.argument("yaml_file", metavar=TARGET_METAVAR, type=str),
+        click.option(
+            "--file",
+            "xp_file",
+            type=Path,
+            help="The file containing the main experimental code",
+        ),
+        click.option(
+            "--module-name",
+            "module_name",
+            help="Module containing the experimental code",
+        ),
+        click.option(
+            "--conf",
+            "-c",
+            "extra_conf",
+            type=str,
+            multiple=True,
+            help="Sets a field (path=value); with a plan, a last patch",
+        ),
+        click.option(
+            "--patch",
+            "patch_ids",
+            type=str,
+            multiple=True,
+            help="Only this patch of the plan (an id given by `plan list`)",
+        ),
+        click.option(
+            "--pre-yaml",
+            type=str,
+            multiple=True,
+            help="Add a YAML file before the main one",
+        ),
+        click.option(
+            "--post-yaml",
+            type=str,
+            multiple=True,
+            help="Add a YAML file after the main one",
+        ),
+    ]
+    for decorator in decorators:
+        command = decorator(command)
+    return command
+
+
+def load_target(
+    yaml_file: str,
+    xp_file: Path | None,
+    module_name: str | None,
+    extra_conf: list[str],
+    patch_ids: list[str],
+    pre_yaml: list[str],
+    post_yaml: list[str],
+) -> LoadedExperiment:
+    """Loads the experiment given on the command line (see target_options)
+
+    Gives a definition (``loaded.definition``, a plan to resolve) or, for a YAML
+    file of a run function taking one specification, the experiment itself.
+    """
+    from experimaestro.experiments.plan.runner import load_definitions, plan_target
+
+    if (target := plan_target(yaml_file)) is not None:
+        if pre_yaml or post_yaml or module_name or xp_file:
+            raise click.UsageError(
+                "--pre-yaml, --post-yaml, --module-name and --file are only"
+                " valid with a YAML file"
+            )
+        return load_definitions(target)
+
+    loaded = load_yaml_experiment(
+        yaml_file, pre_yaml, post_yaml, extra_conf, module_name, xp_file
+    )
+    # A single configuration: one patch, "default"
+    if loaded.definition is None and (
+        unknown := [i for i in patch_ids if i != "default"]
+    ):
+        raise click.UsageError(
+            f"unknown patch {', '.join(unknown)}; the patches are:\ndefault"
+        )
+    return loaded
+
+
 @click.option("--debug", is_flag=True, help="Print debug information")
-@click.option(
-    "--show",
-    is_flag=True,
-    help="Print the merged experiment specification and exit (with a plan: the shared fields and the patches; with one patch, a YAML file running it)",
-)
 @click.option(
     "--watcher",
     type=click.Choice(["auto", "polling", "inotify", "fsevents", "kqueue", "windows"]),
@@ -490,15 +575,6 @@ def load_yaml_experiment(  # noqa: C901
     help="Hide progress events in events viewer (reduces noise)",
 )
 @click.option(
-    "--file",
-    "xp_file",
-    type=Path,
-    help="The file containing the main experimental code",
-)
-@click.option(
-    "--module-name", "module_name", help="Module containing the experimental code"
-)
-@click.option(
     "--workspace",
     type=str,
     default=None,
@@ -510,34 +586,8 @@ def load_yaml_experiment(  # noqa: C901
     default=None,
     help="Working environment",
 )
-@click.option(
-    "--conf",
-    "-c",
-    "extra_conf",
-    type=str,
-    multiple=True,
-    help="Sets a field (path=value); with a plan, a last patch",
-)
-@click.option(
-    "--list-patches",
-    is_flag=True,
-    help="Prints the patches of the plan and their ids, without running",
-)
-@click.option(
-    "--patch",
-    "patch_ids",
-    type=str,
-    multiple=True,
-    help="Runs only this patch of the plan (an id given by --list-patches)",
-)
-@click.option(
-    "--pre-yaml", type=str, multiple=True, help="Add YAML file after the main one"
-)
-@click.option(
-    "--post-yaml", type=str, multiple=True, help="Add YAML file before the main one"
-)
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
-@click.argument("yaml_file", metavar="YAML_FILE|FILE.py[:NAME]|MODULE[:NAME]", type=str)
+@target_options
 @click.command(cls=RichCommand)
 def experiments_cli(  # noqa: C901
     yaml_file: str,
@@ -557,8 +607,6 @@ def experiments_cli(  # noqa: C901
     post_yaml: list[str],
     module_name: str | None,
     args: list[str],
-    show: bool,
-    list_patches: bool,
     patch_ids: list[str],
     watcher: str,
     polling_interval: float,
@@ -583,44 +631,17 @@ def experiments_cli(  # noqa: C901
         LauncherRegistry.set_config_dir(xpm_config_dir)
 
     # --- Loads the experiment: a plan module (module:name) or a YAML file
-    from experimaestro.experiments.plan.runner import PlanOptions, plan_target
-
-    plan_options = PlanOptions(
-        list_patches=list_patches,
-        patches=list(patch_ids),
-        show=show,
-        extra_conf=list(extra_conf),
-        argv=list(sys.argv),
+    loaded = load_target(
+        yaml_file, xp_file, module_name, extra_conf, patch_ids, pre_yaml, post_yaml
     )
-    if (target := plan_target(yaml_file)) is not None:
-        if pre_yaml or post_yaml or module_name or xp_file:
-            raise click.UsageError(
-                "--pre-yaml, --post-yaml, --module-name and --file are only"
-                " valid with a YAML file"
-            )
-        from experimaestro.experiments.plan.runner import load_definitions
-
-        loaded = load_definitions(target)
-    else:
-        loaded = load_yaml_experiment(
-            yaml_file, pre_yaml, post_yaml, extra_conf, module_name, xp_file, show
-        )
-        if loaded.definition is None and (list_patches or patch_ids):
-            # A single configuration: one patch
-            if unknown := [i for i in patch_ids if i != "default"]:
-                raise click.UsageError(
-                    f"unknown patch {', '.join(unknown)}; the patches are:\ndefault"
-                )
-            if list_patches:
-                print("default")  # noqa: T201
-                sys.exit(0)
     if loaded.definition is not None:
-        from experimaestro.experiments.plan.runner import prepare_definition
+        from experimaestro.experiments.plan.runner import (
+            prepare_definition,
+            resolve_plan,
+        )
 
-        # YAML file: -c was merged in the configuration
-        if loaded.from_yaml:
-            plan_options.extra_conf = []
-        loaded = prepare_definition(loaded, plan_options)
+        resolved = resolve_plan(loaded, extra_conf, patch_ids)
+        loaded = prepare_definition(loaded, resolved, list(sys.argv))
     helper, xp_spec, xp_meta = loaded.helper, loaded.spec, loaded.metadata
     python_path, mod, xp_file = loaded.python_path, loaded.module, loaded.xp_file
 

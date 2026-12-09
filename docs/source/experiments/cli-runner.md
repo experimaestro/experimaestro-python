@@ -17,7 +17,7 @@ To run the experiment on several configurations (a grid of learning rates,
 ablations, several seeds), write a [plan](plans.md) in a Python file
 (`experimaestro run myproject/xps/penalties.py`). A YAML file can also name such a definition
 with `experiment: myproject.xps.penalties:xp` and give one configuration of
-it, e.g. the best one of the plan exported with `--patch ID --show`: see
+it, e.g. the best one of the plan exported with `plan show --patch ID`: see
 [Single configurations in YAML files](plans.md#single-configurations-in-yaml-files).
 Existing YAML files can be [converted to Python](plans.md#moving-from-yaml-files).
 
@@ -140,11 +140,12 @@ experimaestro run -c learning_rate=1e-5 -c model.hidden_size=512 \
     -c data.transforms.0.name=resize experiment.yaml
 ```
 
-Use `--show` to print the merged specification as JSON instead of running the
-experiment — the quickest way to debug an inheritance or override problem:
+Use `experimaestro plan show` to print the merged specification as JSON
+instead of running the experiment — the quickest way to debug an inheritance or
+override problem:
 
 ```bash
-experimaestro run --show -c learning_rate=1e-5 --pre-yaml base.yaml experiment.yaml
+experimaestro plan show -c learning_rate=1e-5 --pre-yaml base.yaml experiment.yaml
 ```
 
 ## Specifications from configurations

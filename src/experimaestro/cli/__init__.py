@@ -209,7 +209,10 @@ HELP_CONFIG = RichHelpConfiguration(
     text_paragraph_linebreaks="\n\n",
     command_groups={
         "cli": [
-            {"name": EXPERIMENTS, "commands": ["run", "experiments", "monitor"]},
+            {
+                "name": EXPERIMENTS,
+                "commands": ["run", "plan", "experiments", "monitor"],
+            },
             {"name": WORKSPACE, "commands": ["workspace", "jobs"]},
             {"name": PLUGINS, "commands": ["launchers", "connectors", "tokens"]},
             {"name": DEVELOPER, "commands": ["tools", "version"]},
@@ -348,12 +351,7 @@ def _run_project(project: RemoteProject, detach: bool, name: str | None, kwargs)
     args.extend(["run", *project.config.run_args])
     args.extend(forwarded_args(ctx.meta[RAW_ARGS]))
 
-    if (
-        kwargs["list_patches"]
-        or kwargs["show"]
-        or kwargs["console"]
-        or kwargs["run_mode"] != RunMode.NORMAL
-    ):
+    if kwargs["console"] or kwargs["run_mode"] != RunMode.NORMAL:
         ctx.exit(project.run_attached(args))
     name = name or output_name(kwargs["yaml_file"])
     ctx.exit(project.run(args, name, detach=detach))
@@ -444,3 +442,6 @@ cli.add_command(hidden_alias(experiments), "xp")
 cli.add_command(hidden_alias(workspace), "ws")
 cli.add_command(hidden_alias(jobs.commands["inspect"]), "inspect")
 cli.add_command(hidden_alias(experiments.commands["dag"]), "dag")
+
+# Shown next to run (not hidden)
+cli.add_command(experiments.commands["plan"], "plan")

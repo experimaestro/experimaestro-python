@@ -63,7 +63,7 @@ xp = ExperimentDefinition(
 ```
 
 ```console
-$ experimaestro run myproject/xps/sweep.py --list-patches
+$ experimaestro plan list myproject/xps/sweep.py
 # base >> sweep + named("no-dropout", {dropout: 0.0})
 lr=0.001,dropout=0.1
 lr=0.001,dropout=0.3
@@ -72,7 +72,7 @@ lr=0.0001,dropout=0.3
 no-dropout             dropout=0.0
 $ experimaestro run myproject/xps/sweep.py                       # the 5 runs
 $ experimaestro run myproject/xps/sweep.py --patch no-dropout    # one of them
-$ experimaestro run myproject/xps/sweep.py --show                # shared values, then each run
+$ experimaestro plan show myproject/xps/sweep.py                # shared values, then each run
 ```
 
 ## Key points
@@ -102,7 +102,7 @@ $ experimaestro run myproject/xps/sweep.py --show                # shared values
   dropout value, so what is built there (say, a model) is shared by the runs
   below it; reading a value that varies below the current scope (here `lr`)
   raises an error instead of being silently wrong.
-- **Single configurations as YAML**: `--patch ID --show > best.yaml` exports one
+- **Single configurations as YAML**: `plan show --patch ID > best.yaml` exports one
   run of the plan as a YAML file, that `experimaestro run best.yaml` runs again
   (with the same job identifiers).
 - **Specifications from configurations** (`ConfigSpec`, 2.10):
