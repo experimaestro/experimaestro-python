@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from experimaestro.core.objects import WatchedOutput
 from experimaestro.exceptions import HandledException
+from experimaestro.utils import run_events
 from experimaestro.utils.crashpoints import crashpoint
 
 from experimaestro.scheduler.signal_handler import SIGNAL_HANDLER
@@ -934,11 +935,13 @@ class experiment(BaseExperiment):
                     "Experiment is locked%s, waiting for lock to be released...",
                     holder_info,
                 )
+                run_events.waiting(hostname)
                 # Now wait for the lock
                 lock.acquire(blocking=True)
 
             self.xplock = lock
             logger.info("Experiment locked")
+            run_events.started()
 
             # Events left by a crashed run go to that run, before this run
             # creates its directory and its own event files (I8)

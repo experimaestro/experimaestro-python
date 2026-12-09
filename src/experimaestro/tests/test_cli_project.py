@@ -19,6 +19,7 @@ import yaml
 
 from experimaestro.cli.project import (
     RemoteProject,
+    RunEventReader,
     forwarded_args,
     ignored_patterns,
     output_name,
@@ -384,6 +385,8 @@ def test_run_detach(setup):
     )
     assert result.returncode == 0, result.err
     assert "Started on" in result.err
+    assert "The experiment is running" in result.err
+    assert "@@xpm" not in result.err
     base = setup.folder / "run"
     setup.wait(lambda: "to stdout" in (base / "my run.out").read_text())
     assert not (base / "my run.exit").exists()
@@ -412,12 +415,80 @@ def test_run_interrupt(setup):
     # The end of the outputs: no process is left following
     _, err = process.communicate(timeout=30)
     assert process.returncode == 130
-    assert "still running" in err
+    assert "Not following the output anymore" in err
+    assert "The experiment is running" in err
+    assert "PID" in err and ".{out,err}" in err
+    assert "@@xpm" not in err
 
     assert not list((setup.folder / "run").glob("*.exit"))
     (setup.folder / "go").touch()
     setup.wait(lambda: list((setup.folder / "run").glob("*.exit")))
     assert setup.output("exit").read_text() == "0\n"
+
+
+def wait_locked(process):
+    """Reads the standard error of a run until it waits for the lock"""
+    lines = []
+    for line in process.stderr:
+        lines.append(line)
+        if "Experiment is locked" in line:
+            return
+    raise AssertionError("".join(lines))
+
+
+@pytest.mark.parametrize("detach", [False, True])
+def test_run_stop_locked(setup, detach):
+    """Ctrl+C stops a run waiting for the experiment lock"""
+    first = setup.xpm(
+        *("run", "--sync", "there", "--detach", "--output-name", "first"),
+        *("-c", "mode=wait", "xp.yaml"),
+    )
+    assert first.returncode == 0, first.err
+
+    process = setup.popen(
+        *("run", "--remote", "there", "--output-name", "second"),
+        *(["--detach"] if detach else []),
+        "xp.yaml",
+        start_new_session=True,
+    )
+    wait_locked(process)
+    os.killpg(process.pid, signal.SIGINT)
+    out, err = process.communicate(timeout=30)
+    assert process.returncode == 130, err
+    assert "before the experiment started" in err
+    assert "waiting for the lock" in err
+    assert "@@xpm" not in err
+
+    base = setup.folder / "run"
+    setup.wait((base / "second.exit").exists)
+    assert (base / "second.exit").read_text() != "0\n"
+    assert "to stdout" not in (base / "second.out").read_text()
+
+    # The first run goes on
+    assert not (base / "first.exit").exists()
+    (setup.folder / "go").touch()
+    setup.wait((base / "first.exit").exists)
+    assert (base / "first.exit").read_text() == "0\n"
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_run_event_reader(size):
+    """Event lines are separated from the output, whatever the chunks"""
+    data = (
+        b"progress 10%\rprogress 20%"
+        b'@@xpm {"event": "ready", "pid": 3}\n'
+        b"a line\n@@x not an event\n"
+        b'@@xpm {"event": "started"}\nend @@'
+    )
+    output, events = [], []
+    reader = RunEventReader(output.append, events.append)
+    for start in range(0, len(data), size):
+        reader.feed(data[start : start + size])
+    reader.close()
+    assert b"".join(output) == (
+        b"progress 10%\rprogress 20%a line\n@@x not an event\nend @@"
+    )
+    assert events == [{"event": "ready", "pid": 3}, {"event": "started"}]
 
 
 @pytest.mark.parametrize(

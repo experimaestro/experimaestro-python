@@ -16,10 +16,14 @@ __lazy_modules__ = [  # PEP 810 (Python 3.15+)
 ]
 
 import datetime
+import json
+import os
 import re
 import shlex
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import click
@@ -27,6 +31,7 @@ import yaml
 from pydantic import ValidationError
 from termcolor import cprint
 
+from experimaestro.utils import run_events
 from experimaestro.settings import SSHSettings, WorkspaceSettings, get_workspace
 
 from .project_config import RemoteConfiguration
@@ -91,7 +96,8 @@ def run_options(f):
     f = click.option(
         "--detach",
         is_flag=True,
-        help="With --remote or --sync: do not follow the output",
+        help="With --remote or --sync: follow the output only until the experiment "
+        "has started (Ctrl+C before stops the run)",
     )(f)
     return remote_options(dry_run_option(f))
 
@@ -391,10 +397,13 @@ class RemoteProject:
 
         The process does not depend on the SSH connection. Its output goes to
         ``<output>/<name>.out`` and ``.err``, its host and process ID to
-        ``.pid``, and its exit code to ``.exit``.
+        ``.pid``, and its exit code to ``.exit``. The output is followed until
+        the end, or until the experiment has started (``detach``); Ctrl+C stops
+        the run if the experiment has not started yet (it may be waiting for
+        the experiment lock), and otherwise only stops following.
 
         Args:
-            detach: Returns once started (instead of following the output)
+            detach: Returns once the experiment is started
         """
         self.sync()
         base = f"{self.config.output.rstrip('/')}/{name}"
@@ -404,38 +413,251 @@ class RemoteProject:
         if self.dry_run:
             self._explain_run(args, "in the background")
             click.echo(f"Output in {self.host}:{location}")
-            if not detach:
-                click.echo("Follow the output")
-            return 0
-        script = start_script(base, self._xpm(args), location)
-        if detach:
-            return subprocess.run(
-                self._ssh(script), stdin=subprocess.DEVNULL
-            ).returncode
-
-        # The remote script stops following when its standard input is closed
-        process = subprocess.Popen(
-            self._ssh(script + follow_script(base)), stdin=subprocess.PIPE
-        )
-        try:
-            code = process.wait()
-        except KeyboardInterrupt:
-            process.terminate()
-            process.wait()
-            code = None
-        finally:
-            assert process.stdin is not None
-            process.stdin.close()
-
-        if code is None or code == 255:
-            reason = "SSH error" if code else "Not following the output anymore"
-            cprint(
-                f"\n{reason}: if it was started, the experiment is still running "
-                f"(output: {self.host}:{location})",
-                "yellow",
-                file=sys.stderr,
+            click.echo(
+                "Follow the output until the experiment starts"
+                if detach
+                else "Follow the output"
             )
-        return 130 if code is None else code
+            return 0
+
+        # The remote script stops following when its standard input is closed;
+        # in its own process group, so that Ctrl+C is only received here
+        process = subprocess.Popen(
+            self._ssh(
+                start_script(base, self._xpm(args), location) + follow_script(base)
+            ),
+            stdin=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            process_group=0,
+        )
+        run = RunFollower(process)
+        try:
+            ended = run.wait(detach=detach)
+        except KeyboardInterrupt:
+            ended = self._interrupted(run)
+        if not ended:
+            run.leave()
+        return self._report(run, ended, detach, location)
+
+    def _interrupted(self, run: "RunFollower") -> bool:
+        """Ctrl+C: stops the run if its experiment has not started
+
+        Returns whether the run has ended
+        """
+        if run.started or run.ended:
+            return run.ended
+        host = run.host or self.host
+        if run.pid is None:
+            message = (
+                f"Stopping the run on {host} once it can be (Ctrl+C again to leave "
+                "it running: an older experimaestro cannot be stopped this way)"
+            )
+        else:
+            message = f"Stopping the run on {host} (the experiment has not started)"
+        cprint(message, "yellow", file=sys.stderr)
+        run.stop()
+        try:
+            return run.wait(detach=True)
+        except KeyboardInterrupt:
+            return run.ended
+
+    def _report(
+        self, run: "RunFollower", ended: bool, detach: bool, location: str
+    ) -> int:
+        """Says what has become of the run, and returns the exit code"""
+        host = run.host or self.host
+        process = f"{host}, PID {run.pid}" if run.pid else host
+        output = f"Output: {host}:{location}"
+
+        if run.stopped:
+            holder = f" held by {run.holder}" if run.holder else ""
+            waiting = f" (it was waiting for the lock{holder})" if run.waiting else ""
+            message = (
+                f"Stopped the run on {host} before the experiment started"
+                f"{waiting}: nothing was run"
+            )
+            cprint(message, "yellow", file=sys.stderr)
+            return 130
+        code = run.returncode
+        if ended:
+            if code == 255:
+                message = f"SSH error: the run may go on ({process}). {output}"
+                cprint(message, "yellow", file=sys.stderr)
+            return code if code is not None else 1
+
+        if run.started:
+            state = f"The experiment is running ({process})"
+        elif run.ready:
+            holder = f" held by {run.holder}" if run.holder else ""
+            state = (
+                f"The run is waiting for the experiment lock{holder} ({process}); "
+                f"to stop it: ssh {host} kill {run.pid}"
+                if run.waiting
+                else f"The experiment has not started yet ({process})"
+            )
+        else:
+            state = (
+                f"The run goes on ({process}); whether its experiment has started "
+                "is unknown (an older experimaestro does not report it)"
+            )
+        message = f"{state}. {output}"
+        if detach and run.started:
+            click.echo(message, err=True)
+            return 0
+        prefix = "" if detach else "Not following the output anymore. "
+        cprint(f"\n{prefix}{message}", "yellow", file=sys.stderr)
+        return 0 if detach else 130
+
+
+class RunEventReader:
+    """Separates the event lines of a run (see :mod:`experimaestro.utils.run_events`)
+    from its output"""
+
+    PREFIX = run_events.PREFIX.encode()
+
+    def __init__(self, write, on_event):
+        self._write = write
+        self._on_event = on_event
+        self._buffer = b""
+
+    def feed(self, data: bytes) -> None:
+        buffer = self._buffer + data
+        while (start := buffer.find(self.PREFIX)) >= 0:
+            self._write(buffer[:start])
+            end = buffer.find(b"\n", start)
+            if end < 0:
+                self._buffer = buffer[start:]
+                return
+            try:
+                event = json.loads(buffer[start + len(self.PREFIX) : end])
+            except ValueError:
+                event = None
+            if isinstance(event, dict):
+                self._on_event(event)
+            buffer = buffer[end + 1 :]
+
+        # Keeps what could be the start of an event line
+        keep = next(
+            (
+                n
+                for n in range(len(self.PREFIX) - 1, 0, -1)
+                if buffer.endswith(self.PREFIX[:n])
+            ),
+            0,
+        )
+        self._write(buffer[: len(buffer) - keep])
+        self._buffer = buffer[len(buffer) - keep :]
+
+    def close(self) -> None:
+        self._write(self._buffer)
+        self._buffer = b""
+
+
+class RunFollower:
+    """Follows a run started by :meth:`RemoteProject.run`: shows its standard
+    error without the event lines, and keeps its state from them"""
+
+    #: With ``detach``, returns after this delay (s) if the run does not say
+    #: whether its experiment has started (older experimaestro)
+    DETACH_TIMEOUT = 60.0
+
+    def __init__(self, process: subprocess.Popen):
+        self.process = process
+        self.host: str | None = None
+        self.pid: int | None = None
+        #: The run reports its state and can be stopped
+        self.ready = False
+        self.waiting = False
+        self.holder: str | None = None
+        self.started = False
+        self.stopped = False
+        self.ended = False
+        self.returncode: int | None = None
+        self._stop_requested = False
+        self._stop_sent = False
+        self._condition = threading.Condition()
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        def write(data: bytes):
+            if data:
+                sys.stderr.buffer.write(data)
+                sys.stderr.buffer.flush()
+
+        reader = RunEventReader(write, self._on_event)
+        assert self.process.stderr is not None
+        fd = self.process.stderr.fileno()
+        while data := os.read(fd, 65536):
+            reader.feed(data)
+        reader.close()
+        code = self.process.wait()
+        with self._condition:
+            self.returncode = code
+            self.ended = True
+            self._condition.notify_all()
+
+    def _on_event(self, event: dict) -> None:
+        with self._condition:
+            match event.get("event"):
+                case "runner":
+                    # From the start script: the process started by nohup
+                    self.host = self.host or event.get("host")
+                    self.pid = self.pid or event.get("pid")
+                case "ready":
+                    self.ready = True
+                    self.host, self.pid = event.get("host"), event.get("pid")
+                    if self._stop_requested:
+                        self._send_stop()
+                case "waiting":
+                    self.waiting = True
+                    self.holder = event.get("holder")
+                case "started":
+                    self.started = True
+                case "stopped":
+                    self.stopped = True
+            self._condition.notify_all()
+
+    def _send_stop(self) -> None:
+        if self._stop_sent or not isinstance(self.pid, int):
+            return
+        self._stop_sent = True
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.write(f"hup {self.pid}\n".encode())
+            self.process.stdin.flush()
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        """Asks the run to stop (only done if its experiment has not started)"""
+        with self._condition:
+            self._stop_requested = True
+            if self.ready:
+                self._send_stop()
+
+    def wait(self, *, detach: bool = False) -> bool:
+        """Waits until the run has ended (returns True) or, with ``detach``,
+        until its experiment has started (returns False)"""
+        deadline = time.monotonic() + self.DETACH_TIMEOUT
+        with self._condition:
+            while not self.ended:
+                if detach and (
+                    self.started or (not self.ready and time.monotonic() > deadline)
+                ):
+                    return False
+                self._condition.wait(1.0)
+        self._thread.join()
+        return True
+
+    def leave(self) -> None:
+        """Stops following (the remote script ends with its standard input)"""
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.close()
+        except OSError:
+            pass
+        self.wait()
 
 
 def explain(message: str, command: str) -> None:
@@ -452,7 +674,7 @@ def start_script(base: str, command: str, location: str) -> str:
         shlex.quote(f"{base}.{suffix}") for suffix in ("out", "err", "pid", "exit")
     )
     wrapper = f"""\
-PYTHONUNBUFFERED=1 {command} &
+PYTHONUNBUFFERED=1 {run_events.ENV}=1 {command} &
 echo "$(hostname) $!" > {pid}
 wait $!
 echo $? > {exit_code}.tmp
@@ -471,17 +693,30 @@ echo "Started on $(hostname)"{started} >&2
 
 def follow_script(base: str) -> str:
     """Shell script showing the output of the command, until it ends (or the
-    standard input is closed)"""
-    out, err, exit_code = (
-        shlex.quote(f"{base}.{suffix}") for suffix in ("out", "err", "exit")
+    standard input is closed)
+
+    It first tells which process runs the command (an event line, see
+    :mod:`experimaestro.utils.run_events`); ``hup PID`` lines on its standard
+    input send ``SIGHUP`` to that process (which stops if its experiment has
+    not started).
+    """
+    out, err, pid, exit_code = (
+        shlex.quote(f"{base}.{suffix}") for suffix in ("out", "err", "pid", "exit")
+    )
+    runner_event = shlex.quote(
+        run_events.PREFIX + '{"event": "runner", "host": "%s", "pid": %s}\\n'
     )
     return f"""\
+while [ ! -s {pid} ] && kill -0 $runner 2> /dev/null; do sleep 0.1; done
+[ -s {pid} ] && printf {runner_event} $(cat {pid}) >&2
 exec 3<&0
 tail -n +1 -f {out} &
 tails=$!
 tail -n +1 -f {err} >&2 &
 tails="$tails $!"
-(cat <&3; kill -TERM $$) > /dev/null 2>&1 &
+(while read -r command target <&3; do
+  case "$command:$target" in hup:*[!0-9]*|hup:) ;; hup:*) kill -HUP "$target";; esac
+done; kill -TERM $$) > /dev/null 2>&1 &
 watcher=$!
 exec 3<&-
 trap 'kill $tails $watcher 2> /dev/null; exit 130' TERM HUP INT

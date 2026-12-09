@@ -138,11 +138,16 @@ uv run experimaestro --remote gpu jobs list
 | `--sync NAME` | Copy the current folder to the remote one with rsync, then use it |
 | `--remote NAME` | Use the remote folder as it is (nothing is copied) |
 | `run --dry-run`, `plan … --dry-run`, `monitor --dry-run` | Explain what would be done (files to copy or delete, remote command) without doing it. The remote host is only contacted to list the files (`--sync`). Not to be confused with `run --run-mode dry_run`, which loads the experiment (on the remote host) without running its jobs |
-| `run --detach` | Return once the experiment is started, without following its output |
+| `run --detach` | Follow the output only until the experiment has started (it may first wait for the experiment lock), then return |
 | `run --output-name NAME` | Name of the output files (default: experiment and time) |
 
 **Running.** `run` does not depend on the SSH connection: the experiment goes on
-if it drops, and Ctrl+C only stops following the output. In the remote folder,
+if it drops. Ctrl+C stops the run if its experiment has not started yet (e.g.
+while it waits for the lock of the experiment, held by another run): nothing is
+run then. Once the experiment has started, Ctrl+C only stops following the
+output. Either way, `run` says what it did, and for a run left running, its host,
+process ID and output files. (An older experimaestro on the remote host does not
+report whether its experiment has started: Ctrl+C then never stops it.) In the remote folder,
 `run/<experiment>-<time>.out` and `.err` contain the output, `.pid` the host and
 process ID (`kill` it to stop the experiment), and `.exit` the exit code once it
 is over. `--console` and the run modes other than `normal` run in the terminal

@@ -368,6 +368,9 @@ def _run(remote, sync, dry_run, detach, output_name, **kwargs):
         raise click.UsageError(
             f"Experiments cannot be run on a remote workspace ({workspace})"
         )
+    from experimaestro.utils import run_events
+
+    run_events.install()
     return experiments_cli.callback(**kwargs)
 
 
