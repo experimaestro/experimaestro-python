@@ -522,3 +522,177 @@ def test_plan_target():
     assert plan_target("a.b") == PlanTarget("a.b", None)
     assert plan_target("a.b:x,y") == PlanTarget("a.b", ["x", "y"])
     assert plan_target("a/b.yaml") is None
+
+
+# --- Hierarchy (parent), search and colours
+
+
+def _tree_package(root: Path) -> Path:
+    """A package with a hierarchy of definitions (made-up)"""
+    package = root / "pkgtree"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "experiment.py").write_text(
+        (FIXTURES / "proj" / "experiment.py").read_text()
+    )
+    header = (
+        "from experimaestro.experiments.plan import ExperimentDefinition, grid\n"
+        "from .experiment import p, run\n\n"
+    )
+    (package / "groups.py").write_text(
+        header + "rates = ExperimentDefinition(\n"
+        "    id='rates', abstract=True, experiment=run, title='Learning rates',\n"
+        "    tags=['model=mlp'], plan={p.seed: 7},\n"
+        ")\n"
+        "small = ExperimentDefinition(\n"
+        "    id='rates.small', parent=rates, plan=grid(p.lr, [0.1, 0.01]),\n"
+        "    title='Small rates', tags=['small'],\n"
+        ")\n"
+        "nothing = ExperimentDefinition(abstract=True, title='Nothing yet')\n"
+    )
+    (package / "more.py").write_text(
+        header + "from .groups import small\n\n"
+        "tiny = ExperimentDefinition(\n"
+        "    id='rates.tiny', parent=small, plan={p.seed: 3}, title='Seed three'\n"
+        ")\n"
+        "seeds = ExperimentDefinition(\n"
+        "    id='seeds', experiment=run, plan=grid(p.seed, [1, 2]), title='Seeds'\n"
+        ")\n"
+    )
+    (package / "broken.py").write_text(
+        "# ExperimentDefinition\nraise RuntimeError('cannot import me')\n"
+    )
+    (package / "script.py").write_text("raise RuntimeError('never imported')\n")
+    return package
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    _tree_package(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    yield tmp_path
+    _unload_fixtures()
+
+
+def test_parent_definition(tree):
+    import importlib
+
+    from experimaestro.experiments.plan import ExperimentDefinition
+
+    more = importlib.import_module("pkgtree.more")
+    groups = importlib.import_module("pkgtree.groups")
+    tiny = more.tiny
+    assert tiny.parent is groups.small
+    assert tiny.experiment is groups.rates.experiment
+    assert tiny.tags == ("model=mlp", "small")
+    assert [p.spec.seed for p in tiny.resolve().patches] == [3, 3]
+    assert [p.spec.lr for p in tiny.resolve().patches] == [0.1, 0.01]
+    assert [p.spec.seed for p in groups.small.resolve().patches] == [7, 7]
+    # Not inherited: the title and the abstract flag
+    assert not tiny.abstract
+    assert tiny.effective_title == "Seed three"
+
+    with pytest.raises(TypeError, match="needs an experiment"):
+        ExperimentDefinition(title="no experiment")
+
+
+def test_run_and_list_a_hierarchy(tree, run, plan):
+    # The only concrete definition of the module is run
+    result = run("pkgtree.groups")
+    assert result.exit_code == 0, result.output
+    assert "RUN lr=0.1 lr=0.1 seed=7" in result.output
+
+    result = run("pkgtree.groups:rates")
+    assert result.exit_code != 0
+    assert "rates is abstract" in result.output
+
+    result = plan("list", "pkgtree.more")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        "rates       rates  Learning rates  [model=mlp]  (abstract)",
+        "└─ small    rates.small  Small rates  [small]",
+        "   └─ tiny  rates.tiny  Seed three",
+        "seeds       seeds  Seeds",
+    ]
+
+    result = plan("list", "pkgtree.more:rates/small/tiny")
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        "# {seed: 7} >> small.plan >> {seed: 3}",
+        "lr=0.1",
+        "lr=0.01",
+    ]
+    result = plan("list", "pkgtree.more:small/tiny")
+    assert result.exit_code == 0, result.output
+    result = plan("list", "pkgtree")
+    assert result.exit_code == 1
+    assert "plan search -i pkgtree" in result.output
+    result = plan("list", "pkgtree/")
+    assert result.exit_code == 2
+    assert "pkgtree/ is a folder" in result.output
+    result = plan("list", "pkgtree.more:other/tiny")
+    assert result.exit_code != 0
+    assert "the path of tiny is rates/small/tiny" in result.output
+
+
+def test_search(tree, plan):
+    def search(*args):
+        result = plan("search", *args)
+        assert result.exit_code == 0, result.output
+        return result
+
+    result = search("--flat")
+    assert result.stdout.splitlines() == [
+        "pkgtree.groups:rates",
+        "pkgtree.groups:small",
+        "pkgtree.groups:nothing",
+        "pkgtree.more:tiny",
+        "pkgtree.more:seeds",
+    ]
+    # The modules that cannot be imported are reported
+    assert "pkgtree/broken.py: RuntimeError: cannot import me" in result.stderr
+    assert "never imported" not in result.stderr
+
+    # Tags are inherited; tag:k matches k=v
+    assert search("--flat", "tag:small").stdout.splitlines() == [
+        "pkgtree.groups:small",
+        "pkgtree.more:tiny",
+    ]
+    assert len(search("--flat", "tag:model").stdout.splitlines()) == 3
+    assert search("--flat", "-i", "pkgtree.more", "under:rates/small").stdout == (
+        "pkgtree.more:tiny\n"
+    )
+    assert search("--flat", "SEED", "-i", "pkgtree").stdout.splitlines() == [
+        "pkgtree.more:tiny",
+        "pkgtree.more:seeds",
+    ]
+
+    # The tree shows the ancestors of what is found
+    result = search("three")
+    assert result.stdout.splitlines() == [
+        "pkgtree.groups:rates     rates  Learning rates  [model=mlp]  (abstract)",
+        "└─ pkgtree.groups:small  rates.small  Small rates  [small]",
+        "   └─ pkgtree.more:tiny  rates.tiny  Seed three",
+    ]
+
+    (found,) = json.loads(search("--json", "three").stdout)
+    assert found["reference"] == "pkgtree.more:tiny"
+    assert found["path"] == "rates/small/tiny"
+    assert found["parent"] == "pkgtree.groups:small"
+    assert found["tags"] == ["model=mlp", "small"]
+
+
+def test_colors(tree, plan):
+    result = plan("list", "pkgtree.more:tiny")
+    assert "\x1b[" not in result.output
+    for command in ("list", "show"):
+        result = CliRunner().invoke(
+            cli, ["plan", "--color", command, "pkgtree.more:tiny"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "\x1b[" in result.output
+    result = CliRunner().invoke(cli, ["plan", "--color", "search", "tiny"])
+    assert "\x1b[" in result.stdout
+    result = CliRunner().invoke(cli, ["plan", "--no-color", "search", "tiny"])
+    assert "\x1b[" not in result.stdout

@@ -490,8 +490,10 @@ across branches can be built in each branch.
 ```python
 @dataclass(frozen=True, kw_only=True)
 class ExperimentDefinition:
-    experiment: Callable | str  # "module:name" is imported when running
+    experiment: Callable | str | None = None  # "module:name" is imported when running
     plan: PlanExpr = patch({})  # the specification's defaults alone
+    parent: ExperimentDefinition | None = None  # see "Hierarchy" below
+    abstract: bool = False  # a group of experiments, never run
     id: str | None = None  # default: see below
     title: str = ""  # default: the summary line of the docstring
     subtitle: str = ""
@@ -512,8 +514,9 @@ needs the second form (or `--patch ID`).
 | Argument | Runs |
 | --- | --- |
 | `path/to/xp.py` | the only definition of a Python file (`path/to/xp.py:NAME` picks one of several) |
-| `module` | the only definition of a module (with several, `experimaestro plan list module` lists them) |
+| `module` | the only definition of a module that is not abstract (with several, `experimaestro plan list module` lists them) |
 | `module:NAME` | the definition bound to `NAME` |
+| `module:a/b/NAME` | the same, checking its path in the hierarchy (below) |
 
 A Python file is imported as a module: in a package (folders with
 `__init__.py`), from its top package; otherwise, under the current folder,
@@ -534,6 +537,55 @@ field. The fields hold the explicit values only (`d.effective_title` and
 `d.effective_description` are the values used), so `d.replace(title=...)`
 keeps the description of the docstring. An experiment given as
 `"module:name"` has its docstring once imported, when running.
+
+### Hierarchy, tags and search
+
+A definition can refine another one, its `parent`, which gives a hierarchy
+of experiments:
+
+```python
+# myproject/xps/rates.py
+rates = ExperimentDefinition(
+    abstract=True,
+    experiment=run,
+    title="Learning rates",
+    tags=["model=mlp"],
+    plan={p.seed: 7},
+)
+small = ExperimentDefinition(parent=rates, plan=grid(p.lr, [0.1, 0.01]), tags=["small"])
+
+# myproject/xps/tiny.py: the parent can be in another module
+from .rates import small
+
+tiny = ExperimentDefinition(parent=small, plan={p.seed: 3})
+```
+
+A child takes the `experiment`, `pythonpath` and `paper` of its parent when it
+does not give them, adds its `tags` to its parent's, and its plan refines the
+parent's: `d.full_plan` (what is run) is `parent.full_plan >> plan`, so
+`tiny` runs `{seed: 7} >> small.plan >> {seed: 3}`. The `id`, `title` and
+`description` are not inherited. `d.replace(...)` keeps the parent (a
+sibling). An `abstract` definition is a group: it is listed and searched but
+never run, and it may have no experiment (its children then give one).
+
+The *path* of a definition is the names of its ancestors then its own
+(`rates/small/tiny`). `experimaestro plan list MODULE` shows the definitions
+of a module as a tree (with their ancestors), and `experimaestro plan search`
+finds definitions in folders, packages or modules:
+
+```bash
+experimaestro plan search tag:small            # in the current folder
+experimaestro plan search -i myproject.xps under:rates/small
+experimaestro plan search --flat seed          # MODULE:NAME, one per line
+```
+
+The terms are all matched (case ignored): a word (in the `MODULE:NAME`, id,
+path, title, description or tags), `tag:T` (the tag `T`, or `T=...`),
+`tag:k=v`, `under:a/b` (the definitions under `a/b`, `a/b` included). In a
+folder or a package, only the files containing `ExperimentDefinition` are
+imported (a module that only derives definitions with `.replace(...)` is
+found if it names the class, e.g. in an import); those that fail to import
+are reported and skipped.
 
 The `pre_experiment` option of YAML files has no equivalent here: to run code
 before the experiment is imported (e.g. to [mock heavy

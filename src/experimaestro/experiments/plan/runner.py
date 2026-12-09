@@ -12,6 +12,7 @@ from typing import Any, cast
 
 import attr
 import click
+from rich.text import Text
 
 from experimaestro.experiments.cli import (
     ExperimentHelper,
@@ -62,23 +63,18 @@ class ResolvedTarget:
 class SeveralDefinitions(click.UsageError):
     """A module with several definitions, none of them named"""
 
-    def __init__(self, where: str, definitions: dict[str, ExperimentDefinition]):
+    def __init__(
+        self,
+        where: str,
+        module: Any,
+        definitions: dict[str, ExperimentDefinition],
+    ):
+        self.module = module
         self.definitions = definitions
         super().__init__(
             f"{where} defines several experiments ({', '.join(definitions)}):"
             f" give one as {where}:NAME (see `experimaestro plan list {where}`)"
         )
-
-
-def format_definitions(definitions: dict[str, ExperimentDefinition]) -> str:
-    """One line per definition: its name, id and title"""
-    width = max(len(name) for name in definitions)
-    lines = []
-    for name, definition in definitions.items():
-        title = definition.effective_title
-        title = f"  {title}" if title else ""
-        lines.append(f"{name:<{width}}  {definition.id}{title}")
-    return "\n".join(lines)
 
 
 def _names(names: str) -> list[str] | None:
@@ -106,6 +102,12 @@ def plan_target(argument: str) -> PlanTarget | None:
         return None
     module, _, names = argument.partition(":")
     if not _MODULE_RE.match(module):
+        if path.is_dir():
+            raise click.UsageError(
+                f"{argument} is a folder: give a YAML file, a Python file or a"
+                f" module (`experimaestro plan search -i {argument}` finds the"
+                " experiments of a folder)"
+            )
         return None
     return PlanTarget(module, _names(names))
 
@@ -208,26 +210,45 @@ def load_definitions(target: PlanTarget):
     definitions = module_definitions(module)
     where = str(target.file) if target.file is not None else module.__name__
     if not definitions:
-        raise click.ClickException(f"{where} defines no ExperimentDefinition")
+        hint = (
+            f" (`experimaestro plan search -i {where}` finds those of its modules)"
+            if hasattr(module, "__path__")
+            else ""
+        )
+        raise click.ClickException(f"{where} defines no ExperimentDefinition{hint}")
 
     names = target.names
     if names is None:
-        if len(definitions) > 1:
-            raise SeveralDefinitions(where, definitions)
-        names = list(definitions)
+        # The abstract definitions are groups: one of the others is run
+        concrete = [n for n, d in definitions.items() if not d.abstract]
+        if len(concrete) != 1:
+            raise SeveralDefinitions(where, module, definitions)
+        names = concrete
 
     if len(names) > 1:
         raise click.UsageError(
             "running several definitions in one process is not supported yet:"
             " run them one by one"
         )
-    name = names[0]
+    # A path in the hierarchy (a/b/name) ends with the name
+    path = tuple(names[0].split("/"))
+    name = path[-1]
     if name not in definitions:
         known = ", ".join(definitions)
         raise click.ClickException(
             f"{where} has no definition {name!r} (definitions: {known})"
         )
     definition = definitions[name]
+    if len(path) > 1:
+        from .catalog import Catalog, check_path
+
+        catalog = Catalog()
+        entry = next(e for e in catalog.add_module(module) if e.name == name)
+        if not check_path(catalog, entry, path):
+            raise click.ClickException(
+                f"{where}:{names[0]}: the path of {name} is"
+                f" {'/'.join(catalog.path(entry))}"
+            )
     return LoadedExperiment(
         definition=definition,
         from_yaml=False,
@@ -338,15 +359,26 @@ def _expression_line(expression: str | None) -> list[str]:
     return [] if expression is None else [f"# {expression}"]
 
 
-def format_patches(resolved: Plan, expression: str | None = None) -> str:
+def styled_patches(resolved: Plan, expression: str | None = None) -> Text:
     """The ids and tags of the patches (after the expression of the plan)"""
     patches = resolved.patches
     width = max(len(p.id) for p in patches)
-    lines = _expression_line(expression)
+    text = Text()
+    if expression is not None:
+        text.append(f"# {expression}", style="dim italic")
     for p in patches:
-        tags = _tags_line(p)
-        lines.append(f"{p.id:<{width}}  {tags}".rstrip() if tags else p.id)
-    return "\n".join(lines)
+        if text:
+            text.append("\n")
+        text.append(p.id, style="bold")
+        if tags := _tags_line(p):
+            text.append(" " * (width - len(p.id) + 2))
+            text.append(tags, style="cyan")
+    return text
+
+
+def format_patches(resolved: Plan, expression: str | None = None) -> str:
+    """The ids and tags of the patches, as plain text"""
+    return styled_patches(resolved, expression).plain
 
 
 def format_show(resolved: Plan, expression: str | None = None) -> str:
@@ -417,7 +449,9 @@ def plan_expression(
     """
     names = module_names(module) if module is not None else {}
     names.pop(id(definition.plan), None)
-    plan = definition.plan if extra is None else definition.plan >> extra
+    names.pop(id(definition.full_plan), None)
+    full_plan = definition.full_plan
+    plan = full_plan if extra is None else full_plan >> extra
     return render(plan, names)
 
 
@@ -523,6 +557,11 @@ def prepare_definition(
 ) -> LoadedExperiment:
     """Gives the run function of a resolved definition, and what it receives"""
     definition, plan = resolved.definition, resolved.plan
+    if definition.abstract:
+        raise click.ClickException(
+            f"{definition.id} is abstract (a group of experiments): run one of"
+            " its children (see `experimaestro plan search`)"
+        )
     record = plan_record(definition, plan, argv, resolved.expression)
     first = plan.patches[0].spec
     experiment = definition.experiment

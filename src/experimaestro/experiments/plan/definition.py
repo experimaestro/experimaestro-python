@@ -1,6 +1,7 @@
 """Experiment definitions"""
 
 import dataclasses
+import functools
 import inspect
 import re
 import sys
@@ -16,6 +17,13 @@ from .scope import Plan
 
 if TYPE_CHECKING:
     from experimaestro.experiments.cli import ExperimentHelper
+
+
+def is_empty_plan(plan: PlanExpr) -> bool:
+    """True for the empty patch (the default plan of a definition)"""
+    return (
+        isinstance(plan, Patch) and not plan.steps and not plan.names and not plan.marks
+    )
 
 
 def run_function(experiment: Any) -> Any:
@@ -117,20 +125,34 @@ class ExperimentDefinition:
     """What ``experimaestro run`` runs: an experiment and a plan
 
     A frozen value: ``d.replace(plan=..., id=...)`` derives
-    another definition. Without ``id``, the runner uses the module's last
-    name component if the module holds only this definition, else
-    ``<module>.<variable>``. Without ``title`` (or ``description``), the
-    docstring of the experiment gives it (see :func:`experiment_doc`): the
-    fields hold the explicit values only, the effective ones are
-    :attr:`effective_title` and :attr:`effective_description`.
+    another definition (with the same parent). Without ``id``, the runner
+    uses the module's last name component if the module holds only this
+    definition, else ``<module>.<variable>``. Without ``title`` (or
+    ``description``), the docstring of the experiment gives it (see
+    :func:`experiment_doc`): the fields hold the explicit values only, the
+    effective ones are :attr:`effective_title` and
+    :attr:`effective_description`.
+
+    Definitions make a hierarchy with ``parent``: a child takes the
+    experiment, the Python path and the paper of its parent when it does not
+    give them, adds its tags to the parent's, and its plan refines the
+    parent's (:attr:`full_plan` is ``parent.full_plan >> plan``). An
+    ``abstract`` definition is a group of experiments: it is listed and
+    searched, never run, and may have no experiment.
     """
 
     #: A ``run(helper, spec: S)`` function (called once, with one
     #: specification) or ``run(helper, plan: Plan[S])`` (called once, with the
     #: resolved plan); ``"module:name"`` imports it when running
-    experiment: "Callable | ExperimentHelper | str"
-    #: The plan expression (default: the empty patch, the specification's defaults alone)
+    #: (default: the parent's; required unless the definition is abstract)
+    experiment: "Callable | ExperimentHelper | str | None" = None
+    #: The plan expression (default: the empty patch, the specification's
+    #: defaults alone); with a parent, it refines the parent's plan
     plan: Any = dataclasses.field(default_factory=lambda: Patch(None))
+    #: The definition this one refines (see above)
+    parent: "ExperimentDefinition | None" = None
+    #: A group of experiments, never run
+    abstract: bool = False
     #: The experiment id (default: see above)
     id: str | None = None
     #: The title (default: the summary line of the experiment's docstring)
@@ -150,8 +172,28 @@ class ExperimentDefinition:
     def __post_init__(self):
         object.__setattr__(self, "origin", _caller_module())
         object.__setattr__(self, "plan", to_plan(self.plan))
-        object.__setattr__(self, "tags", tuple(self.tags))
-        object.__setattr__(self, "pythonpath", tuple(Path(p) for p in self.pythonpath))
+        tags = tuple(self.tags)
+        pythonpath = tuple(Path(p) for p in self.pythonpath)
+        if (parent := self.parent) is not None:
+            if not isinstance(parent, ExperimentDefinition):
+                raise TypeError(
+                    f"parent: expected an ExperimentDefinition, got {parent!r}"
+                )
+            if self.experiment is None:
+                object.__setattr__(self, "experiment", parent.experiment)
+            if not self.paper:
+                object.__setattr__(self, "paper", parent.paper)
+            tags = tuple(dict.fromkeys(parent.tags + tags))
+            pythonpath = pythonpath or parent.pythonpath
+        object.__setattr__(self, "tags", tags)
+        object.__setattr__(self, "pythonpath", pythonpath)
+        if self.experiment is None:
+            if self.abstract:
+                return
+            raise TypeError(
+                "an ExperimentDefinition needs an experiment (or a parent"
+                " giving one), unless it is abstract"
+            )
         if isinstance(self.experiment, str):
             # Imported (and checked) when running
             return
@@ -162,7 +204,7 @@ class ExperimentDefinition:
                 " annotate the second parameter of run, as run(helper, spec: S)"
                 " or run(helper, plan: Plan[S])"
             )
-        plan_cls = self.plan.cls
+        plan_cls = self.full_plan.cls
         if plan_cls is not None and not issubclass(cls, plan_cls):
             raise TypeError(
                 f"the plan is for {plan_cls.__qualname__}, but the experiment"
@@ -177,6 +219,28 @@ class ExperimentDefinition:
         same experiment).
         """
         return dataclasses.replace(self, **changes)
+
+    @functools.cached_property
+    def full_plan(self) -> PlanExpr:
+        """The plan, refining the parent's (``parent.full_plan >> plan``)"""
+        if self.parent is None:
+            return self.plan
+        base = self.parent.full_plan
+        if is_empty_plan(self.plan):
+            return base
+        if is_empty_plan(base):
+            return self.plan
+        return base >> self.plan
+
+    @property
+    def ancestors(self) -> "list[ExperimentDefinition]":
+        """The parent, its parent, ... (closest first)"""
+        result = []
+        parent = self.parent
+        while parent is not None:
+            result.append(parent)
+            parent = parent.parent
+        return result
 
     @property
     def effective_title(self) -> str:
@@ -198,6 +262,11 @@ class ExperimentDefinition:
         return takes_plan(self.experiment)
 
     def _spec_class(self) -> type:
+        if self.experiment is None:
+            raise TypeError(
+                "an abstract definition without experiment has no plan to"
+                " resolve (give it an experiment, or use one of its children)"
+            )
         cls = self.spec_class
         if cls is None:
             raise TypeError(
@@ -228,6 +297,6 @@ class ExperimentDefinition:
         """Resolves the plan (with ``extra`` combined last, right side winning)"""
         from .resolve import resolve
 
-        plan = self.plan if extra is None else self.plan >> extra
+        plan = self.full_plan if extra is None else self.full_plan >> extra
         cls = self._spec_class()
         return Plan(cls, resolve(plan, cls, self.initial_assignments()))

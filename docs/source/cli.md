@@ -147,7 +147,7 @@ if it drops, and Ctrl+C only stops following the output. In the remote folder,
 process ID (`kill` it to stop the experiment), and `.exit` the exit code once it
 is over. `--console` and the run modes other than `normal` run in the terminal
 instead, without output files. `--web` cannot be used: use `monitor`.
-`plan list` and `plan show` also accept `--remote` and `--sync`: they then run
+`plan list`, `plan show` and `plan search` also accept `--remote` and `--sync`: they then run
 in the remote folder, in the terminal.
 
 The workspace of the experiment is chosen on the remote host, by *its*
@@ -234,12 +234,17 @@ running anything:
 experimaestro plan list xps/sweep.py            # the patches and their ids
 experimaestro plan show xps/sweep.py            # the shared values, then each patch
 experimaestro plan show xps/sweep.py --patch ID > best.yaml   # one patch, as a YAML file
+experimaestro plan search -i xps tag:ablation   # find experiment definitions
 ```
 
 | Command | Description |
 |---------|-------------|
-| `plan list TARGET` | Print the plan's expression (as a comment), then the ids of its patches (a YAML file of a single configuration: `default`). A module with several definitions and no `NAME`: their names, ids and titles |
+| `plan list TARGET` | Print the plan's expression (as a comment), then the ids of its patches (a YAML file of a single configuration: `default`). A module with several definitions and no `NAME`: their tree (with their [parents](experiments/plans.md#hierarchy-tags-and-search)), names, ids, titles and tags |
 | `plan show TARGET` | Print the plan's expression (as a comment), the shared fields, then each patch; with a single patch, a YAML file running it alone. A YAML file: its merged configuration (`--pre-yaml`, `--post-yaml`, `-c`), as JSON |
+| `plan search [TERMS…]` | Find definitions, in the current folder or under `-i ROOT` (a folder, a Python file, a module or a package; can be repeated). Terms: words, `tag:T`, `tag:k=v`, `under:a/b` (see [Hierarchy, tags and search](experiments/plans.md#hierarchy-tags-and-search)). Prints them as a tree of `MODULE:NAME`; `--flat`: one `MODULE:NAME` per line; `--json` |
+
+The output is coloured when it is a terminal (and `NO_COLOR` is not set);
+`plan --color …` / `plan --no-color …` force it.
 
 To see the jobs and their identifiers, use `run --run-mode dry_run` (below).
 
