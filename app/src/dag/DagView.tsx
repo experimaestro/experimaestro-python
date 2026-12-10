@@ -540,8 +540,6 @@ const GraphCanvas = ({
       source: String(s),
       target: String(t),
       markerEnd: { type: MarkerType.ArrowClosed, color },
-      label: output ? "output" : undefined,
-      labelStyle: output ? { fill: OUTPUT_COLOR, fontSize: 10 } : undefined,
       className: output ? "xpm-dag-edge-output" : undefined,
       style: {
         stroke: color,

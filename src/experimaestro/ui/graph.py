@@ -67,7 +67,7 @@ class GraphNode:
     """Object ID in the serialized objects pool"""
 
     output_of: str | None = None
-    """Identifier of the task this configuration is an output of"""
+    """Identifier of the task this configuration (or init task) is an output of"""
 
     def state_dict(self) -> dict[str, Any]:
         return {
@@ -713,7 +713,7 @@ def build_experiment_graph(
         task_ref = o.get("task")
         output_of = (
             identifier.get(int(task_ref))
-            if task_ref is not None and not node_kind.is_job
+            if task_ref is not None and node_kind in (NodeKind.CONFIG, NodeKind.INIT)
             else None
         )
 
@@ -957,7 +957,7 @@ def to_mermaid(
         if s in node_id_map and t in node_id_map:
             output_of = graph.nodes[t].output_of
             output = output_of is not None and members.get(output_of) == s
-            arrow = "-. output .->" if output else "-->"
+            arrow = "-.->" if output else "-->"
             lines.append(f"    {node_id_map[s]} {arrow} {node_id_map[t]}")
 
     return "\n".join(lines)

@@ -138,9 +138,28 @@ def test_nodes(graph):
     assert all(n.output_of is None for n in graph.nodes.values() if n.name != "Trained")
 
 
+def test_init_task_output():
+    """An init task output by a task (e.g. loading its checkpoint) is marked"""
+    objects = [
+        obj(1, "Learn", "learn", {"lr": 0.1}),
+        obj(2, "LoadModel", "load", {"lr": 0.1}, task=1),
+        obj(3, "Evaluate", "eval", {"dataset": "a"}, **{"init-tasks": [2]}),
+    ]
+    jobs = {
+        h(name): ExperimentJobInformation(h(name), f"pkg.{name}", {})
+        for name in ("learn", "eval")
+    }
+    graph = build_experiment_graph("xp", "run", objects, jobs, set())
+    load = graph.nodes[h("load")]
+    assert load.kind == NodeKind.INIT
+    assert load.output_of == h("learn")
+    view = graph.view(tasks_only=True, stack=False)
+    assert (h("learn"), h("load")) in view.edges
+
+
 def test_mermaid_output_edges(graph):
     mmd = to_mermaid(graph, tasks_only=False, stack=False)
-    assert mmd.count("-. output .->") == 2
+    assert mmd.count("-.->") == 2
 
 
 def test_job_dependencies(graph):

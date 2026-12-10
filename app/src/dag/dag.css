@@ -115,6 +115,11 @@
   background: #f6eefa;
 }
 
+/* Init tasks output by a task keep their status border */
+.xpm-dag-init.xpm-dag-output {
+  background: #f6eefa;
+}
+
 .xpm-dag-output-of {
   font-size: 0.75em;
   color: #6a1b9a;
