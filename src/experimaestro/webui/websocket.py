@@ -100,7 +100,9 @@ def _process_to_frontend(process: dict[str, Any] | None) -> dict[str, Any] | Non
     return {
         "pid": process.get("pid"),
         "type": process.get("type"),
-        "running": process.get("running", False),
+        # None when unknown: the process dict of state_dict() is the process
+        # specification, only get_process_info() tells whether it runs
+        "running": process.get("running"),
         "cpuPercent": process.get("cpu_percent"),
         "memoryMb": process.get("memory_mb"),
         "numThreads": process.get("num_threads"),
@@ -250,8 +252,13 @@ def serialize_job_update(
     return payload
 
 
-def serialize_live_job(job: Job) -> dict[str, Any]:
-    """Serialize a live Job from scheduler with full metadata"""
+def serialize_live_job(job: Job, process_info: Any = None) -> dict[str, Any]:
+    """Serialize a live Job from scheduler with full metadata
+
+    Args:
+        job: The scheduler job
+        process_info: Optional live ProcessInfo (see :func:`serialize_job`)
+    """
     # Get experiment IDs (must match serialize_experiment's experiment_id, which
     # is exp.experiment_id — NOT workdir.name, which is the run_id).
     experiment_ids = [xp.experiment_id for xp in job.experiments]
@@ -271,6 +278,7 @@ def serialize_live_job(job: Job) -> dict[str, Any]:
         tags=tags,
         depends_on=depends_on,
         experiment_ids=experiment_ids,
+        process_info=process_info,
     )
 
 
@@ -859,7 +867,12 @@ class WebSocketHandler:
             job = self._scheduler.jobs[job_id]
 
             def details():
-                update = serialize_live_job(job)
+                # Enrich with the process information (running or not)
+                try:
+                    process_info = self._scheduler.get_process_info(job)
+                except Exception:
+                    process_info = None
+                update = serialize_live_job(job, process_info=process_info)
                 update["failure"] = failure(job)
                 return update
 

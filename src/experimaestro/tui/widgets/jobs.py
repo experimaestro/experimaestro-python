@@ -604,6 +604,10 @@ class JobDetailView(Widget):
             else None
         )
         submitted = format_time(submittime_dt)
+        if submittime_dt and job.starttime and job.starttime < submittime_dt:
+            # The start time is the one of the job, shared by all the runs
+            # submitting it: this run reused a job started before
+            submitted += " (job already started: reused)"
         start = format_time(job.starttime)
         end = format_time(job.endtime)
 

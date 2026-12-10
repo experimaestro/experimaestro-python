@@ -53,7 +53,8 @@ export type CarbonMetrics = {
 export type ProcessInfo = {
   pid?: number | null;
   type?: string | null;
-  running?: boolean;
+  /** Null when not known (only given with the job details) */
+  running?: boolean | null;
   cpuPercent?: number | null;
   memoryMb?: number | null;
   numThreads?: number | null;

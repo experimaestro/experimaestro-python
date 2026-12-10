@@ -30,6 +30,33 @@ function formatDuration(start?: string, end?: string): string {
   return h > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+/** Whether the job had started before the displayed run submitted it: the
+ * submit time is the one of the run, the start time the one of the job, which
+ * is shared by all the runs (and experiments) submitting it */
+function reusedJob(job: Job): boolean {
+  if (!job.submitted || !job.start) return false;
+  const submitted = DateTime.fromISO(job.submitted);
+  const start = DateTime.fromISO(job.start);
+  return submitted.isValid && start.isValid && start < submitted;
+}
+
+/** Process identification, e.g. "running, SLURM job 1234" or "pid 42
+ * (local)"; running or not is left out when it is not known */
+function processLabel(proc: NonNullable<Job["process"]>): string {
+  const parts: string[] = [];
+  if (proc.running != null) parts.push(proc.running ? "running" : "not running");
+  if (proc.pid != null) {
+    parts.push(
+      proc.type === "slurm"
+        ? `SLURM job ${proc.pid}`
+        : `pid ${proc.pid}${proc.type ? ` (${proc.type})` : ""}`,
+    );
+  } else if (proc.type) {
+    parts.push(proc.type);
+  }
+  return parts.join(", ");
+}
+
 const useStyles = createUseStyles({
   level: {
     fontWeight: "bold",
@@ -139,7 +166,16 @@ export const TaskDetailBody = ({ job }: { job: Job }) => {
           </div>
 
           <span className={classes.what}>Submitted</span>
-          <div>{formatms(job.submitted)}</div>
+          <div>
+            {formatms(job.submitted)}
+            {reusedJob(job) && (
+              <span className="text-muted">
+                {" "}
+                (already started by another run or experiment: this run
+                reused the job)
+              </span>
+            )}
+          </div>
 
           <span className={classes.what}>Start</span>
           <div>{formatms(job.start)}</div>
@@ -178,9 +214,7 @@ export const TaskDetailBody = ({ job }: { job: Job }) => {
             <>
               <span className={classes.what}>Process</span>
               <div>
-                {proc.running ? "running" : "not running"}
-                {proc.pid != null ? `, pid ${proc.pid}` : ""}
-                {proc.type ? ` (${proc.type})` : ""}
+                {processLabel(proc)}
                 {proc.cpuPercent != null ? `, CPU ${proc.cpuPercent.toFixed(1)}%` : ""}
                 {proc.memoryMb != null ? `, ${proc.memoryMb.toFixed(0)} MB` : ""}
                 {proc.numThreads != null ? `, ${proc.numThreads} threads` : ""}
