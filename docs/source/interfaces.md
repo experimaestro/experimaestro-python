@@ -611,7 +611,9 @@ e.g. `XPM_LOG_READ_DELAY=1 experimaestro --ssh host:/path monitor --web`.
 The *Graph* tab of the web UI shows the dependency graph of the selected
 experiment run: jobs coloured by status (with the progress of the running
 ones), init tasks (thin solid border, tinted background), the configurations
-linking them (optional, dashed border), stacks of similar nodes, and a grid
+linking them (optional, dashed border; the configurations output by a task are
+tinted purple, marked *output of …*, and linked to their task by a dashed
+*output* edge), stacks of similar nodes, and a grid
 search configuration selector. The graph follows the run: jobs submitted while
 it runs are added. Clicking a node highlights its lineage and opens an interactive
 parameter inspector in the right panel.

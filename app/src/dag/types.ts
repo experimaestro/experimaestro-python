@@ -41,6 +41,8 @@ export interface GraphNode {
   tags: Tags;
   dependsOn: string[];
   objectId?: number;
+  // Identifier of the task this configuration is an output of
+  outputOf?: string | null;
 }
 
 export interface ExperimentGraph {

@@ -66,6 +66,9 @@ class GraphNode:
     object_id: int | None = None
     """Object ID in the serialized objects pool"""
 
+    output_of: str | None = None
+    """Identifier of the task this configuration is an output of"""
+
     def state_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -75,6 +78,7 @@ class GraphNode:
             "tags": self.tags,
             "dependsOn": self.depends_on,
             "objectId": self.object_id,
+            "outputOf": self.output_of,
         }
 
 
@@ -706,6 +710,13 @@ def build_experiment_graph(
             )
         )
 
+        task_ref = o.get("task")
+        output_of = (
+            identifier.get(int(task_ref))
+            if task_ref is not None and not node_kind.is_job
+            else None
+        )
+
         nodes[ident] = GraphNode(
             id=ident,
             name=node_name,
@@ -714,6 +725,7 @@ def build_experiment_graph(
             tags=tags,
             depends_on=list(found),
             object_id=oid,
+            output_of=output_of,
         )
 
     _remove_back_edges(nodes)
@@ -940,8 +952,12 @@ def to_mermaid(
         safe_label = label.replace('"', '\\"')
         lines.append(f'    {node_ref}["{safe_label}"]')
 
+    members = {m: vn.id for vn in view.nodes for m in vn.members}
     for s, t in view.edges:
         if s in node_id_map and t in node_id_map:
-            lines.append(f"    {node_id_map[s]} --> {node_id_map[t]}")
+            output_of = graph.nodes[t].output_of
+            output = output_of is not None and members.get(output_of) == s
+            arrow = "-. output .->" if output else "-->"
+            lines.append(f"    {node_id_map[s]} {arrow} {node_id_map[t]}")
 
     return "\n".join(lines)

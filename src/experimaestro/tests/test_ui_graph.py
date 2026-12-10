@@ -131,6 +131,17 @@ def test_nodes(graph):
     }
     assert graph.nodes[h("eval-0.1-a")].depends_on == [h("trained-0.1")]
 
+    # Task outputs know the task producing them
+    trained = graph.nodes[h("trained-0.1")]
+    assert trained.output_of == h("learn-0.1")
+    assert trained.state_dict()["outputOf"] == h("learn-0.1")
+    assert all(n.output_of is None for n in graph.nodes.values() if n.name != "Trained")
+
+
+def test_mermaid_output_edges(graph):
+    mmd = to_mermaid(graph, tasks_only=False, stack=False)
+    assert mmd.count("-. output .->") == 2
+
 
 def test_job_dependencies(graph):
     # Through the trained model configuration

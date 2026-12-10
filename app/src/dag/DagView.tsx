@@ -59,6 +59,8 @@ type NodeData = {
   statuses: Array<[string, number]>;
   // Mean progress (between 0 and 1) of the running members reporting one
   progress: number | null;
+  // Name of the task this configuration is an output of
+  outputOf: string | null;
   orientation: Orientation;
   dimmed: boolean;
   selected: boolean;
@@ -75,8 +77,22 @@ const isJob = (node: GraphNode) => node.kind !== "config";
 const statusColor = (status: string | undefined) =>
   (status && STATUS_COLOR.get(status)) || UNKNOWN_COLOR;
 
-const nodeHeight = (tagCount: number, job: boolean) =>
-  34 + Math.ceil(Math.min(tagCount, MAX_TAGS + 1) / 2) * 20 + (job ? 8 : 0);
+const OUTPUT_COLOR = "#6a1b9a";
+
+const nodeHeight = (tagCount: number, job: boolean, output: boolean) =>
+  34 +
+  Math.ceil(Math.min(tagCount, MAX_TAGS + 1) / 2) * 20 +
+  (job ? 8 : 0) +
+  (output ? 18 : 0);
+
+// The task a configuration is an output of (if any, and in the graph)
+const producerOf = (
+  node: GraphNode,
+  byId: Map<string, GraphNode>,
+): GraphNode | undefined => (node.outputOf ? byId.get(node.outputOf) : undefined);
+
+const nodesById = (graph: ExperimentGraph) =>
+  new Map(graph.nodes.map((n) => [n.id, n]));
 
 // Progress of the running jobs of a node, in place of its status bar
 const ProgressBar = ({ value }: { value: number }) => {
@@ -115,6 +131,7 @@ const DagNode = ({ data }: NodeProps<NodeData>) => {
   const classes = [
     "xpm-dag-node",
     `xpm-dag-${data.kind}`,
+    data.outputOf !== null ? "xpm-dag-output" : "",
     data.count > 1 ? "xpm-dag-stacked" : "",
     data.dimmed ? "xpm-dag-dimmed" : "",
     data.selected ? "xpm-dag-selected" : "",
@@ -131,6 +148,11 @@ const DagNode = ({ data }: NodeProps<NodeData>) => {
         <span className="xpm-dag-name">{data.name}</span>
         {data.count > 1 && <span className="xpm-dag-count">×{data.count}</span>}
       </div>
+      {data.outputOf !== null && (
+        <div className="xpm-dag-output-of" title={`Output of ${data.outputOf}`}>
+          ↳ output of {data.outputOf}
+        </div>
+      )}
       {data.tags.length > 0 && (
         <div className="xpm-dag-tags">
           {data.tags.slice(0, MAX_TAGS).map(([k, v]) => (
@@ -181,7 +203,11 @@ function layout(
 
   const heights = view.nodes.map((vn) => {
     const node = graph.nodes[vn.members[0]];
-    return nodeHeight(Object.keys(vn.tags ?? node.tags).length, isJob(node));
+    return nodeHeight(
+      Object.keys(vn.tags ?? node.tags).length,
+      isJob(node),
+      !!node.outputOf,
+    );
   });
   view.nodes.forEach((vn, ix) =>
     g.setNode(String(vn.members[0]), { width: NODE_W, height: heights[ix] }),
@@ -254,6 +280,10 @@ const Details = ({
   const activeMember = graph.nodes[members[safeIdx]];
   const activeStatus = isJob(activeMember) ? statusOf(activeMember.id) : undefined;
   const first = graph.nodes[members[0]];
+  const producer = useMemo(
+    () => producerOf(activeMember, nodesById(graph)),
+    [graph, activeMember],
+  );
 
   return (
     <div className={`xpm-dag-details ${isWide ? "xpm-dag-details-wide" : ""}`}>
@@ -319,6 +349,20 @@ const Details = ({
 
       {activeMember.taskId && (
         <div className="xpm-dag-taskid">{activeMember.taskId}</div>
+      )}
+
+      {activeMember.outputOf && (
+        <div className="xpm-dag-output-of">
+          ↳ output of <strong>{producer?.name ?? "task"}</strong>{" "}
+          <code title={activeMember.outputOf}>
+            {activeMember.outputOf.slice(0, 12)}…
+          </code>
+          {onOpenJob && producer?.taskId && (
+            <button className="xpm-dag-open" onClick={() => onOpenJob(producer)}>
+              details
+            </button>
+          )}
+        </div>
       )}
 
       <ParamsInspector
@@ -402,6 +446,10 @@ const Toolbar = ({
         <span className="xpm-dag-swatch xpm-dag-swatch-config" />
         configuration
       </span>
+      <span>
+        <span className="xpm-dag-swatch xpm-dag-swatch-output" />
+        task output
+      </span>
     </span>
   </div>
 );
@@ -433,6 +481,15 @@ const GraphCanvas = ({
     () => (selected === null ? null : lineage(view, selected)),
     [view, selected],
   );
+  const byId = useMemo(() => nodesById(graph), [graph]);
+  // View node (representative) of each graph node identifier
+  const repOf = useMemo(() => {
+    const map = new Map<string, number>();
+    view.nodes.forEach((vn) =>
+      vn.members.forEach((m) => map.set(graph.nodes[m].id, vn.members[0])),
+    );
+    return map;
+  }, [graph, view]);
 
   const nodes: Node<NodeData>[] = view.nodes.map((vn, ix) => {
     const rep = vn.members[0];
@@ -462,6 +519,9 @@ const GraphCanvas = ({
         tags: tagList(vn.tags ?? node.tags),
         statuses: [...counts.entries()].sort((a, b) => order(a[0]) - order(b[0])),
         progress: isJob(node) ? meanProgress(members, statusOf, progressOf) : null,
+        outputOf: node.outputOf
+          ? (producerOf(node, byId)?.name ?? "a task")
+          : null,
         orientation,
         dimmed: highlighted !== null && !highlighted.has(rep),
         selected: rep === selected,
@@ -471,14 +531,22 @@ const GraphCanvas = ({
 
   const edges: Edge[] = view.edges.map(([s, t]) => {
     const active = highlighted !== null && highlighted.has(s) && highlighted.has(t);
+    // The task producing the target configuration
+    const outputOf = graph.nodes[t].outputOf;
+    const output = !!outputOf && repOf.get(outputOf) === s;
+    const color = active ? "#1565c0" : output ? OUTPUT_COLOR : "#9e9e9e";
     return {
       id: `${s}-${t}`,
       source: String(s),
       target: String(t),
-      markerEnd: { type: MarkerType.ArrowClosed },
+      markerEnd: { type: MarkerType.ArrowClosed, color },
+      label: output ? "output" : undefined,
+      labelStyle: output ? { fill: OUTPUT_COLOR, fontSize: 10 } : undefined,
+      className: output ? "xpm-dag-edge-output" : undefined,
       style: {
-        stroke: active ? "#1565c0" : "#9e9e9e",
-        strokeWidth: active ? 2 : 1,
+        stroke: color,
+        strokeWidth: active || output ? 2 : 1,
+        strokeDasharray: output ? "6 3" : undefined,
         opacity: highlighted !== null && !active ? 0.25 : 1,
       },
     };
