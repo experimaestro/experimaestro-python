@@ -1,6 +1,8 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
+import logging
+from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 from experimaestro.core.context import (
     SerializationContext,
@@ -12,6 +14,8 @@ from experimaestro.utils.atomic import atomic_write_json
 
 if TYPE_CHECKING:
     from experimaestro import LightweightTask
+
+logger = logging.getLogger("xpm.serialization")
 
 
 def json_object(context: SerializationContext, value: Any, objects=[]):
@@ -185,6 +189,7 @@ def from_task_dir(
     path: str | Path | SerializedPathLoader,
     as_instance: bool = False,
     partial_loading: bool | None = None,
+    init_tasks: bool | Callable[["LightweightTask"], bool] = True,
 ):
     """Load a task configuration from a task directory.
 
@@ -196,6 +201,10 @@ def from_task_dir(
     :param as_instance: If True, return an instance instead of a config
     :param partial_loading: If True, skip loading task references. If None
         (default), partial_loading is enabled when as_instance is True.
+    :param init_tasks: Which init tasks of the job to run when ``as_instance``
+        is True (as when the job runs): all of them (True, the default), none
+        (False), or those for which the function returns True. Ignored when
+        ``as_instance`` is False.
     :return: The loaded task configuration or instance
     """
     data_loader = get_data_loader(path)
@@ -213,11 +222,27 @@ def from_task_dir(
     if "workspace" in content:
         taskglobals.Env.instance().wspath = Path(content["workspace"])
 
-    content["data"] = {"type": "python", "value": content["objects"][-1]["id"]}
-
-    return from_state_dict(
-        content, as_instance=as_instance, partial_loading=partial_loading
+    effective_partial_loading = (
+        partial_loading if partial_loading is not None else as_instance
     )
+    definitions = content["objects"]
+    objects = ConfigInformation.load_objects(
+        definitions,
+        as_instance=as_instance,
+        data_loader=get_data_loader(None),
+        partial_loading=effective_partial_loading,
+    )
+    task = objects[definitions[-1]["id"]]
+
+    # Run the init tasks, as when the job runs
+    if as_instance and init_tasks is not False:
+        for init_task_id in definitions[-1].get("init-tasks", []):
+            init_task = objects[init_task_id]
+            if init_tasks is True or init_tasks(init_task):
+                logger.info("Executing init task %s", type(init_task))
+                init_task.execute()
+
+    return task
 
 
 def serialize(

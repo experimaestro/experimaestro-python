@@ -33,6 +33,17 @@ configurations that need to be initialized in a special way.
 - {py:func}`~experimaestro.deserialize` - Deserialize configurations with init tasks.
 
 A task configuration/instance can be loaded with {py:func}`~experimaestro.from_task_dir`.
+With `as_instance=True`, the init tasks of the job are run, as when the job runs
+(e.g. to load pretrained weights); `init_tasks=False` skips them, and a function
+(taking the init task and returning a boolean) selects the ones to run:
+
+```python
+from experimaestro import from_task_dir
+
+task = from_task_dir(job_path, as_instance=True)
+# Without the init tasks
+task = from_task_dir(job_path, as_instance=True, init_tasks=False)
+```
 
 The serialization context is controlled by {py:class}`~experimaestro.SerializationContext`.
 

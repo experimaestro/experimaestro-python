@@ -262,6 +262,35 @@ def test_task_lightweight_init():
         ), "Init tasks should be executed"
 
 
+def test_from_task_dir_runs_init_tasks():
+    """from_task_dir(as_instance=True) runs the init tasks, as the job does"""
+    from experimaestro import from_task_dir
+
+    with TemporaryExperiment("lightweight_init_reload", timeout_multiplier=9):
+        x = LightweightConfig.C()
+        task = MyLightweightTask.C(x=x).submit(init_tasks=[LightweightTask.C(x=x)])
+        job = task.__xpm__.job
+        assert job.wait() == JobState.DONE
+
+        # Reload the job
+        assert from_task_dir(job.path, as_instance=True).x.data == 1
+        assert from_task_dir(job.path, as_instance=True, init_tasks=False).x.data == 0
+        assert (
+            from_task_dir(job.path, as_instance=True, init_tasks=lambda t: False).x.data
+            == 0
+        )
+        assert (
+            from_task_dir(
+                job.path,
+                as_instance=True,
+                init_tasks=lambda t: isinstance(t, LightweightTask),
+            ).x.data
+            == 1
+        )
+        # Not an instance: init tasks are not run
+        assert isinstance(from_task_dir(job.path), MyLightweightTask.XPMConfig)
+
+
 # --- Test for resumable task resubmission
 
 
