@@ -134,6 +134,35 @@ class Process:
         raise NotImplementedError(f"tospec for {self.__class__}")
 
     @classmethod
+    async def aio_fromspec_ended(
+        cls, connector: "Connector", definition: dict[str, Any]
+    ) -> "tuple[Process, int] | None":
+        """Rebuilds a process that ended, with its exit code, from what its
+        launcher still knows about it (e.g. SLURM accounting), so that
+        :meth:`get_job_state` can tell how it ended. None if the launcher does
+        not know (the default): the markers written by the job then say it."""
+        return None
+
+    @staticmethod
+    async def aio_ended(
+        connector: "Connector", definition: dict[str, Any]
+    ) -> "tuple[Process, int] | None":
+        """Process that ended, from a serialized definition (see
+        :meth:`aio_fromspec_ended`)"""
+        handler = Process.handler(definition.get("type", ""))
+        if handler is None:
+            return None
+        try:
+            return await handler.aio_fromspec_ended(connector, definition)
+        except Exception:
+            logging.warning(
+                "Could not ask the launcher how process %s ended",
+                definition,
+                exc_info=True,
+            )
+            return None
+
+    @classmethod
     def describe(cls, definition: dict[str, Any]) -> str | None:
         """Details about the process shown by the UIs (e.g. where it runs),
         computed from its specification without querying the launcher"""

@@ -11,12 +11,16 @@ from typing import (
     Any,
     Optional,
     ClassVar,
+    NoReturn,
     TYPE_CHECKING,
 )
 import asyncio
 
 
+import filelock
+
 from experimaestro.exceptions import GracefulTimeout
+from experimaestro.locking import create_async_file_lock
 from experimaestro.utils.atomic import atomic_write_json
 from experimaestro.utils.crashpoints import crashpoint
 from experimaestro.scheduler import experiment
@@ -33,6 +37,7 @@ from experimaestro.scheduler.interfaces import (
     BaseJob,
     BaseExperiment,
     BaseService,
+    FailureDetails,
     PendingInfo,
     STATE_NAME_TO_JOBSTATE,
     deserialize_to_datetime,
@@ -67,6 +72,22 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("xpm.scheduler")
+
+
+class RunSuperseded(Exception):
+    """Another scheduler acted on a job (started another run, or completed it):
+    the job is re-evaluated from what is on disk"""
+
+
+#: No run recorded (see ``Scheduler._check_start``)
+_NO_RUN = object()
+
+
+def _same_process(a: dict | None, b: dict | None) -> bool:
+    """Whether two process specifications designate the same process"""
+    if a is None or b is None:
+        return a is b
+    return (a.get("type"), str(a.get("pid"))) == (b.get("type"), str(b.get("pid")))
 
 
 @dataclass
@@ -1179,7 +1200,12 @@ class Scheduler(StateProvider, threading.Thread):
                         "GracefulTimeout caught for job %s, restarting",
                         job.identifier[:8],
                     )
-                    pass
+                except RunSuperseded:
+                    # Another scheduler started a run of the job: follow it
+                    logger.info(
+                        "Job %s was started by another scheduler, following it",
+                        job.identifier[:8],
+                    )
 
             logger.debug("Current job scheduler_state is %s", job.scheduler_state)
 
@@ -1224,6 +1250,11 @@ class Scheduler(StateProvider, threading.Thread):
         # still be WAITING while execution state is DONE/ERROR from disk.
         if job.state.finished() and not job.scheduler_state.finished():
             job.set_scheduler_state(job.state)
+
+        # The last run may have ended with no experiment following it: its end
+        # is then recorded now
+        if job.state != JobState.DONE:
+            await self._recover_run_end(job)
 
         # Output-validity hook, for jobs whose real output lives outside their
         # directory: there the marker files are only a cache of the answer.
@@ -1277,7 +1308,9 @@ class Scheduler(StateProvider, threading.Thread):
                 # running
                 return await self._wait_for_job_process(job, process)
 
-        # If not done or running, start the job
+        # If not done or running, start the job (unless another scheduler
+        # starts another run meanwhile, see aio_start)
+        job._start_after_run = self._run_on_disk(job)
         if not job.state.finished() or job.scheduler_state.is_error():
             # OK, we can reset the job state to run afresh if needed (i.e.
             # error state)
@@ -1317,7 +1350,7 @@ class Scheduler(StateProvider, threading.Thread):
                             job.state,
                         )
                     break  # Exit loop on success
-                except GracefulTimeout:
+                except (GracefulTimeout, RunSuperseded):
                     # Just re-raise
                     raise
                 except Exception:
@@ -1560,10 +1593,194 @@ class Scheduler(StateProvider, threading.Thread):
         if code is not None:
             job.exit_code = code
 
-        # Not holding the job lock: the marker is left as it is
-        state = self._final_state(job, process, code)
+        await self._aio_run_ended(job, process, self._final_state(job, process, code))
+
+    async def _aio_run_ended(
+        self, job: Job, process: "Process", state: JobState
+    ) -> JobState:
+        """End of a run of the job, in ``state``
+
+        Whether this scheduler started the process or re-attached to it, several
+        schedulers can wait for it (experiments sharing the job, a run of an
+        experiment re-attaching to the jobs of a previous one). Under the job
+        lock, the first one records the end of the run (and counts a timeout
+        as a retry); the others find it recorded. A resumable task that timed
+        out is then restarted (by one of them, see :meth:`aio_start`).
+
+        Raises:
+            GracefulTimeout: the job is restarted
+            RunSuperseded: another run of the job was started meanwhile
+        """
+        run = self._process_spec(process)
+        if await self._record_run_end(job, run, state) is None:
+            job._process = None
+            raise RunSuperseded()
+
         job.set_scheduler_state(state)
-        self.notify_job_state(job)  # Notify listeners of final state
+        if self._restarts_after(job, state):
+            self._restart_after_timeout(job)
+
+        self.notify_job_state(job)
+        return state
+
+    async def _recover_run_end(self, job: Job) -> None:
+        """Records the end of the last run of the job, if no scheduler did
+
+        This is the case when no experiment followed the job when its run ended
+        (they had all stopped). As when following it, the launcher is asked
+        how the run ended (SLURM terminates a job at its time limit, the job
+        then writes that it was cancelled), and the end is recorded under the
+        job lock — once, whatever the number of schedulers doing it — with a
+        timeout counted as a retry.
+        """
+        from experimaestro.connectors import Process
+
+        run = self._run_on_disk(job)
+        if run is None or _same_process(job.finalized_process, run):
+            return
+        if await job.aio_process() is not None:
+            # Still running: followed as usual
+            return
+
+        marker = JobState.from_path(job.path, job.name)
+        details = FailureDetails.from_path(job.path, job.name)
+        code = details.code if details is not None else None
+        ended = await Process.aio_ended(job.launcher.connector, run)
+        if ended is not None:
+            process, launcher_code = ended
+            if code is None:
+                code = launcher_code
+            state = self._final_state(job, process, code)
+        elif marker is not None:
+            state = marker
+        else:
+            # Nothing is known about how the run ended
+            return
+
+        logger.info(
+            "The run of job %s ended with no experiment following it (%s)",
+            job,
+            state,
+        )
+        job.exit_code = code
+        outcome = await self._record_run_end(job, run, state)
+        if outcome is None:
+            # Another run was started meanwhile: followed as usual
+            return
+        # Recorded by this scheduler or another one (the status and markers
+        # were then read again)
+        job.set_scheduler_state(state if outcome else job.state)
+
+    #: Delay (seconds) between two attempts to take the job lock to record the
+    #: end of a run (the run on disk is checked in between)
+    RUN_END_LOCK_POLL = 1.0
+
+    async def _record_run_end(
+        self, job: Job, run: dict | None, state: JobState
+    ) -> bool | None:
+        """Records the end of the run ``run`` of the job, under the job lock
+
+        The lock is taken with a timeout, the run on disk being checked between
+        two attempts: the master process of a newer run holds the job lock
+        while it runs.
+
+        Returns:
+            True if this scheduler recorded it, False if another one did, None
+            if another run of the job was started meanwhile
+        """
+        code = job.exit_code
+        while True:
+            if not self._is_current_run(job, run):
+                return None
+            lock = create_async_file_lock(job.lockpath, timeout=self.RUN_END_LOCK_POLL)
+            try:
+                await lock.acquire()
+            except filelock.Timeout:
+                continue
+
+            try:
+                outcome: bool | None = None
+
+                def record(j: Job) -> bool:
+                    nonlocal outcome
+                    if not self._is_current_run(j, run):
+                        return False
+                    if run is not None and _same_process(j.finalized_process, run):
+                        outcome = False
+                        return False
+
+                    outcome = True
+                    j.set_scheduler_state(state)
+                    j.exit_code = code
+                    # Only a timeout counts as a retry (it is the only
+                    # failure that restarts the job)
+                    if self._restarts_after(j, state):
+                        j.retry_count += 1
+                    j.finalized_process = run
+                    self._write_launcher_failure(j, code, state)
+                    return True
+
+                logger.debug("[job ended] Finalizing")
+                await job.finalize_status(callback=record, locked=True)
+                return outcome
+            finally:
+                await lock.release()
+
+    @staticmethod
+    def _process_spec(process: "Process") -> dict | None:
+        """Specification of a process (None if it has none)"""
+        try:
+            return process.tospec()
+        except NotImplementedError:
+            return None
+
+    @staticmethod
+    def _run_on_disk(job: Job) -> dict | None:
+        """Process (specification) of the last run of the job started, as
+        recorded in its status (None if none is)"""
+        from experimaestro.utils.atomic import read_json
+
+        try:
+            status = read_json(job.status_path)
+            # (status written before started_process existed: process is only
+            # kept while the run is live)
+            return status.get("started_process") or status.get("process")
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    @classmethod
+    def _is_current_run(cls, job: Job, run: dict | None) -> bool:
+        """Whether ``run`` is the last run of the job started (a status that
+        records no run says nothing against it)"""
+        on_disk = cls._run_on_disk(job)
+        return on_disk is None or (run is not None and _same_process(on_disk, run))
+
+    @staticmethod
+    def _restarts_after(job: Job, state: JobState) -> bool:
+        """Whether the job is restarted after its process ended in ``state``:
+        only a resumable task that timed out is (aio_submit_inner reports the
+        job when it has no retry left)"""
+        return (
+            state.is_error()
+            and state.failure_reason == JobFailureStatus.TIMEOUT
+            and job.resumable
+        )
+
+    @staticmethod
+    def _restart_after_timeout(job: Job) -> NoReturn:
+        """Restart a resumable task that timed out (its retry being counted)"""
+        logger.info(
+            "Resumable task %s timed out - restarting (attempt %d/%d)",
+            job,
+            job.retry_count,
+            job.max_retries,
+        )
+
+        # Clear cached process so aio_run() will create a new one
+        job._process = None
+
+        # aio_submit loops to restart the job
+        raise GracefulTimeout()
 
     async def aio_start(self, job: Job) -> JobState | None:  # noqa: C901
         """Start a job with full job starting logic
@@ -1607,11 +1824,13 @@ class Scheduler(StateProvider, threading.Thread):
                 return JobStateError(JobFailureStatus.DEPENDENCY)
 
         # We first lock the job before proceeding
+        self._check_start(job)
         async with DynamicDependencyLocks() as locks:
             logger.debug("[starting] Locking job %s", job)
             async with job.launcher.connector.async_lock(job.lockpath):
                 logger.debug("[starting] Locked job %s", job)
                 crashpoint("scheduler.job_lock_acquired")
+                self._check_start(job)
 
                 state = None
                 try:
@@ -1801,8 +2020,6 @@ class Scheduler(StateProvider, threading.Thread):
                     state,
                     code,
                 )
-                # The job lock is held: the launcher's explanation is recorded
-                self._write_launcher_failure(job, code, state)
 
             except JobError:
                 logger.error(
@@ -1829,49 +2046,20 @@ class Scheduler(StateProvider, threading.Thread):
             await locks.aio_job_finished(job)
 
         # Locks are released here after job completes
+        return await self._aio_run_ended(job, process, state)
 
-        # Finalize status: load from disk (carbon info), set state, increment retry_count
-        exit_code = job.exit_code
+    def _check_start(self, job: Job) -> None:
+        """Checks, before starting the job, that no other scheduler did since
+        this one decided to (in :meth:`aio_submit_inner`)
 
-        def finalize_callback(j: Job):
-            j.set_scheduler_state(state)
-            j.exit_code = exit_code
-            # Only a timeout counts as a retry (it is the only failure that
-            # restarts the job)
-            if (
-                state.is_error()
-                and state.failure_reason == JobFailureStatus.TIMEOUT
-                and j.resumable
-            ):
-                j.retry_count += 1
-
-        logger.debug("[job ended] Finalizing")
-        await job.finalize_status(callback=finalize_callback)
-
-        # Restart a resumable task that timed out (aio_submit_inner reports
-        # the job when it has no retry left)
-        if (
-            state.is_error()
-            and state.failure_reason == JobFailureStatus.TIMEOUT
-            and job.resumable
+        Raises:
+            RunSuperseded: the job is done, or another run was started
+        """
+        run = getattr(job, "_start_after_run", _NO_RUN)
+        if job.donepath.exists() or (
+            run is not _NO_RUN and not _same_process(self._run_on_disk(job), run)
         ):
-            logger.info(
-                "Resumable task %s timed out - restarting (attempt %d/%d)",
-                job,
-                job.retry_count,
-                job.max_retries,
-            )
-
-            # Clear cached process so aio_run() will create a new one
-            job._process = None
-
-            # Continue the loop to restart
-            raise GracefulTimeout()
-
-        # Job finished (success or non-recoverable error)
-        # Notify scheduler listeners of job state after job completes
-        self.notify_job_state(job)
-        return state
+            raise RunSuperseded()
 
     @staticmethod
     def _job_experiment(job: Job) -> tuple[str, str]:

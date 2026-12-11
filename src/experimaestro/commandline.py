@@ -317,7 +317,9 @@ class CommandLineJob(Job):
         atomic_write_json(self.pidpath, spec)
         crashpoint("scheduler.pid_written")
 
-        # Write status with process info
+        # Write status with process info (started_process identifies the run
+        # once it ended)
+        self.started_process = spec
         self.state = JobState.SCHEDULED
         atomic_write_json(self.status_path, self.state_dict())
 

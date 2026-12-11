@@ -633,6 +633,33 @@ class SlurmProcessWatcher(threading.Thread):
                                 break
 
 
+def _sacct_job(launcher: "SlurmLauncher", jobid: str) -> SlurmJobState | None:
+    """State of a SLURM job from the accounting (None if unknown)
+
+    Unlike the watcher (which lists the jobs of the current day), the job is
+    asked for by its ID: sacct then looks for it whenever it ran.
+    """
+    builder = launcher.connector.processbuilder()
+    builder.command = [
+        f"{launcher.binpath}/sacct",
+        "-n",
+        "-p",
+        f"--jobs={jobid}",
+        "--format=JobID,State,Start,End",
+    ]
+    handler = OutputCaptureHandler()
+    builder.detach = False
+    builder.stdout = Redirect.pipe(handler)
+    builder.environ = launcher.launcherenv
+    builder.start().wait()
+    for line in handler.output.decode("utf-8").splitlines():
+        fields = line.strip().split("|")
+        # The job itself (not its steps, e.g. <jobid>.batch)
+        if len(fields) >= 4 and fields[0] == str(jobid):
+            return SlurmJobState(*fields[1:4])
+    return None
+
+
 class BatchSlurmProcess(Process):
     """A batch slurm process"""
 
@@ -872,6 +899,19 @@ class BatchSlurmProcess(Process):
 
     def tospec(self):
         return {"type": "slurm", "pid": self.jobid, "options": self.launcher.key}
+
+    @classmethod
+    async def aio_fromspec_ended(
+        cls, connector: Connector, spec: dict[str, Any]
+    ) -> "tuple[BatchSlurmProcess, int] | None":
+        options = {k: v for k, v in spec.get("options", ())}
+        launcher = SlurmLauncher(connector=connector, **options)
+        state = await asyncio.to_thread(_sacct_job, launcher, spec["pid"])
+        if state is None or not state.finished():
+            return None
+        process = cls(launcher, spec["pid"])
+        process._last_state = state
+        return process, 0 if state.slurm_state == "COMPLETED" else 1
 
     @classmethod
     def fromspec(cls, connector: Connector, spec: dict[str, Any]):

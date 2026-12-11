@@ -8,6 +8,7 @@ CLI, another rank, …).
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -109,8 +110,10 @@ class Actors:
         crashpoints: str = "",
         token: dict | None = None,
         name: str = XP_NAME,
+        slurm: Path | None = None,
     ) -> subprocess.Popen:
-        """Starts an experiment process submitting ``tasks``"""
+        """Starts an experiment process submitting ``tasks`` (launched with
+        the fake SLURM whose commands are in ``slurm`` if given)"""
         spec: dict[str, Any] = {
             "tasks": [
                 {
@@ -122,6 +125,8 @@ class Actors:
         }
         if token is not None:
             spec["token"] = token
+        if slurm is not None:
+            spec["slurm"] = str(slurm)
         env = {
             **os.environ,
             ENV_CRASHPOINTS: crashpoints,
@@ -186,14 +191,26 @@ class Actors:
                 process.wait()
         for pidfile in self.workdir.glob("jobs/*/*/*.pid"):
             try:
-                self.job_pids.add(json.loads(pidfile.read_text())["pid"])
-            except (OSError, ValueError, KeyError):
+                spec = json.loads(pidfile.read_text())
+                if spec.get("type") == "local":
+                    self.job_pids.add(spec["pid"])
+            except (OSError, ValueError, KeyError, AttributeError):
                 pass
         for pid in self.job_pids:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
+
+
+@pytest.fixture
+def slurm(tmp_path) -> Path:
+    """Directory of fake SLURM commands (with their own job directory)"""
+    root = tmp_path / "fake-slurm"
+    (root / "slurm").mkdir(parents=True)
+    binpath = root / "bin"
+    shutil.copytree(Path(__file__).parents[1] / "launchers" / "bin", binpath)
+    return binpath
 
 
 @pytest.fixture

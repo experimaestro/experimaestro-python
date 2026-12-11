@@ -159,20 +159,31 @@ below), consolidates them.
 `Scheduler.aio_submit_inner` then `aio_start`:
 
 1. Recover the job directory from `folders` if needed; `load_from_disk`;
-   replay job events; return if DONE.
+   replay job events; return if DONE. If the last run started
+   (`status.json["started_process"]`) has ended but is not the one recorded
+   as finalized (`finalized_process`), no scheduler followed it when it ended:
+   ask its launcher how it ended (`Process.aio_ended`, e.g. `sacct -j` for
+   SLURM — a job terminated at its time limit wrote that it was cancelled)
+   and record its end as in *Job completion* step 3.
 2. If `<name>.pid` designates a live process: **re-attach** (wait for it,
-   holding no lock).
+   holding no lock; its end is handled as in *Job completion*). Otherwise,
+   remember the run recorded in `status.json` (`started_process`): the
+   decision to start is based on it.
 3. Otherwise wait for static dependencies, enter the dynamic dependency locks
    (held until the process exits), acquire the **job lock**, acquire tokens
    (under `ipc.lock`: re-read holders, purge orphans, create
-   `jobs/<task_id>@<hash>.json` atomically).
+   `jobs/<task_id>@<hash>.json` atomically). Before and after taking the job
+   lock: if `.done` exists or `status.json` records another run than the one
+   remembered at step 2, another scheduler acted meanwhile — do not start,
+   go back to step 1 (re-attach to its run).
 4. Under the job lock: create the directory, or remove its content if the job
    already ran (`status.json`) and is not resumable (but the job lock and `.experimaestro/`; not if it is a
    symlink, or if another scheduler ran the job meanwhile: `.done` or live
    `.pid`); delete old event files, unlink
    `.done`/`.failed`, write `status.json`; rotate logs on a resumable retry;
    write `params.json`, the script(s); launch; write `<name>.pid`, then
-   `status.json` (SCHEDULED); add the process to the token files; write
+   `status.json` (SCHEDULED, the process in `process` and `started_process` —
+   only the latter is kept once the run ended); add the process to the token files; write
    `locks.json`.
 5. Release the job lock and wait for the process exit code.
 
@@ -214,9 +225,16 @@ files.
    `.failed`, else the launcher's view (`get_job_state(code)`, e.g. SLURM
    TIMEOUT), else ERROR.
 2. Release tokens and dynamic dependency locks.
-3. `finalize_status` under the job lock: `load_from_disk`, apply the new
-   state, write `status.json` if changed. TIMEOUT + resumable + retries left →
-   restart.
+3. The same for a process this scheduler started or re-attached to — several
+   schedulers may wait for it. Under the job lock (taken with a timeout,
+   giving up as soon as `status.json` records a newer run, whose master holds
+   the lock): `load_from_disk`; if `status.json` records another run, go back
+   to *Job start* step 1; if it records this run as finalized
+   (`finalized_process`), another scheduler did it: take its retry count;
+   otherwise record the state, the launcher's explanation in `.failed`, count
+   a timeout as a retry, set `finalized_process`, write `status.json`.
+   TIMEOUT + resumable + retries left → restart (*Job start*, whose check
+   ensures that only one scheduler starts the next run).
 4. Write the experiment event; start `aio_settle`: run the hooks (task outputs
    drain up to `.done["task_outputs"]` lines, `on_completed` for DONE, folder
    archive for DONE) then mark the job as settled.

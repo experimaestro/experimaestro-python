@@ -366,6 +366,71 @@ def test_resumable_task_failure_is_not_a_retry():
         assert job.retry_count == 0
 
 
+class MockSlurmTimeoutProcess(MockTimeoutProcess):
+    """Process of a job terminated at its time limit: the job wrote that it
+    was cancelled (on SIGTERM), the launcher knows it timed out"""
+
+    def get_job_state(self, code: int) -> "JobState":
+        return JobStateError(JobFailureStatus.TIMEOUT, message="Time limit reached")
+
+
+class MockReattachedCommandLineJob(MockTimeoutMarkerCommandLineJob):
+    """Job whose first attempt was started by an earlier scheduler: the
+    scheduler finds its process running, and it then reaches its time limit"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reattached = False
+
+    async def aio_process(self):
+        if self.reattached:
+            return None
+        self.reattached = True
+
+        # The attempt of the earlier scheduler
+        from experimaestro.utils.asyncio import asyncThreadcheck
+
+        await asyncThreadcheck("execute", self.config.execute)
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.failedpath.write_text(json.dumps({"code": 15, "reason": "cancelled"}))
+        return MockSlurmTimeoutProcess(self.test_checkpoint_file, self.timeout_count)
+
+
+def test_resumable_task_reattached_restarts_after_timeout():
+    """A resumable task whose running process the scheduler found (started by
+    an earlier scheduler) is restarted when it times out"""
+    with TemporaryExperiment("resumable_reattached", timeout_multiplier=9) as xp:
+        job, checkpoint_file = _mock_job(
+            xp, MockReattachedCommandLineJob, max_retries=3, timeout_count=1
+        )
+
+        xp.submit(job)
+        assert job.wait() == JobState.DONE
+        assert job.reattached
+        # The reattached attempt, then the restart
+        assert int(checkpoint_file.read_text()) == 2
+        assert job.retry_count == 1
+
+
+def test_resumable_task_reattached_timeout_counts_as_retry():
+    """The timeout of a reattached process counts as a retry (and is recorded
+    in the .failed marker): with no retry left, the job is not restarted"""
+    with TemporaryExperiment("resumable_reattached_max", timeout_multiplier=9) as xp:
+        job, checkpoint_file = _mock_job(
+            xp, MockReattachedCommandLineJob, max_retries=1, timeout_count=2
+        )
+
+        xp.submit(job)
+        state = job.wait()
+        assert isinstance(state, JobStateError)
+        assert state.failure_reason == JobFailureStatus.TIMEOUT
+        assert int(checkpoint_file.read_text()) == 1
+        assert job.retry_count == 1
+        assert json.loads(job.failedpath.read_text())["reason"] == "timeout"
+
+    assert xp.failed
+
+
 def test_resumable_task_retries_exhausted_warning():
     """A job with no retry left is reported by a warning, whose action
     retries it anyway"""

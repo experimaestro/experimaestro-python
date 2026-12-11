@@ -660,6 +660,12 @@ class BaseJob:
         retry_count: Number of retries (timeouts of a resumable task)
         max_retries: Maximum number of retries (None if unknown)
         execution: Where the last run of the job runs or ran (None if unknown)
+        started_process: Process (specification) of the last run started,
+            kept after it ends (unlike ``process``)
+        finalized_process: Process (specification) of the last run whose end
+            a scheduler recorded: the end of a run is recorded once, by one of
+            the schedulers waiting for it (or, if none was, by the next one
+            loading the job)
     """
 
     @classmethod
@@ -685,6 +691,8 @@ class BaseJob:
     #: Why the job is still queued by its launcher (scheduled jobs only)
     pending: PendingInfo | None
     run_group_id: str | None
+    started_process: dict | None
+    finalized_process: dict | None
     _previous_carbon_metrics: Optional["CarbonMetricsData"]
     _progress: list
     events_count: int | None  # None = all events processed
@@ -712,6 +720,8 @@ class BaseJob:
         self._process_dict = None
         self.events_count: int | None = None
         self.run_group_id: str | None = None
+        self.started_process: dict | None = None
+        self.finalized_process: dict | None = None
         self._previous_carbon_metrics: "CarbonMetricsData | None" = None
 
     @property
@@ -952,6 +962,9 @@ class BaseJob:
             ],
             "process": self.process_state_dict(),
         }
+        for key in ("started_process", "finalized_process"):
+            if (value := getattr(self, key, None)) is not None:
+                result[key] = value
         # Include carbon_metrics if available
         carbon_metrics = getattr(self, "carbon_metrics", None)
         if carbon_metrics is not None:
@@ -1259,8 +1272,10 @@ class BaseJob:
 
     async def finalize_status(
         self,
-        callback: "Callable[[BaseJob], None] | None" = None,
+        callback: "Callable[[BaseJob], bool | None] | None" = None,
         cleanup_events: bool = False,
+        *,
+        locked: bool = False,
     ) -> bool:
         """Finalize job status: load from disk, apply callback, cleanup, and write.
 
@@ -1273,85 +1288,96 @@ class BaseJob:
 
         Args:
             callback: Optional function to modify job state after loading from disk.
-                      Called with the job as argument.
+                      Called with the job as argument; when it returns False,
+                      the status is left as it is on disk.
             cleanup_events: If True, cleanup event files (for job restart scenarios).
+            locked: True if the caller holds the job lock
 
         Returns:
             True if the status was written, False if unchanged.
         """
-        import json
         from experimaestro.locking import create_async_file_lock
 
+        if locked:
+            return self._finalize_status_locked(callback, cleanup_events)
         async with create_async_file_lock(self.lockpath):
-            # Load state from disk (gets carbon info, timestamps, etc.)
-            self.load_from_disk()
-            logger.debug(
-                "finalization: reading dict for %s: %s", self, self.state_dict()
-            )
+            return self._finalize_status_locked(callback, cleanup_events)
 
-            # Apply callback to modify job state
-            if callback is not None:
-                callback(self)
+    def _finalize_status_locked(
+        self,
+        callback: "Callable[[BaseJob], bool | None] | None",
+        cleanup_events: bool,
+    ) -> bool:
+        """Body of :meth:`finalize_status`, the job lock being held"""
+        import json
 
-            # Cleanup event files if requested (for restart scenarios)
-            if cleanup_events:
-                self._cleanup_event_files()
+        # Load state from disk (gets carbon info, timestamps, etc.)
+        self.load_from_disk()
+        logger.debug("finalization: reading dict for %s: %s", self, self.state_dict())
 
-                # Write carbon record if we have metrics but not yet written
-                if self.carbon_metrics is not None and not self.carbon_metrics.written:
-                    try:
-                        from experimaestro.carbon.storage import (
-                            CarbonRecord,
-                            CarbonStorage,
-                        )
+        # Apply callback to modify job state
+        if callback is not None and callback(self) is False:
+            return False
 
-                        workspace_path = self.path.parent.parent.parent
-                        record = CarbonRecord(
-                            job_id=self.identifier,
-                            task_id=self.task_id,
-                            started_at=serialize_timestamp(self.starttime) or "",
-                            ended_at=serialize_timestamp(self.endtime) or "",
-                            co2_kg=self.carbon_metrics.co2_kg,
-                            energy_kwh=self.carbon_metrics.energy_kwh,
-                            cpu_power_w=self.carbon_metrics.cpu_power_w,
-                            gpu_power_w=self.carbon_metrics.gpu_power_w,
-                            ram_power_w=self.carbon_metrics.ram_power_w,
-                            duration_s=self.carbon_metrics.duration_s,
-                            region=self.carbon_metrics.region,
-                        )
-                        storage = CarbonStorage(workspace_path)
-                        storage.write_record(record)
-                        self.carbon_metrics.written = True
-                        logger.debug(
-                            "Wrote carbon record for job %s from events",
-                            self.identifier,
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            "Failed to write carbon record for job %s: %s",
-                            self.identifier,
-                            e,
-                        )
+        # Cleanup event files if requested (for restart scenarios)
+        if cleanup_events:
+            self._cleanup_event_files()
 
-            # Read current state from disk for comparison
-            current_dict = None
-            if self.status_path.exists():
+            # Write carbon record if we have metrics but not yet written
+            if self.carbon_metrics is not None and not self.carbon_metrics.written:
                 try:
-                    current_dict = json.loads(self.status_path.read_text())
-                except (json.JSONDecodeError, OSError):
-                    pass
+                    from experimaestro.carbon.storage import (
+                        CarbonRecord,
+                        CarbonStorage,
+                    )
 
-            # Get new state
-            new_dict = self.state_dict()
+                    workspace_path = self.path.parent.parent.parent
+                    record = CarbonRecord(
+                        job_id=self.identifier,
+                        task_id=self.task_id,
+                        started_at=serialize_timestamp(self.starttime) or "",
+                        ended_at=serialize_timestamp(self.endtime) or "",
+                        co2_kg=self.carbon_metrics.co2_kg,
+                        energy_kwh=self.carbon_metrics.energy_kwh,
+                        cpu_power_w=self.carbon_metrics.cpu_power_w,
+                        gpu_power_w=self.carbon_metrics.gpu_power_w,
+                        ram_power_w=self.carbon_metrics.ram_power_w,
+                        duration_s=self.carbon_metrics.duration_s,
+                        region=self.carbon_metrics.region,
+                    )
+                    storage = CarbonStorage(workspace_path)
+                    storage.write_record(record)
+                    self.carbon_metrics.written = True
+                    logger.debug(
+                        "Wrote carbon record for job %s from events",
+                        self.identifier,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "Failed to write carbon record for job %s: %s",
+                        self.identifier,
+                        e,
+                    )
 
-            # Compare and write only if different
-            status_written = False
-            if current_dict != new_dict:
-                self.status_path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_json(self.status_path, new_dict)
-                status_written = True
+        # Read current state from disk for comparison
+        current_dict = None
+        if self.status_path.exists():
+            try:
+                current_dict = json.loads(self.status_path.read_text())
+            except (json.JSONDecodeError, OSError):
+                pass
 
-            return status_written
+        # Get new state
+        new_dict = self.state_dict()
+
+        # Compare and write only if different
+        status_written = False
+        if current_dict != new_dict:
+            self.status_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(self.status_path, new_dict)
+            status_written = True
+
+        return status_written
 
     def load_from_disk(self):
         """Load job state from disk, prioritizing marker files over status.json
@@ -1482,6 +1508,8 @@ class BaseJob:
 
         # Load process information
         self._process_dict = status_dict.get("process", None)
+        self.started_process = status_dict.get("started_process")
+        self.finalized_process = status_dict.get("finalized_process")
 
         # Load progress
         progress_list = status_dict.get("progress", [])

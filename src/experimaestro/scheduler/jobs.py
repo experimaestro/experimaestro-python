@@ -350,8 +350,10 @@ class Job(BaseJob, Resource):
         """
         old_state = self._scheduler_state
 
-        # Nothing changed
-        if old_state == new_state:
+        # Nothing changed (error states are equal whatever their reason)
+        if old_state == new_state and getattr(old_state, "failure_reason", None) == (
+            getattr(new_state, "failure_reason", None)
+        ):
             return
 
         self._scheduler_state = new_state
