@@ -371,3 +371,18 @@ def server_process_client(workdir: Path, **kwargs):
     )
     client.connect()
     return client
+
+
+def configure_test_file_watcher(max_poll_latency: float | None = 0.02):
+    """File watcher configuration of the test session
+
+    Polls every 10 ms, and sees any file change within 20 ms (instead of the
+    adaptive 0.2-30 s), so that tests do not wait for changes they caused.
+    """
+    from experimaestro.filewatcher import FileWatcherService
+
+    FileWatcherService.configure(
+        testing_mode=True,
+        polling_interval=0.01,
+        max_poll_latency=max_poll_latency,
+    )

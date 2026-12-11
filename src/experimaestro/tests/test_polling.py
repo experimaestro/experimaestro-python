@@ -236,7 +236,7 @@ class TestDirectoryWatch:
 
         assert len(watch._files) == 0
 
-    def test_adaptive_interval_increases(self, tmp_path):
+    def test_adaptive_interval_increases(self, tmp_path, adaptive_polling):
         """Test that polling interval increases when no changes
 
         Poll-only (source_factories=[]): this is about the poller's own

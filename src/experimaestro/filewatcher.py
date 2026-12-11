@@ -261,6 +261,10 @@ class PolledFile:
     path: Path
     last_size: int = 0
     poller: AdaptivePoller = field(default_factory=AdaptivePoller)
+    #: Whether the file has been seen: a file tracked before it is created
+    #: (e.g. the events of a job that has not started yet) is not deleted
+    #: until then
+    existed: bool = True
 
     # --- Delegate properties for backward compatibility ---
 
@@ -338,7 +342,8 @@ class PolledFile:
         """
         try:
             if not self.path.exists():
-                return None
+                return None if self.existed else False
+            self.existed = True
             current_size = self.path.stat().st_size
             if current_size != self.last_size:
                 self.last_size = current_size
@@ -936,14 +941,16 @@ class PollSource(ChangeSource):
         with self.lock:
             if path in self.files:
                 return
+            existed = path.exists()
             try:
-                size = path.stat().st_size if path.exists() else 0
+                size = path.stat().st_size if existed else 0
             except OSError:
                 size = 0
 
             polled = PolledFile(
                 path=path,
                 last_size=size,
+                existed=existed,
                 poller=AdaptivePoller(
                     min_interval=watch._min_poll_interval,
                     max_interval=watch._max_poll_interval,
@@ -992,7 +999,7 @@ class PollSource(ChangeSource):
             if polled.next_poll < next_wake:
                 next_wake = polled.next_poll
 
-        return max(0.1, next_wake - time.time())
+        return max(FileWatcherService._poll_floor, next_wake - time.time())
 
     @staticmethod
     def _read_dir_mtime(watch: DirectoryWatch) -> int | None:
@@ -1082,6 +1089,10 @@ class DirectoryWatch:
         self._on_created = on_created
         self._on_deleted = on_deleted
         self._on_dir_changed = on_dir_changed
+        if (latency := service._max_poll_latency) is not None:
+            min_poll_interval = min(min_poll_interval, latency)
+            max_poll_interval = min(max_poll_interval, latency)
+            hot_poll_interval = min(hot_poll_interval, latency)
         self._min_poll_interval = min_poll_interval
         self._max_poll_interval = max_poll_interval
         self._hot_window = hot_window
@@ -1327,7 +1338,7 @@ class DirectoryWatch:
                 continue
             if wanted is not None and wanted < next_sleep:
                 next_sleep = wanted
-        return max(0.1, next_sleep)
+        return max(FileWatcherService._poll_floor, next_sleep)
 
     def close(self) -> None:
         """Stop watching and release resources."""
@@ -1534,6 +1545,10 @@ class FileWatcherService:
     _watcher_type: WatcherType = WatcherType.AUTO
     _polling_interval: float = 1.0
     _testing_mode: bool = False
+    #: Shortest sleep of the poll loop, in seconds
+    _poll_floor: float = 0.1
+    #: If set, upper bound of the poll intervals of every file (tests)
+    _max_poll_latency: float | None = None
 
     @classmethod
     def instance(cls) -> FileWatcherService:
@@ -1563,14 +1578,23 @@ class FileWatcherService:
         watcher_type: WatcherType = WatcherType.AUTO,
         polling_interval: float = 1.0,
         testing_mode: bool = False,
+        max_poll_latency: float | None = None,
     ) -> None:
         """Configure the service. Must be called before first use.
 
         If an instance already exists, it will be reset.
+
+        :param max_poll_latency: if set (tests), every file is polled at least
+            this often, and the poll loop sleeps at most this long: a change
+            is then seen within this delay even when no event source reports
+            it (by default, up to the hot or minimum poll interval of the
+            watch, 0.2-0.5 s)
         """
         cls._watcher_type = watcher_type
         cls._polling_interval = polling_interval
         cls._testing_mode = testing_mode
+        cls._max_poll_latency = max_poll_latency
+        cls._poll_floor = 0.1 if max_poll_latency is None else max_poll_latency
 
         # Reset existing instance to apply new settings
         if cls._instance is not None:

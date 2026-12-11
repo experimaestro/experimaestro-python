@@ -17,6 +17,7 @@ from threading import Event
 
 import pytest
 
+from experimaestro.tests.utils import configure_test_file_watcher
 from experimaestro.filewatcher import (
     AsyncEventBridge,
     FileFollower,
@@ -39,10 +40,12 @@ def reset_service():
     FileWatcherService.reset()
     AsyncEventBridge.reset()
     # Ensure testing mode
-    FileWatcherService.configure(testing_mode=True, polling_interval=0.01)
+    configure_test_file_watcher()
     yield
     FileWatcherService.reset()
     AsyncEventBridge.reset()
+    # Back to the configuration of the test session (see conftest.py)
+    configure_test_file_watcher()
 
 
 # =============================================================================
@@ -73,7 +76,7 @@ class TestSingletonConfiguration:
     def test_testing_mode_uses_polling(self):
         """testing_mode=True uses polling observer"""
         FileWatcherService.reset()
-        FileWatcherService.configure(testing_mode=True, polling_interval=0.01)
+        configure_test_file_watcher()
         svc = FileWatcherService.instance()
         # In testing mode, the observer should be a PollingObserver
         from watchdog.observers.polling import PollingObserver
@@ -151,11 +154,41 @@ class TestDirectoryWatchingBasic:
         )
 
         try:
-            time.sleep(0.1)
+            watch.add_file(test_file)
             test_file.unlink()
 
-            if delete_event.wait(timeout=3.0):
-                assert any(p.name == "test.txt" for p in deleted)
+            assert delete_event.wait(timeout=3.0), "Deletion not detected"
+            assert any(p.name == "test.txt" for p in deleted)
+        finally:
+            watch.close()
+
+    def test_file_tracked_before_creation(self, tmp_path):
+        """A file tracked before it exists (e.g. the events of a job that has
+        not started yet) is not reported as deleted, and its content is seen
+        once created"""
+        changes = []
+        deleted = []
+        change_event = Event()
+        delete_event = Event()
+
+        test_file = tmp_path / "later.txt"
+        svc = FileWatcherService.instance()
+        watch = svc.watch_directory(
+            tmp_path,
+            on_change=lambda p: (changes.append(p), change_event.set()),
+            on_deleted=lambda p: (deleted.append(p), delete_event.set()),
+        )
+
+        try:
+            watch.add_file(test_file)
+            # Several poll intervals (0.02 s in tests) before the creation
+            assert not delete_event.wait(timeout=0.2), "Reported as deleted"
+
+            test_file.write_text("content")
+            assert change_event.wait(timeout=3.0), "Creation not detected"
+
+            test_file.unlink()
+            assert delete_event.wait(timeout=3.0), "Deletion not detected"
         finally:
             watch.close()
 

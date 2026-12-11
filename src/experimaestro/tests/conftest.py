@@ -320,6 +320,17 @@ def reset_scheduler():
     ResourcePoller.reset()
 
 
+@pytest.fixture
+def adaptive_polling():
+    """Polls with the adaptive intervals of normal use (for the tests of the
+    adaptive polling itself)"""
+    from experimaestro.tests.utils import configure_test_file_watcher
+
+    configure_test_file_watcher(max_poll_latency=None)
+    yield
+    configure_test_file_watcher()
+
+
 def pytest_configure(config):
     # Note: sys._called_from_test is set at module level (top of file)
     # to ensure it's set before any imports that check for it
@@ -327,9 +338,9 @@ def pytest_configure(config):
     _install_protocol_check()
 
     # Enable testing mode with polling for reliable file watching in tests
-    from experimaestro.filewatcher import FileWatcherService
+    from experimaestro.tests.utils import configure_test_file_watcher
 
-    FileWatcherService.configure(testing_mode=True, polling_interval=0.01)
+    configure_test_file_watcher()
 
 
 def pytest_unconfigure(config):

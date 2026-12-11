@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from experimaestro.tests.utils import configure_test_file_watcher
 from experimaestro.filewatcher import (
     AsyncEventBridge,
     ChangeSource,
@@ -40,10 +41,13 @@ from experimaestro.filewatcher import (
 def reset_service():
     FileWatcherService.reset()
     AsyncEventBridge.reset()
-    FileWatcherService.configure(testing_mode=True, polling_interval=0.01)
+    # The adaptive poll intervals are tested here
+    configure_test_file_watcher(max_poll_latency=None)
     yield
     FileWatcherService.reset()
     AsyncEventBridge.reset()
+    # Back to the configuration of the test session (see conftest.py)
+    configure_test_file_watcher()
 
 
 def wait_for(predicate, timeout: float = 5.0) -> bool:
