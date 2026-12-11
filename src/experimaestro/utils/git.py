@@ -33,92 +33,35 @@ def get_git_info(cwd: Path | None = None) -> dict | None:
     if cwd is None:
         cwd = Path.cwd()
 
-    try:
-        # Check if this is a git repository
-        result = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=False,
+    def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args], capture_output=True, text=True, cwd=cwd, check=check
         )
+
+    try:
+        # Root of the repository (fails outside of a work tree)
+        result = git("rev-parse", "--show-toplevel", check=False)
         if result.returncode != 0:
             logger.debug("Not a git repository: %s", cwd)
             return None
+        path = result.stdout.strip()
 
-        # Get the root of the repository
-        path = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
+        # Commit (fails if there is no commit yet)
+        fields = git(
+            "log", "-1", "--format=%H%x00%h%x00%s%x00%an <%ae>%x00%aI"
+        ).stdout.rstrip("\n")
+        commit, commit_short, message, author, date = fields.split("\0")
 
-        # Get full commit hash
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
-
-        # Get short commit hash
-        commit_short = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
-
-        # Get current branch (may be None for detached HEAD)
-        branch_result = subprocess.run(
-            ["git", "symbolic-ref", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=False,
-        )
-        branch = branch_result.stdout.strip() if branch_result.returncode == 0 else None
-
-        # Check if working directory is dirty
-        dirty_result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        )
-        dirty = bool(dirty_result.stdout.strip())
-
-        # Get commit message (first line)
-        message = subprocess.run(
-            ["git", "log", "-1", "--format=%s"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
-
-        # Get commit author
-        author = subprocess.run(
-            ["git", "log", "-1", "--format=%an <%ae>"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
-
-        # Get commit date in ISO format
-        date = subprocess.run(
-            ["git", "log", "-1", "--format=%aI"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.strip()
+        # Branch (None for a detached HEAD) and uncommitted changes, including
+        # untracked files
+        branch = None
+        dirty = False
+        for line in git("status", "--porcelain=v2", "--branch").stdout.splitlines():
+            if line.startswith("# branch.head "):
+                head = line.removeprefix("# branch.head ")
+                branch = None if head == "(detached)" else head
+            elif not line.startswith("#"):
+                dirty = True
 
         return {
             "path": path,

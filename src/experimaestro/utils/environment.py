@@ -9,6 +9,7 @@ when experiments are run, including:
 """
 
 import json
+import os
 import sys
 import logging
 from dataclasses import dataclass, field
@@ -138,7 +139,7 @@ def _without_credentials(url: str) -> str:
     return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
 
 
-def _editable_info(dist: Distribution, direct_url: dict[str, Any]) -> dict | None:
+def _editable_info(name: str, version: str, direct_url: dict[str, Any]) -> dict | None:
     """Version, path and git state of a package in editable mode (otherwise None)"""
     url = direct_url.get("url", "")
     if not direct_url.get("dir_info", {}).get("editable", False):
@@ -147,23 +148,53 @@ def _editable_info(dist: Distribution, direct_url: dict[str, Any]) -> dict | Non
         return None
     path = Path(url2pathname(url.removeprefix("file://")))
     return {
-        "version": dist.metadata["Version"],
+        "version": version,
         "path": str(path),
         "git": get_git_info(path),
     }
 
 
-def _git_package_info(dist: Distribution, direct_url: dict[str, Any]) -> dict | None:
+def _git_package_info(version: str, direct_url: dict[str, Any]) -> dict | None:
     """Version, repository and commit of a package from git (otherwise None)"""
     vcs_info = direct_url.get("vcs_info", {})
     if vcs_info.get("vcs") != "git":
         return None
     return {
-        "version": dist.metadata["Version"],
+        "version": version,
         "url": _without_credentials(direct_url.get("url", "")),
         "commit": vcs_info.get("commit_id"),
         "requested_revision": vcs_info.get("requested_revision"),
     }
+
+
+#: Name, version and PEP 610 information of the installed distributions, by
+#: path and modification time of their metadata directory (parsing the
+#: metadata of every package takes about 0.1 s)
+_DISTRIBUTIONS: dict[tuple[str, int], tuple[str, str, dict[str, Any]]] = {}
+
+
+def _distribution(dist: Distribution) -> tuple[str, str, dict[str, Any]]:
+    path = getattr(dist, "_path", None)
+    key = None
+    if path is not None:
+        try:
+            key = (str(path), os.stat(path).st_mtime_ns)
+        except OSError:
+            pass
+        else:
+            if (info := _DISTRIBUTIONS.get(key)) is not None:
+                return info
+
+    metadata = dist.metadata
+    info = (metadata["Name"], metadata["Version"], _direct_url(dist))
+    if key is not None:
+        _DISTRIBUTIONS[key] = info
+    return info
+
+
+def _distributions() -> list[tuple[str, str, dict[str, Any]]]:
+    """Name, version and PEP 610 information of the installed distributions"""
+    return [_distribution(dist) for dist in distributions()]
 
 
 def get_environment_info() -> dict:
@@ -182,14 +213,11 @@ def get_environment_info() -> dict:
     editable_packages = {}
     git_packages = {}
 
-    for dist in distributions():
-        name = dist.metadata["Name"]
-        packages[name] = dist.metadata["Version"]
-
-        direct_url = _direct_url(dist)
-        if editable := _editable_info(dist, direct_url):
+    for name, version, direct_url in _distributions():
+        packages[name] = version
+        if editable := _editable_info(name, version, direct_url):
             editable_packages[name] = editable
-        elif git_package := _git_package_info(dist, direct_url):
+        elif git_package := _git_package_info(version, direct_url):
             git_packages[name] = git_package
 
     return {
@@ -211,9 +239,9 @@ def get_editable_packages_git_info() -> dict:
         for packages installed in editable mode
     """
     return {
-        dist.metadata["Name"]: info
-        for dist in distributions()
-        if (info := _editable_info(dist, _direct_url(dist)))
+        name: info
+        for name, version, direct_url in _distributions()
+        if (info := _editable_info(name, version, direct_url))
     }
 
 
