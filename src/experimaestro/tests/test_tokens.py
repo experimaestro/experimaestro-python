@@ -9,6 +9,7 @@ from experimaestro.locking import create_file_lock
 
 import subprocess
 from experimaestro import Task, Param
+from experimaestro.scheduler.interfaces import JobStateRunning
 from experimaestro.tokens import CounterToken, TokenLockFile
 from .utils import (
     TemporaryExperiment,
@@ -16,6 +17,7 @@ from .utils import (
     timeout,
     get_times,
     get_times_frompath,
+    wait_for,
 )
 from .task_tokens import TokenTask
 from . import restart
@@ -49,8 +51,17 @@ def token_experiment(xp, token, ntasks=3):
         while task.__xpm__.job.scheduler_state.is_unscheduled():
             time.sleep(0.01)
 
-    # Wait a bit (ENHANCE: find a better way)
-    time.sleep(1)
+    # Wait until a job runs (it waits for the file): the scheduler launches
+    # a job as soon as it has its token, so that a job launched without the
+    # token would be launched by now (the running job took ~0.2 s to start)
+    jobs = [task.__xpm__.job for task in tasks]
+    wait_for(
+        lambda: any(isinstance(job.state, JobStateRunning) for job in jobs),
+        "a running job",
+    )
+    if token is not None:
+        launched = [job for job in jobs if job.scheduler_state.running()]
+        assert len(launched) == 1, f"jobs launched with one token: {launched}"
 
     # Now any task can finish
     logging.info("%d tasks scheduled - waiting for completion", ntasks)
@@ -161,7 +172,14 @@ def test_token_monitor():
             task1 = run(xp1, 1, path, token)
             task2 = run(xp2, 2, path, token)
 
-            time.sleep(0.5)
+            # One job runs (see token_experiment), the other waits for the
+            # token
+            jobs = [task.__xpm__.job for task in (task1, task2)]
+            wait_for(
+                lambda: any(isinstance(job.state, JobStateRunning) for job in jobs),
+                "a running job",
+            )
+            assert sum(job.scheduler_state.running() for job in jobs) == 1
             path.write_text("Hello world")
 
         time1 = get_times(task1)

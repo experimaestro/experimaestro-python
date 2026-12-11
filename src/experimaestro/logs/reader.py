@@ -356,7 +356,7 @@ def render_log_slice(
     *,
     before: int | None = None,
     generation: int | None = None,
-    tail_bytes: int = PAGE_SIZE,
+    tail_bytes: int | None = None,
 ) -> dict:
     """Render a slice of a log from its bytes
 
@@ -369,7 +369,8 @@ def render_log_slice(
             previous read) instead
         generation: the ``generation`` returned by the previous read: the end
             of the log is read when the file was replaced since
-        tail_bytes: how many bytes to read when tailing.
+        tail_bytes: how many bytes to read when tailing (default
+            :data:`PAGE_SIZE`).
 
     Returns a dict ``{content, partial, offset, start, size, generation,
     tail}`` (the log being rendered as a terminal would, see
@@ -427,7 +428,9 @@ def render_log_slice(
         # Goes back to lines already sent as completed: read the end again
         tail = screen.clamped
     if tail:
-        before_lines, screen, data_start, start = _read_end(source, size, tail_bytes)
+        before_lines, screen, data_start, start = _read_end(
+            source, size, PAGE_SIZE if tail_bytes is None else tail_bytes
+        )
     completed, pending, pending_offset = _pending(screen)
     return {
         **result,

@@ -53,11 +53,19 @@ async def test_nested_progress_folded(ui):
     ]
 
 
-#: A log longer than what is read when opening it
-LONG_LOG = [f"line {i:05d} {'x' * 10}" for i in range(20_000)]
+#: A log longer than what is read when opening it (three pages of 16 KiB,
+#: see small_log_pages)
+LONG_LOG = [f"line {i:05d} {'x' * 10}" for i in range(2_000)]
 
 
-async def test_earlier_lines_loaded(ui, provider):
+@pytest.fixture
+def small_log_pages(monkeypatch):
+    """Logs are read by pages of 16 KiB (instead of 128 KiB), so that a short
+    log spans several pages (each page shown again redraws the whole log)"""
+    monkeypatch.setattr("experimaestro.logs.reader.PAGE_SIZE", 16 * 1024)
+
+
+async def test_earlier_lines_loaded(ui, provider, small_log_pages):
     """The end of a log is shown first; scrolling up loads the earlier lines,
     up to the start of the log"""
     path = log_file(provider, "pkg.Learn", LEARN_DONE, "stderr")
