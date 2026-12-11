@@ -5,9 +5,11 @@ it with key presses, reading back what the widgets display. Data is loaded by
 thread workers, so every interaction is followed by :meth:`TuiDriver.settle`.
 """
 
+import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Literal
+from unittest import mock
 
 from rich.text import Text
 from textual.pilot import Pilot
@@ -83,6 +85,11 @@ class RecordingUI(ExperimaestroUI):
         super().notify(message, severity=severity, **kwargs)
 
 
+async def _yield_to_threads(min_sleep: float = 0, max_sleep: float = 1) -> None:
+    """Replaces textual's wait_for_idle (see TuiDriver.__aenter__)"""
+    await asyncio.sleep(0.002)
+
+
 class TuiDriver:
     name = "tui"
 
@@ -94,6 +101,15 @@ class TuiDriver:
         self._experiment: str | None = None
 
     async def __aenter__(self) -> "TuiDriver":
+        # Pilot.pause() (also used by press, click...) waits until the process
+        # looks idle (CPU time compared to wall time, up to 1 s): the
+        # scheduler, file watcher and pipe server threads keep the process
+        # busy, so that each pause took 0.1-0.5 s. The driver waits instead
+        # for explicit conditions (workers done, screen messages processed,
+        # see settle), and yields briefly so that other threads deliver
+        self._stack.enter_context(
+            mock.patch("textual.pilot.wait_for_idle", _yield_to_threads)
+        )
         self.pilot = await self._stack.enter_async_context(
             self.app.run_test(size=(200, 60))
         )
