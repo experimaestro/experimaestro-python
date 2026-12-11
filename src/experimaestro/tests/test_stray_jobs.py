@@ -103,14 +103,18 @@ def test_stray_job_detection():
                 task2 = ControllableTask.C(value=2)
                 task2.submit()
 
-                # Give the scheduler a moment to process
-                time.sleep(0.5)
-
                 # Check for stray jobs using a fresh state provider
                 provider = WorkspaceStateProvider(workdir_path)
 
                 # The run is live: it may still submit task1
                 assert provider.get_stray_jobs() == []
+
+                # Once the new run is recorded, task1 is stray (and running)
+                def running_stray_jobs():
+                    stray_jobs, _ = provider.find_stray_jobs(include_unclosed=True)
+                    return [j for j in stray_jobs if j.state == JobState.RUNNING]
+
+                wait_for(running_stray_jobs, "a running stray job")
                 stray_jobs, _ = provider.find_stray_jobs(include_unclosed=True)
 
                 # At least the first task should be stray (running but not in current experiment)
@@ -153,7 +157,14 @@ def test_stray_job_detection():
                 task2_wait.write_text("done")
             task2_touch = task2_dry.touch
             if task2_touch.exists():
-                time.sleep(0.5)
+                # Let it end before the workspace is removed
+                wait_for(
+                    lambda: (
+                        any(task2_touch.parent.glob("*.done"))
+                        or any(task2_touch.parent.glob("*.failed"))
+                    ),
+                    "task2 to end",
+                )
 
 
 def test_running_state_detection():

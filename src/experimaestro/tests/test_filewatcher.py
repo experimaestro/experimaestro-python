@@ -372,7 +372,8 @@ class TestDirectoryWatchingBasic:
 
         # Modify after close
         test_file.write_text("modified")
-        time.sleep(0.5)
+        # Nothing to wait for: several polls (every 20 ms in the tests)
+        time.sleep(0.1)
 
         assert len(changes) == 0
 
@@ -915,5 +916,6 @@ class TestAsyncWatching:
         test_file = tmp_path / "test.txt"
         test_file.write_text("hello")
 
-        await asyncio.sleep(0.5)
+        # Nothing to wait for: several polls (every 10 ms in the tests)
+        await asyncio.sleep(0.1)
         assert len(events_received) == 0

@@ -625,7 +625,15 @@ class TestEventWatcher:
 
             # Create then delete events file (simulates finalization)
             events_file.touch()
-            time.sleep(0.7)  # the creation must be seen before the deletion
+            # The creation must be seen before the deletion
+            reader = provider._event_reader
+            wait_for(
+                lambda: (
+                    (watch := reader._find_watcher(events_file)) is not None
+                    and events_file in watch._files
+                ),
+                "the events file to be tracked",
+            )
             events_file.unlink()
             wait_for(
                 lambda: any(
