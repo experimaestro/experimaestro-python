@@ -50,7 +50,8 @@ JSONRPC_VERSION = "2.0"
 #
 # 3.0: the requests are the remote methods of the state providers (see
 # remote_method.py), encoded from their type hints
-PROTOCOL_VERSION = "3.0"
+# 3.1: streamed answers (PARTIAL_RESULT notifications), iter_jobs
+PROTOCOL_VERSION = "3.1"
 
 #: The first experimaestro version speaking each major protocol version. When
 #: the major version changes, add the next minor version after the last
@@ -85,6 +86,10 @@ class NotificationMethod(str, Enum):
 
     # Generic state event notification (serialized dataclass)
     STATE_EVENT = "notification.state_event"
+
+    # A part of the answer to a request whose answer is streamed (``id``: the
+    # request, ``result``: the part), sent before the answer itself
+    PARTIAL_RESULT = "notification.partial_result"
 
     # Control notifications
     FILE_CHANGED = "notification.file_changed"

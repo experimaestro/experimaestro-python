@@ -1,10 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { Badge, Button, Dropdown, Modal, Form, Table } from "react-bootstrap";
+import { Badge, Button, Dropdown, Modal, Form, Spinner, Table } from "react-bootstrap";
 
 import TaskJobs, { JOB_ACTIONS, JOB_COLUMNS, JobAction, jobActions } from "./TaskJobs";
 import JobModal, { JobTab } from "./JobModal";
 import client, { JobsFilterResult } from "./client";
-import { Job } from "./reducers";
+import { Job, jobsKey } from "./reducers";
 import { useMessages } from "./ui/messages";
 import { copyToClibpoard } from "./clipboard";
 import { useAppSelector, useNavigate } from "./store";
@@ -154,6 +154,12 @@ export default () => {
   const currentExperiment = useAppSelector((state) => state.db.currentExperiment);
   const currentRun = useAppSelector((state) => state.db.currentRun);
   const route = useAppSelector((state) => state.db.route);
+  // The jobs shown are still coming (by batches)
+  const loading = useAppSelector(
+    ({ db }) =>
+      db.jobsLoading.includes(jobsKey(db.currentExperiment, db.currentRun)) ||
+      (db.currentRun === null && db.jobsLoading.includes(jobsKey(null, null))),
+  );
   const navigate = useNavigate();
   const searchInput = useRef<HTMLInputElement>(null);
   // The job under the pointer, target of the action keys
@@ -599,6 +605,13 @@ export default () => {
           </Modal>
         )}
 
+        {loading && (
+          <div className="jobs-loading small text-muted mb-2" role="status">
+            <Spinner animation="border" size="sm" className="me-2" />
+            Loading the jobs…
+            {jobs.ids.length > 0 && ` (${jobs.ids.length} so far)`}
+          </div>
+        )}
         <Table hover responsive className="align-middle jobs-table">
           <thead>
             <tr>
@@ -655,7 +668,7 @@ export default () => {
             })
           )}
         </Table>
-        {filteredJobs.length === 0 && (
+        {filteredJobs.length === 0 && !loading && (
           <p className="text-muted">No jobs match the current filter.</p>
         )}
         <JobModal />

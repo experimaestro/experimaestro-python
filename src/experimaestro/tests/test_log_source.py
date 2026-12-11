@@ -44,7 +44,8 @@ class Renderer:
                 "offset": offset,
                 "before": before,
                 "generation": generation,
-            }
+            },
+            0,
         )
         self.requests += 1
         self.sent += len(json.dumps(answer))

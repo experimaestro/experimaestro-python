@@ -11,6 +11,8 @@ methods, then transformed into the frontend (camelCase) format.
 
 import asyncio
 import logging
+import threading
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from fastapi import WebSocket
@@ -40,6 +42,9 @@ from experimaestro.scheduler.jobs import JobDependency
 from experimaestro.scheduler.interfaces import BaseJob, BaseExperiment, BaseService
 
 logger = logging.getLogger("xpm.webui.websocket")
+
+#: Ends the items read in a thread (see WebSocketHandler._iterate_in_thread)
+_END = object()
 
 #: Toast (Bootstrap) severity of each job operation outcome
 _TOAST_SEVERITY = {"info": "success", "warning": "warning", "error": "danger"}
@@ -468,6 +473,12 @@ class WebSocketHandler:
             {"type": "quit"}
 
         Server -> Client:
+            {"type": "jobs.add", "payload": {"experimentId": "...", "runId": "...",
+                                            "jobs": [{...}, ...]}}
+                (answer to jobs/refresh, by batches as the jobs are read)
+            {"type": "jobs.loaded", "payload": {"experimentId": "...",
+                                               "runId": "..."}}
+                (end of the answer to jobs/refresh; the ids as requested)
             {"type": "job.add", "payload": {...}}
             {"type": "job.update", "payload": {...}}
             {"type": "experiment.add", "payload": {...}}
@@ -682,23 +693,21 @@ class WebSocketHandler:
             watched.update(event_filter.experiments)
         self.state_provider.watch(self, watched)
 
-    def _serialize_jobs_for_experiment(
+    def _experiment_job_batches(
         self,
         experiment_id: str,
         run_id: str | None = None,
         *,
         refresh: bool = False,
-    ) -> list[dict[str, Any]]:
-        """Serialize jobs of an experiment, enriched with tags/deps/submit time.
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Serialized jobs of an experiment run, by batches as they are read,
+        enriched with tags/deps/submit time.
 
         Used for offline (MockJob) providers, where the state_dict alone does not
         carry experiment-specific tags, dependencies or submit time.
         """
         from experimaestro.scheduler.interfaces import serialize_timestamp
 
-        jobs = self.state_provider.get_jobs(
-            experiment_id, run_id=run_id, refresh=refresh
-        )
         tags_map = (
             self.state_provider.get_tags_map(experiment_id, run_id, refresh=refresh)
             or {}
@@ -715,10 +724,9 @@ class WebSocketHandler:
             )
             or {}
         )
-
         experiment = self.state_provider.get_experiment(experiment_id)
-        payloads = []
-        for job in jobs:
+
+        def serialize(job: BaseJob) -> dict[str, Any]:
             jid = job.identifier
             info = job_info.get(jid)
             submitted = (
@@ -726,18 +734,20 @@ class WebSocketHandler:
                 if info and info.timestamp is not None
                 else None
             )
-            payloads.append(
-                serialize_job(
-                    job,
-                    tags=list(tags_map.get(jid, {}).items()),
-                    depends_on=deps_map.get(jid, []),
-                    experiment_ids=[experiment_id],
-                    submitted=submitted,
-                    experiment=experiment,
-                    provider=self.state_provider,
-                )
+            return serialize_job(
+                job,
+                tags=list(tags_map.get(jid, {}).items()),
+                depends_on=deps_map.get(jid, []),
+                experiment_ids=[experiment_id],
+                submitted=submitted,
+                experiment=experiment,
+                provider=self.state_provider,
             )
-        return payloads
+
+        for jobs in self.state_provider.iter_jobs(
+            experiment_id, run_id, refresh=refresh
+        ):
+            yield [serialize(job) for job in jobs]
 
     async def _in_thread(self, function, *args):
         """Run blocking state provider reads outside the event loop
@@ -748,47 +758,92 @@ class WebSocketHandler:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, function, *args)
 
-    def _jobs_payloads(
+    async def _iterate_in_thread(self, function, *args) -> AsyncIterator[Any]:
+        """The items of the iterator returned by ``function(*args)``, read
+        outside the event loop (see :meth:`_in_thread`) as they come
+
+        The reading stops when the iteration does (e.g. the connection is
+        closed).
+        """
+        loop = asyncio.get_running_loop()
+        items: asyncio.Queue = asyncio.Queue()
+        stop = threading.Event()
+
+        def put(item, error=None):
+            try:
+                loop.call_soon_threadsafe(items.put_nowait, (item, error))
+            except RuntimeError:  # the event loop is closed
+                stop.set()
+
+        def produce():
+            try:
+                for item in function(*args):
+                    if stop.is_set():
+                        return
+                    put(item)
+            except Exception as e:
+                put(_END, e)
+            else:
+                put(_END)
+
+        loop.run_in_executor(None, produce)
+        try:
+            while True:
+                item, error = await items.get()
+                if item is _END:
+                    if error is not None:
+                        raise error
+                    return
+                yield item
+        finally:
+            stop.set()
+
+    def _job_batches(
         self, experiment_id: str | None, run_id: str | None, refresh: bool
-    ) -> list[dict[str, Any]]:
-        """Jobs of an experiment run (or of all the experiments)"""
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Jobs of an experiment run (or of all the experiments), by batches
+        as they are read"""
         if experiment_id:
-            return self._serialize_jobs_for_experiment(
+            yield from self._experiment_job_batches(
                 experiment_id, run_id, refresh=refresh
             )
-        if self._scheduler:
+        elif self._scheduler:
             # Active mode: get jobs from scheduler (live Job objects)
-            return [serialize_live_job(job) for job in self._scheduler.jobs.values()]
-        # Monitoring mode: get from state provider (MockJob objects)
-        return [
-            job
-            for exp in self.state_provider.get_experiments(refresh=refresh)
-            for job in self._serialize_jobs_for_experiment(
-                exp.experiment_id, refresh=refresh
-            )
-        ]
+            yield [serialize_live_job(job) for job in self._scheduler.jobs.values()]
+        else:
+            # Monitoring mode: get from state provider (MockJob objects)
+            for exp in self.state_provider.get_experiments(refresh=refresh):
+                yield from self._experiment_job_batches(
+                    exp.experiment_id, refresh=refresh
+                )
 
     async def _send_jobs(
         self, websocket: WebSocket, payload: dict[str, Any], *, refresh: bool
     ):
+        """Send the jobs by batches as they are read (``jobs.add``), then
+        ``jobs.loaded`` (also when reading them failed)"""
         # The connection now watches this experiment (all without one); set
         # first, so that a remote provider receives its events when reading
         experiment_id = payload.get("experimentId")
+        run_id = payload.get("runId")
         event_filter = self.filters.get(websocket)
         if event_filter is not None:
             event_filter.watch(None if experiment_id is None else {experiment_id})
             await self._in_thread(self._update_watch)
 
-        jobs = await self._in_thread(
-            self._jobs_payloads,
-            payload.get("experimentId"),
-            payload.get("runId"),
-            refresh,
-        )
-        if event_filter is not None:
-            event_filter.add_jobs(job["jobId"] for job in jobs)
-        for job in jobs:
-            await websocket.send_json({"type": "job.add", "payload": job})
+        # The request, as sent by the client (which tells its answers apart)
+        request = {"experimentId": experiment_id, "runId": run_id}
+        try:
+            async for jobs in self._iterate_in_thread(
+                self._job_batches, experiment_id, run_id, refresh
+            ):
+                if event_filter is not None:
+                    event_filter.add_jobs(job["jobId"] for job in jobs)
+                await websocket.send_json(
+                    {"type": "jobs.add", "payload": {**request, "jobs": jobs}}
+                )
+        finally:
+            await websocket.send_json({"type": "jobs.loaded", "payload": request})
 
     async def _handle_jobs(self, websocket: WebSocket, payload: dict[str, Any]):
         """Send the jobs of an experiment run (all experiments by default)

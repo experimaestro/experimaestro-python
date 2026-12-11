@@ -53,6 +53,10 @@ class RemoteMethodSpec:
     #: argument is false): the client then drops its cached answers, as the
     #: local providers do
     mutates: bool = False
+    #: Whether the method returns an iterator, whose items are sent as they
+    #: come (partial answers, see the server); the answer type is then the
+    #: type of the items
+    stream: bool = False
     #: Encoding options (e.g. ``experiments="summary"``)
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -92,7 +96,11 @@ class RemoteMethodSpec:
             adapters[name] = self._adapter(hints[name], f"{self.attr}({name})")
         if "return" not in hints:
             raise TypeError(f"{self.attr}: no type hint for the answer")
-        adapters["return"] = self._adapter(hints["return"], f"{self.attr} answer")
+        answer = hints["return"]
+        if self.stream:
+            # Iterator[X]: the answers are the items
+            (answer,) = typing.get_args(answer)
+        adapters["return"] = self._adapter(answer, f"{self.attr} answer")
         return adapters
 
     @staticmethod
@@ -146,6 +154,7 @@ def remote(
     server: str | None = None,
     missing_job: Any = RAISE,
     mutates: bool = False,
+    stream: bool = False,
     **options,
 ):
     """Declares a method answered by the remote server
@@ -158,6 +167,10 @@ def remote(
             the server (by default, the request fails)
         mutates: Whether the request changes the workspace (see
             :attr:`RemoteMethodSpec.mutates`)
+        stream: Whether the method returns an iterator, whose items are sent
+            as they come (see :attr:`RemoteMethodSpec.stream`); for a server
+            that does not handle the request (an older version), the client
+            calls the method body instead (which may send other requests)
         options: Encoding options (see the server)
     """
 
@@ -176,6 +189,7 @@ def remote(
             function=function,
             missing_job=missing_job,
             mutates=mutates,
+            stream=stream,
             options=options,
         )
         setattr(function, "__remote__", spec)

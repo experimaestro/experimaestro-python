@@ -130,11 +130,16 @@ class StateProviderServer:
         #: the client keeps the job counts of all the experiments up to date
         self._event_filter = EventFilter(job_counts=True)
 
-        self._handlers: dict[str, Callable[[dict], Any]] = {
+        #: Request handlers, called with the parameters and the request id
+        self._handlers: dict[str, Callable[[dict, int], Any]] = {
             name: self._remote_handler(spec) for name, spec in remote_methods().items()
         }
-        self._handlers[RPCMethod.GET_SYNC_INFO.value] = self._handle_get_sync_info
-        self._handlers[RPCMethod.WATCH.value] = self._handle_watch
+        self._handlers[RPCMethod.GET_SYNC_INFO.value] = lambda params, _: (
+            self._handle_get_sync_info(params)
+        )
+        self._handlers[RPCMethod.WATCH.value] = lambda params, _: self._handle_watch(
+            params
+        )
 
     def start(self):
         """Start the server and begin processing requests
@@ -232,7 +237,9 @@ class StateProviderServer:
             )
         else:
             try:
-                response = create_success_response(request_id, handler(params))
+                response = create_success_response(
+                    request_id, handler(params, request_id)
+                )
             except TypeError as e:
                 logger.exception("Invalid request %s", method)
                 response = create_error_response(request_id, INVALID_PARAMS, str(e))
@@ -301,12 +308,24 @@ class StateProviderServer:
         """Handler of a remote method: decodes the arguments, calls the
         provider and encodes its answer"""
 
-        def handle(params: dict) -> Any:
+        def handle(params: dict, request_id: int) -> Any:
             answer = _Answer(self, spec)
             try:
                 # (the jobs given are read when decoding)
                 arguments = spec.decode_arguments(params, answer)
                 result = getattr(self.provider, spec.server_attr)(**arguments)
+                if spec.stream:
+                    # Each item is sent as it comes; the answer then ends
+                    # the stream
+                    for item in result:
+                        self._send_notification(
+                            NotificationMethod.PARTIAL_RESULT,
+                            {
+                                "id": request_id,
+                                "result": spec.encode_answer(item, answer),
+                            },
+                        )
+                    return None
             except JobNotFoundError:
                 if spec.missing_job is RAISE:
                     raise
@@ -334,10 +353,12 @@ class StateProviderServer:
         See :class:`~experimaestro.scheduler.event_filter.EventFilter`.
         """
         experiments = params.get("experiments")
+        # (from the experiments: reading the jobs themselves can take long,
+        # and the client then asks for them -- streamed, see iter_jobs)
         jobs = [
-            job.identifier
+            job_id
             for experiment_id in experiments or ()
-            for job in self.provider.get_jobs(experiment_id)
+            for job_id in self.provider.get_experiment_job_info(experiment_id)
         ]
         self._event_filter.watch(experiments, jobs)
 

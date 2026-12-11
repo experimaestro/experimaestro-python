@@ -1,6 +1,6 @@
 // Native WebSocket client for experimaestro WebUI
 import store from "./store"
-import { actions } from "./reducers"
+import { actions, jobsKey } from "./reducers"
 import { showMessage } from "./ui/messages"
 import { ExperimentGraph, GraphView, ViewParams } from "./dag/types"
 
@@ -187,6 +187,12 @@ class Client {
         case "job.add":
           store.dispatch(actions.addJob(payload));
           break;
+        case "jobs.add":
+          store.dispatch(actions.addJobs(payload.jobs));
+          break;
+        case "jobs.loaded":
+          store.dispatch(actions.jobsLoaded(jobsKey(payload.experimentId, payload.runId)));
+          break;
         case "job.update":
           store.dispatch(actions.updateJob(payload));
           break;
@@ -366,6 +372,7 @@ class Client {
     const payload: any = {};
     if (experimentId) payload.experimentId = experimentId;
     if (runId) payload.runId = runId;
+    store.dispatch(actions.jobsLoading(jobsKey(experimentId ?? null, runId ?? null)));
     this.send("refresh", payload);
   }
 
@@ -377,6 +384,7 @@ class Client {
     const payload: any = {};
     if (experimentId) payload.experimentId = experimentId;
     if (runId) payload.runId = runId;
+    store.dispatch(actions.jobsLoading(jobsKey(experimentId, runId)));
     this.send("jobs", payload);
   }
 

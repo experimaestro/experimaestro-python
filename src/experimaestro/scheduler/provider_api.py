@@ -20,7 +20,7 @@ providers are in :mod:`~experimaestro.scheduler.state_provider`.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -141,6 +141,23 @@ class RemoteAPI(ABC):
 
         Returns:
             The job if found, None otherwise
+        """
+
+    @abstractmethod
+    def iter_jobs(
+        self,
+        experiment_id: str,
+        run_id: str | None = None,
+        *,
+        refresh: bool = False,
+    ) -> Iterator[list[BaseJob]]:
+        """The jobs of an experiment run (None: the current run), by batches
+        as they are read
+
+        The same jobs as ``get_jobs(experiment_id, run_id)``, for the UIs
+        showing them as they come: a cached answer comes in one batch; read
+        from the workspace (or a remote one), the jobs come by batches while
+        they are read.
         """
 
     @abstractmethod

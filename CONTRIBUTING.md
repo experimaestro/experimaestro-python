@@ -170,6 +170,13 @@ class RemoteAPI(ABC):
     ) -> tuple[bool, str]: ...
 ```
 
+A method returning an iterator is declared with `@remote(stream=True)` (type
+hint `Iterator[X]`): the server sends each item as it comes (a
+`notification.partial_result` with the request id, before the answer), and the
+client method yields them as they are received. For a server that does not
+handle it (an older version), the client calls the method body instead (e.g.
+`_fetch_job_batches` reads the jobs with `_fetch_jobs`, in one batch).
+
 Nothing else is written for the remote workspaces: the server handles the
 request by calling the method on its own provider, and the client gets a
 method sending it. The values are encoded by pydantic: primitives,

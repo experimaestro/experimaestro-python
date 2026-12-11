@@ -61,6 +61,8 @@ class WebDriver:
         self._filter: list[str] | None = None
         self._experiment: str | None = None
         self._run: str | None = None
+        #: The job requests answered (experiment and run, as requested)
+        self.jobs_loaded: list[tuple[str | None, str | None]] = []
         #: Last connection state of the provider sent by the server
         self.connection: dict[str, Any] | None = None
 
@@ -88,6 +90,11 @@ class WebDriver:
                 self._runs[payload["experimentId"]] = payload["runs"]
             case "job.add":
                 self.jobs[payload["jobId"]] = payload
+            case "jobs.add":
+                for job in payload["jobs"]:
+                    self.jobs[job["jobId"]] = job
+            case "jobs.loaded":
+                self.jobs_loaded.append((payload["experimentId"], payload.get("runId")))
             case "job.update":
                 if payload["jobId"] in self.jobs:
                     self.jobs[payload["jobId"]].update(payload)

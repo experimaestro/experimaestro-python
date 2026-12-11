@@ -13,6 +13,7 @@ the remote state provider client:
 """
 
 import dataclasses
+import types
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ from experimaestro.scheduler.interfaces import (
     FailureDetails,
 )
 from experimaestro.scheduler.remote.remote_method import remote_methods
+from experimaestro.scheduler import state_provider
 from experimaestro.scheduler.state_provider import StateProvider
 from experimaestro.scheduler.state_status import ConnectionState, ConnectionStateEvent
 from experimaestro.settings import ReconnectSettings
@@ -491,6 +493,62 @@ def test_cached_answers(remote_provider, caplog):
     assert sent == ["get_tags_map"]
 
 
+def _round_trips(caplog) -> list[str]:
+    """The requests whose answer was received (traced)"""
+    return [
+        r.message.split(" #")[0] for r in caplog.records if "round trip" in r.message
+    ]
+
+
+def test_streamed_jobs(remote_provider, remote_workspace, monkeypatch, caplog):
+    """The jobs of a run come by batches as the server reads them; once all
+    are read, the answer is cached (asked again, nothing is sent)"""
+    monkeypatch.setattr(state_provider, "BATCH_INTERVAL", 0)  # a job per batch
+    jobs = set(remote_workspace.jobs.values())
+    with caplog.at_level(logging.DEBUG, logger="xpm.remote.trace"):
+        parts = list(remote_provider.iter_jobs("greetings", refresh=True))
+    assert [len(part) for part in parts] == [1, 1]
+    assert {job.identifier for part in parts for job in part} == jobs
+    assert "iter_jobs" in _round_trips(caplog)
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="xpm.remote.trace"):
+        assert {job.identifier for job in remote_provider.get_jobs("greetings")} == (
+            jobs
+        )
+        (part,) = remote_provider.iter_jobs("greetings")
+        assert {job.identifier for job in part} == jobs
+    assert _round_trips(caplog) == []
+
+
+def test_streamed_jobs_older_server(remote_provider, remote_workspace, caplog):
+    """A server that does not stream the jobs (an older version) sends them
+    in one answer"""
+    remote_provider._server_methods -= {"iter_jobs"}
+    with caplog.at_level(logging.DEBUG, logger="xpm.remote.trace"):
+        (part,) = remote_provider.iter_jobs("greetings", refresh=True)
+    assert {job.identifier for job in part} == set(remote_workspace.jobs.values())
+    assert "get_jobs" in _round_trips(caplog)
+    assert "iter_jobs" not in _round_trips(caplog)
+
+
+async def test_web_jobs_by_batches(remote_provider, remote_workspace, monkeypatch):
+    """The web server sends the jobs of a remote workspace by batches as they
+    are read, then tells the answer is complete"""
+    monkeypatch.setattr(state_provider, "BATCH_INTERVAL", 0)  # a job per batch
+    remote_provider.invalidate_caches()
+    async with DRIVERS["web"](remote_provider) as web:
+        web.ws.send_json({"type": "jobs", "payload": {"experimentId": "greetings"}})
+        messages = [m["type"] for m in await web._request(None)]
+        assert [m for m in messages if m.startswith("jobs.")] == [
+            "jobs.add",
+            "jobs.add",
+            "jobs.loaded",
+        ]
+        assert set(web.jobs) == set(remote_workspace.jobs.values())
+        assert web.jobs_loaded == [("greetings", None)]
+
+
 def test_runs_of_live_experiment_keep_job_counts(tmp_path):
     """The runs of an experiment that has not ended have the job states of its
     events (not yet in status.json), and reading them does not reset the job
@@ -768,6 +826,9 @@ def test_reconnect_gives_up(remote_workspace, fake_ssh):
 def _same_answer(value):
     """What the answers of the local and remote providers must agree on (the
     entities by their identity and state)"""
+    if isinstance(value, types.GeneratorType):
+        # A streamed answer: its parts depend on the time taken to read them
+        return _same_answer([item for part in value for item in part])
     if isinstance(value, BaseJob):
         return ("job", value.task_id, value.identifier, value.state.name)
     if isinstance(value, BaseExperiment):
@@ -794,6 +855,7 @@ def _sample_calls(provider: StateProvider) -> dict[str, tuple]:
         "get_experiment": ("greetings",),
         "get_experiment_runs": ("greetings",),
         "get_jobs": ("greetings",),
+        "iter_jobs": ("greetings",),
         "get_job": (task_id, alice.identifier),
         "get_all_jobs": (),
         "get_tags_map": ("greetings",),

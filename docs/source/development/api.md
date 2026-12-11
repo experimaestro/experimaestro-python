@@ -209,6 +209,17 @@ redraws triggered by events — should use the cached form. The live provider
 Concrete offline providers implement the `_fetch_*` hooks rather than the public
 `get_*` methods, which are provided (and cached) by `OfflineStateProvider`.
 
+A UI showing the jobs of a run as they are read (the web interface) uses
+`iter_jobs`, which gives the same jobs as `get_jobs(experiment_id, run_id)` by
+batches: a cached answer in one batch; otherwise the batches read from the
+workspace every `BATCH_INTERVAL` seconds (`_fetch_job_batches`), sent as they
+come by the server of a remote workspace. The answer is cached once complete:
+
+```python
+for jobs in provider.iter_jobs(experiment_id):
+    show(jobs)
+```
+
 ### StateProvider
 
 ```{eval-rst}

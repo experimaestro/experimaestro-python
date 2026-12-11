@@ -17,6 +17,7 @@ Note: Event classes are defined in state_status.py (EventBase and subclasses).
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,8 +25,8 @@ from functools import cached_property
 from pathlib import Path
 from abc import abstractmethod
 from types import MappingProxyType
-from typing import Any, Optional, TYPE_CHECKING
-from collections.abc import Callable, Collection, Hashable, Mapping
+from typing import Any, Optional, TYPE_CHECKING, TypeVar
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 
 if TYPE_CHECKING:
     from experimaestro.carbon.base import CarbonAggregateData
@@ -112,6 +113,17 @@ class StateProvider(Derived):
         # Sources of the logs read (see read_log), the last read last
         self._log_sources: OrderedDict[Path, "LocalLogSource"] = OrderedDict()
         self._log_sources_lock = threading.Lock()
+
+    def iter_jobs(
+        self,
+        experiment_id: str,
+        run_id: str | None = None,
+        *,
+        refresh: bool = False,
+    ) -> Iterator[list[BaseJob]]:
+        # By default (e.g. the live scheduler, in memory), in one batch
+        if jobs := self.get_jobs(experiment_id, run_id, refresh=refresh):
+            yield jobs
 
     def watch(self, owner: Any, experiments: set[str] | None) -> None:
         """Declare the experiments whose job events a UI needs
@@ -502,6 +514,48 @@ class StateProvider(Derived):
         return {}
 
 
+def _jobs_key(
+    experiment_id: str | None,
+    run_id: str | None,
+    task_id: str | None = None,
+    state: str | None = None,
+    tags: dict[str, TagValue] | None = None,
+    since: datetime | None = None,
+) -> tuple:
+    """Cache key of the get_jobs answers (shared by iter_jobs)"""
+    return ("jobs", experiment_id, run_id, task_id, state, freeze(tags), since)
+
+
+#: Time (in seconds) between two batches of jobs read (see :func:`time_batches`)
+BATCH_INTERVAL = 0.25
+
+
+_T = TypeVar("_T")
+
+
+def time_batches(
+    items: Iterable[_T], interval: float | None = None
+) -> Iterator[list[_T]]:
+    """The items, by batches of what was read for `interval` seconds
+    (:data:`BATCH_INTERVAL` by default)
+
+    Reading the items is what takes time (e.g. the jobs read from a slow
+    file system): the UIs show the first ones without waiting for the rest.
+    """
+    if interval is None:
+        interval = BATCH_INTERVAL
+    batch: list[_T] = []
+    deadline = time.monotonic() + interval
+    for item in items:
+        batch.append(item)
+        if time.monotonic() >= deadline:
+            yield batch
+            batch = []
+            deadline = time.monotonic() + interval
+    if batch:
+        yield batch
+
+
 # =============================================================================
 # Offline State Provider (with service caching)
 # =============================================================================
@@ -698,13 +752,43 @@ class OfflineStateProvider(StateProvider):
     ) -> list[BaseJob]:
         run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
         return self._cached_query(
-            ("jobs", experiment_id, run_id, task_id, state, freeze(tags), since),
+            _jobs_key(experiment_id, run_id, task_id, state, tags, since),
             lambda: self._fetch_jobs(
                 experiment_id, run_id, task_id, state, tags, since, refresh=refresh
             ),
             refresh=refresh,
             experiment_id=experiment_id,
             copy=list,
+        )
+
+    def iter_jobs(
+        self,
+        experiment_id: str,
+        run_id: str | None = None,
+        *,
+        refresh: bool = False,
+    ) -> Iterator[list[BaseJob]]:
+        # The answer of get_jobs(experiment_id, run_id), stored once all the
+        # batches are read (not if the state changed meanwhile, see
+        # _cached_query)
+        if refresh:
+            self.invalidate_caches(experiment_id)
+        run_id = self._resolve_run_id(experiment_id, run_id, refresh=refresh)
+        key = _jobs_key(experiment_id, run_id)
+        if not refresh:
+            jobs = self._query_cache.get(key, list)
+            if jobs is not MISSING:
+                if jobs:
+                    yield jobs
+                return
+
+        generation = self._query_cache.generation
+        jobs = []
+        for batch in self._fetch_job_batches(experiment_id, run_id, refresh=refresh):
+            jobs.extend(batch)
+            yield list(batch)
+        self._query_cache.put(
+            key, jobs, experiment_id=experiment_id, generation=generation
         )
 
     def get_job(
@@ -863,6 +947,23 @@ class OfflineStateProvider(StateProvider):
     ) -> list[BaseJob]:
         """Read the jobs of an experiment from storage"""
         ...
+
+    @remote(stream=True, server="iter_jobs")
+    def _fetch_job_batches(
+        self, experiment_id: str, run_id: str | None, *, refresh: bool = False
+    ) -> Iterator[list[BaseJob]]:
+        """Read the jobs of an experiment run from storage, by batches as they
+        are read (see :func:`time_batches`)
+
+        By default, the jobs read by :meth:`_fetch_jobs` in one batch. For a
+        remote workspace whose server does not stream them (older versions),
+        this body is used as well.
+        """
+        jobs = self._fetch_jobs(
+            experiment_id, run_id, None, None, None, None, refresh=refresh
+        )
+        if jobs:
+            yield jobs
 
     @remote
     @abstractmethod

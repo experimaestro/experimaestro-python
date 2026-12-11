@@ -10,6 +10,7 @@ Classes:
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -37,6 +38,7 @@ from experimaestro.scheduler.state_provider import (
     MockExperiment,
     ProcessInfo,
     CarbonMetricsData,
+    time_batches,
 )
 from experimaestro.scheduler.state_status import (
     event_run_id,
@@ -1621,22 +1623,43 @@ class WorkspaceStateProvider(OfflineStateProvider):
             return self.get_all_jobs(
                 state=state, tags=tags, since=since, refresh=refresh
             )
+        return list(
+            self._read_jobs(
+                experiment_id, run_id, task_id, state, tags, refresh=refresh
+            )
+        )
 
+    def _fetch_job_batches(
+        self, experiment_id: str, run_id: str | None, *, refresh: bool = False
+    ) -> Iterator[list[MockJob]]:
+        """The jobs of an experiment run, by batches as they are read"""
+        yield from time_batches(self._read_jobs(experiment_id, run_id, refresh=refresh))
+
+    def _read_jobs(
+        self,
+        experiment_id: str,
+        run_id: str | None,
+        task_id: str | None = None,
+        state: str | None = None,
+        tags: dict[str, TagValue] | None = None,
+        *,
+        refresh: bool = False,
+    ) -> Iterator[MockJob]:
+        """The jobs of an experiment run, as they are read"""
         if run_id is None:
             run_id = self.get_current_run(experiment_id, refresh=refresh)
 
         if run_id is None:
-            return []
+            return
 
         run_dir = self.workspace_path / "experiments" / experiment_id / run_id
         if not run_dir.exists():
-            return []
+            return
 
         # Get experiment from cache or load from disk
         exp = self._get_or_load_experiment(experiment_id, run_id, run_dir)
 
         # Load jobs using job_infos
-        jobs = []
         for job_id, job_info in exp.job_infos.items():
             # Apply task_id filter early
             if task_id and job_info.task_id != task_id:
@@ -1663,9 +1686,7 @@ class WorkspaceStateProvider(OfflineStateProvider):
                 if state_enum and job.state != state_enum:
                     continue
 
-            jobs.append(job)
-
-        return jobs
+            yield job
 
     def _fetch_job(
         self, task_id: str, job_id: str, *, refresh: bool = False

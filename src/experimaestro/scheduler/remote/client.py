@@ -22,6 +22,7 @@ import abc
 import atexit
 from collections import deque
 import logging
+import queue
 import shutil
 import threading
 import time
@@ -645,6 +646,12 @@ class RemoteStateProviderClient(OfflineStateProvider):
         #: (see _call): the decoder, and the number of events received when
         #: the request was sent
         self._response_decoders: dict[int, tuple[Callable[[Any, int], Any], int]] = {}
+        #: Where the parts of the streamed answers go (see _call): the
+        #: decoder, the number of events received when the request was sent,
+        #: and the function receiving the decoded parts
+        self._partial_handlers: dict[
+            int, tuple[Callable[[Any, int], Any], int, Callable[[Any], None]]
+        ] = {}
         #: Method and start time of the pending requests (for the trace)
         self._pending_calls: dict[int, tuple[str, float]] = {}
         self._response_lock = threading.Lock()
@@ -840,6 +847,7 @@ class RemoteStateProviderClient(OfflineStateProvider):
             self._response_handlers.clear()
             self._pending_calls.clear()
             self._response_decoders.clear()
+            self._partial_handlers.clear()
         for future in futures:
             if not future.done():
                 future.set_exception(error)
@@ -1071,6 +1079,7 @@ class RemoteStateProviderClient(OfflineStateProvider):
             future = self._response_handlers.pop(response.id, None)
             call = self._pending_calls.pop(response.id, None)
             decoder = self._response_decoders.pop(response.id, None)
+            self._partial_handlers.pop(response.id, None)
 
         if call is not None:
             method, start = call
@@ -1110,6 +1119,10 @@ class RemoteStateProviderClient(OfflineStateProvider):
         method = notification.method
         params = notification.params
 
+        if method == NotificationMethod.PARTIAL_RESULT.value:
+            self._handle_partial_result(params)
+            return
+
         event = self._notification_to_event(method, params)
         if event:
             with self._recent_events_lock:
@@ -1125,6 +1138,23 @@ class RemoteStateProviderClient(OfflineStateProvider):
         if method == NotificationMethod.SHUTDOWN.value:
             # The connection is then closed (and the client reconnects)
             logger.info("Server shutdown: %s", params.get("reason", "unknown"))
+
+    def _handle_partial_result(self, params: dict) -> None:
+        """Read a part of a streamed answer into the caches (as the answers,
+        see _handle_response), and give it to the caller"""
+        with self._response_lock:
+            handler = self._partial_handlers.get(params.get("id"))
+        if handler is None:
+            # (the request failed meanwhile)
+            return
+        decode, received, sink = handler
+        try:
+            with self._cache_lock:
+                part = decode(params.get("result"), received)
+        except Exception as e:
+            logger.exception("Error reading a part of the answer #%s", params["id"])
+            part = _StreamError(e)
+        sink(part)
 
     def _notify_loop(self):
         """Deliver the events to the listeners by batches, so that the UIs
@@ -1196,6 +1226,7 @@ class RemoteStateProviderClient(OfflineStateProvider):
         method: str,
         params: dict,
         decode: Callable[[Any, int], Any] | None = None,
+        partial: tuple[Callable[[Any, int], Any], Callable[[Any], None]] | None = None,
     ) -> Future:
         """Send a request and return a Future for its answer
 
@@ -1208,6 +1239,9 @@ class RemoteStateProviderClient(OfflineStateProvider):
                 the thread reading the messages of the server -- so that the
                 answer and the events are applied in the order they are
                 received. It must not send requests.
+            partial: For a streamed answer, how to decode its parts (as
+                `decode`) and the function receiving them, both called by
+                the thread reading the messages of the server
 
         Returns:
             Future that resolves to the answer (as returned by `decode`, if
@@ -1237,6 +1271,12 @@ class RemoteStateProviderClient(OfflineStateProvider):
             self._pending_calls[request_id] = (method, time.perf_counter())
             if decode is not None:
                 self._response_decoders[request_id] = (decode, self._events_received)
+            if partial is not None:
+                self._partial_handlers[request_id] = (
+                    partial[0],
+                    self._events_received,
+                    partial[1],
+                )
 
         request_json = create_request(method, params, request_id)
         try:
@@ -1247,6 +1287,7 @@ class RemoteStateProviderClient(OfflineStateProvider):
                 self._response_handlers.pop(request_id, None)
                 self._pending_calls.pop(request_id, None)
                 self._response_decoders.pop(request_id, None)
+                self._partial_handlers.pop(request_id, None)
             future.set_exception(e)
 
         return future
@@ -1704,8 +1745,79 @@ _REMOTE_EXCEPTIONS: dict[str, type[Exception]] = {
 }
 
 
+class _StreamError:
+    """A part of a streamed answer that could not be read"""
+
+    def __init__(self, error: Exception):
+        self.error = error
+
+
+#: Ends the parts of a streamed answer
+_STREAM_END = object()
+
+
+def _stream_proxy(spec: RemoteMethodSpec) -> Callable:
+    """The method of the client sending the request of a streamed remote
+    method: it yields the parts of the answer as they are received"""
+    signature = spec.signature
+
+    def proxy(self: RemoteStateProviderClient, *args, **kwargs):
+        if not self.supports(spec.name):
+            # An older server: the method body (through other requests)
+            yield from spec.function(self, *args, **kwargs)
+            return
+
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        params = spec.encode_arguments(bound.arguments, _ClientCodec(self))
+
+        def decode(raw: Any, received: int) -> Any:
+            context = _ClientCodec(self)
+            value = spec.decode_answer(raw, context)
+            self._replay_events(
+                received, jobs=context.jobs, experiments=context.experiments
+            )
+            return value
+
+        parts: queue.SimpleQueue = queue.SimpleQueue()
+        future = self._call(spec.name, params, partial=(decode, parts.put))
+        # (called once the parts were received: they come before the answer)
+        future.add_done_callback(lambda _: parts.put(_STREAM_END))
+        while True:
+            try:
+                # The time to wait for each part, not for the whole answer
+                part = parts.get(timeout=self.request_timeout)
+            except queue.Empty:
+                raise TimeoutError(
+                    f"Request {spec.name} timed out after {self.request_timeout}s"
+                )
+            if part is _STREAM_END:
+                future.result()  # raises the error, if any
+                return
+            if isinstance(part, _StreamError):
+                raise part.error
+            yield part
+
+    return proxy
+
+
 def _remote_proxy(spec: RemoteMethodSpec) -> Callable:
     """The method of the client sending the request of a remote method"""
+    if spec.stream:
+        proxy = _stream_proxy(spec)
+    else:
+        proxy = _request_proxy(spec)
+    proxy.__name__ = spec.attr
+    proxy.__qualname__ = f"RemoteStateProviderClient.{spec.attr}"
+    proxy.__doc__ = spec.function.__doc__
+    # Tells the generated methods (see tests/test_provider_api.py)
+    setattr(proxy, "__remote_proxy__", spec)
+    return proxy
+
+
+def _request_proxy(spec: RemoteMethodSpec) -> Callable:
+    """The method of the client sending the request of a remote method (with
+    a single answer)"""
     signature = spec.signature
 
     def proxy(self: RemoteStateProviderClient, *args, **kwargs):
@@ -1735,11 +1847,6 @@ def _remote_proxy(spec: RemoteMethodSpec) -> Callable:
                 # events, if any, update the cached objects)
                 self._query_cache.invalidate()
 
-    proxy.__name__ = spec.attr
-    proxy.__qualname__ = f"RemoteStateProviderClient.{spec.attr}"
-    proxy.__doc__ = spec.function.__doc__
-    # Tells the generated methods (see tests/test_provider_api.py)
-    setattr(proxy, "__remote_proxy__", spec)
     return proxy
 
 

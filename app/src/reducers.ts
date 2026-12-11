@@ -263,6 +263,9 @@ export type State = {
   experimentsLoaded: boolean; // The server answered the experiments request
   jobs: Jobs;
   jobsRequested: string[]; // Experiment runs whose jobs were requested (jobsKey)
+  // Job requests not answered yet (jobsKey, once per request): the jobs come
+  // by batches until the server tells the answer is complete
+  jobsLoading: string[];
   services: Services;
   warnings: { byKey: { [key: string]: Warning }; keys: string[] };
   actions: { byId: { [key: string]: ActionInfo }; ids: string[] };
@@ -320,6 +323,7 @@ export const slice = createSlice({
     experimentsLoaded: false,
     jobs: { byId: {}, ids: [] },
     jobsRequested: [],
+    jobsLoading: [],
     services: { byId: {}, ids: [] },
     warnings: { byKey: {}, keys: [] },
     actions: { byId: {}, ids: [] },
@@ -333,6 +337,26 @@ export const slice = createSlice({
       }
       draft.jobs.byId[action.payload.jobId] = action.payload;
       draft.jobs.ids.sort(jobComparator(draft.jobs.byId));
+    },
+
+    // A batch of the jobs requested (sorted once, not once per job)
+    addJobs(draft, { payload }: PayloadAction<Job[]>) {
+      for (const job of payload) {
+        if (draft.jobs.byId[job.jobId] === undefined) {
+          draft.jobs.ids.push(job.jobId);
+        }
+        draft.jobs.byId[job.jobId] = job;
+      }
+      draft.jobs.ids.sort(jobComparator(draft.jobs.byId));
+    },
+
+    jobsLoading(draft, { payload }: PayloadAction<string>) {
+      draft.jobsLoading.push(payload);
+    },
+
+    jobsLoaded(draft, { payload }: PayloadAction<string>) {
+      const index = draft.jobsLoading.indexOf(payload);
+      if (index >= 0) draft.jobsLoading.splice(index, 1);
     },
 
     updateJob(draft, action: PayloadAction<Job>) {
@@ -353,8 +377,10 @@ export const slice = createSlice({
       draft.jobsRequested.push(payload);
     },
 
+    // (on connection: the requests sent before are not answered)
     resetJobsRequested(draft) {
       draft.jobsRequested = [];
+      draft.jobsLoading = [];
     },
 
     removeJob(draft, { payload }: PayloadAction<{ jobId: string }>) {
