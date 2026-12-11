@@ -22,6 +22,7 @@ from . import (
 )
 from experimaestro.tokens import Token, CounterToken
 from experimaestro.utils import logger
+from experimaestro.utils.protocol_check import ENV_PROTOCOL_CHECK
 from experimaestro.utils.psutils import aio_wait_pid
 
 
@@ -172,6 +173,10 @@ class LocalProcessBuilder(ProcessBuilder):
             env = {**os.environ, **self.environ} if self.environ else None
         else:
             env = self.environ or None
+
+        # Test suite only: the job processes check the filesystem protocol
+        if env is not None and (check := os.environ.get(ENV_PROTOCOL_CHECK)):
+            env = {**env, ENV_PROTOCOL_CHECK: check}
 
         cwd = str(self.workingDirectory) if self.workingDirectory else None
 

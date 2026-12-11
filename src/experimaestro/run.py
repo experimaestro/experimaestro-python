@@ -698,6 +698,11 @@ class TaskRunner:
         raise TaskCancelled("Job cancelled by SIGTERM", remaining_time=remaining_time)
 
     def run(self):
+        # Test suite only: checks the filesystem protocol of this process
+        from experimaestro.utils.protocol_check import install_from_env
+
+        install_from_env("job")
+
         atexit.register(self.cleanup)
         # Both SIGTERM (scancel) and SIGINT (Ctrl+C) trigger graceful termination
         sigterm_handler = signal.signal(signal.SIGTERM, self.handle_sigterm)

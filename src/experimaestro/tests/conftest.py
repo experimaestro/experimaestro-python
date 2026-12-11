@@ -112,6 +112,102 @@ def _close_watchers():
         watch.close()
 
 
+# --- Filesystem protocol checker -------------------------------------------
+#
+# Every file operation of experimaestro (in this process and in the job
+# processes) is checked against the rules of the filesystem protocol (see
+# experimaestro.utils.protocol_check). XPM_PROTOCOL_CHECK_MODE:
+#
+# - ``fail`` (default): a test fails when a violation is found, except for
+#   rules about a known deviation (D-xx) and the violations listed in
+#   _PROTOCOL_KNOWN_VIOLATIONS, which only warn unless
+#   XPM_PROTOCOL_CHECK_STRICT=1;
+# - ``warn``: violations are only logged;
+# - ``off``: no check.
+#
+# XPM_PROTOCOL_CHECK_SUMMARY=<file> appends each violation (with the test id)
+# to that JSONL file.
+
+#: Violations found by the checker and not fixed yet, as (rule, function):
+#: they only warn, as the known deviations (D-xx) of the rules
+_PROTOCOL_KNOWN_VIOLATIONS = {
+    # Prepared jobs: .done is created or removed at submission, without the
+    # job lock
+    ("I3", "Job.mark_done"),
+    ("I3", "Job.clear_done_marker"),
+}
+
+_PROTOCOL_CHECK_MODE = os.environ.get("XPM_PROTOCOL_CHECK_MODE", "fail")
+_PROTOCOL_CHECK_STRICT = os.environ.get("XPM_PROTOCOL_CHECK_STRICT", "") == "1"
+_PROTOCOL_CHECK_SUMMARY = os.environ.get("XPM_PROTOCOL_CHECK_SUMMARY")
+
+
+def _install_protocol_check():
+    import tempfile
+    from pathlib import Path
+
+    from experimaestro.utils.protocol_check import ENV_PROTOCOL_CHECK, install
+
+    if _PROTOCOL_CHECK_MODE == "off":
+        return
+    report_dir = Path(tempfile.mkdtemp(prefix="xpm-protocol-check-"))
+    os.environ[ENV_PROTOCOL_CHECK] = str(report_dir)
+    # Reports go to the directory only for job processes: this process keeps
+    # its violations in memory
+    install("experiment")
+
+
+@pytest.fixture(autouse=True)
+def _protocol_check(request):
+    from pathlib import Path
+
+    from experimaestro.utils.protocol_check import (
+        ENV_PROTOCOL_CHECK,
+        checker,
+        read_reports,
+    )
+
+    check = checker()
+    if check is None or request.node.get_closest_marker("protocol_check_off"):
+        yield
+        return
+
+    start = len(check.violations)
+    yield
+
+    violations = check.violations[start:] + read_reports(
+        Path(os.environ[ENV_PROTOCOL_CHECK])
+    )
+    if not violations:
+        return
+
+    if _PROTOCOL_CHECK_SUMMARY:
+        import json
+        from dataclasses import asdict
+
+        with open(_PROTOCOL_CHECK_SUMMARY, "a") as fp:
+            for violation in violations:
+                record = {"test": request.node.nodeid, **asdict(violation)}
+                fp.write(json.dumps(record) + "\n")
+
+    failing = [
+        v
+        for v in violations
+        if _PROTOCOL_CHECK_STRICT
+        or (
+            v.deviation is None
+            and (v.rule, v.function) not in _PROTOCOL_KNOWN_VIOLATIONS
+        )
+    ]
+    for violation in violations:
+        logging.warning("Protocol violation: %s", violation)
+    if failing and _PROTOCOL_CHECK_MODE == "fail":
+        pytest.fail(
+            "Filesystem protocol violations:\n" + "\n".join(f"- {v}" for v in failing),
+            pytrace=False,
+        )
+
+
 @pytest.fixture(scope="session")
 def xpmdirectory(tmp_path_factory):
     """Sets a temporary main directory"""
@@ -227,6 +323,8 @@ def reset_scheduler():
 def pytest_configure(config):
     # Note: sys._called_from_test is set at module level (top of file)
     # to ensure it's set before any imports that check for it
+
+    _install_protocol_check()
 
     # Enable testing mode with polling for reliable file watching in tests
     from experimaestro.filewatcher import FileWatcherService

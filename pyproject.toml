@@ -324,6 +324,7 @@ addopts = "--order-dependencies --ignore-unknown-dependency"
 timeout = 300
 
 markers = [
+    "protocol_check_off: do not check the filesystem protocol during this test",
     # Core foundation (no dependencies)
     "types: Type system, type hierarchy, validation tests",
     "config: Config object behavior, parameters, fields tests",
