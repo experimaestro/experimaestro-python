@@ -264,3 +264,25 @@ async def test_files_open_on_results(ui, run_files):
 
     await ui.page.goto(f"{ui.url}/all/files")
     await ui.page.get_by_text("Select an experiment").wait_for()
+
+
+@pytest.mark.ui("browser")
+async def test_back_to_the_files(ui, run_files):
+    """The file shown replaces the list, which is a click away"""
+    files = ui.page.get_by_test_id("file-list")
+    preview = ui.page.get_by_test_id("file-preview")
+    scores = files.get_by_text("scores.csv")
+
+    await ui.experiment_file("baseline", "results/scores.csv")
+    assert not await files.count()
+    await ui.page.get_by_title("Back to the files").click()
+    await scores.click()
+    await preview.wait_for()
+
+    # Also from the path of the file
+    path = ui.page.get_by_test_id("file-breadcrumb")
+    assert "scores.csv" in await path.inner_text()
+    await path.get_by_text("results").click()
+    await scores.wait_for()
+    assert not await preview.count()
+    assert ui.page.url == f"{ui.url}/xps/baseline/files/results"

@@ -108,7 +108,8 @@ Then open `http://localhost:12345` in your browser.
   from its content by the `file` command (or from its name when `file` is not
   installed): images, JSON (as a tree), JSON lines, CSV/TSV (as a table, the
   first 1000 rows) and text files; at most the first MiB of a file is shown,
-  and any file can be downloaded
+  and any file can be downloaded. The file replaces the
+  list of files: go back to it with the `←` button or the path above the file
 - **Experiment Files**: The *Files* page browses the folder of the run shown
   (the current one, or the one chosen with the run selector) with the same
   previews. It opens on the results of the run

@@ -118,7 +118,6 @@ const Preview = ({
 
   const header = (
     <div className="d-flex align-items-center gap-2 mb-2">
-      <strong className="text-break">{entry.name}</strong>
       <span className="text-muted small">
         {formatBytes(entry.size)}
         {entry.mime ? ` · ${entry.mime}` : ""}
@@ -332,19 +331,31 @@ export const FileBrowser = ({
   return (
     <div className="mt-2">
       <div className="d-flex align-items-center">
+        {selected && (
+          <Button
+            size="sm"
+            variant="outline-secondary"
+            className="me-2"
+            title="Back to the files"
+            onClick={() => onNavigate(folder)}
+          >
+            <i className="fa fa-arrow-left" />
+          </Button>
+        )}
         <Breadcrumb className="mb-0 flex-grow-1" data-testid="file-breadcrumb">
-          <Breadcrumb.Item active={crumbs.length === 0} onClick={() => onNavigate("")}>
+          <Breadcrumb.Item active={crumbs.length === 0 && !selected} onClick={() => onNavigate("")}>
             <i className="fa fa-folder" /> {rootLabel}
           </Breadcrumb.Item>
           {crumbs.map((name, i) => (
             <Breadcrumb.Item
               key={i}
-              active={i === crumbs.length - 1}
+              active={i === crumbs.length - 1 && !selected}
               onClick={() => onNavigate(crumbs.slice(0, i + 1).join("/"))}
             >
               {name}
             </Breadcrumb.Item>
           ))}
+          {selected && <Breadcrumb.Item active>{selected.name}</Breadcrumb.Item>}
         </Breadcrumb>
         <Button
           size="sm"
@@ -368,62 +379,56 @@ export const FileBrowser = ({
           No files in <code>{optional}</code>: showing the {rootLabel}
         </div>
       )}
-      {listing && (
-        <div className="row mt-2">
-          <div className={selected ? "col-md-4" : "col-12"}>
-            <div style={{ maxHeight: "65vh", overflow: "auto" }}>
-              <Table size="sm" hover className="small" data-testid="file-list">
-                <tbody>
-                  {folder && (
-                    <tr role="button" onClick={() => onNavigate(parentPath(folder))}>
-                      <td colSpan={3}>
-                        <i className="fa fa-level-up-alt" /> ..
-                      </td>
-                    </tr>
-                  )}
-                  {listing.entries.map((entry) => {
-                    const entryPath = joinPath(folder, entry.name);
-                    return (
-                      <tr
-                        key={entry.name}
-                        role="button"
-                        data-testid="file-entry"
-                        data-name={entry.name}
-                        data-kind={entry.kind}
-                        className={entryPath === path ? "table-active" : undefined}
-                        onClick={() => onNavigate(entryPath)}
-                      >
-                        <td className="text-break">
-                          <i
-                            className={`fa ${entry.kind === "dir" ? "fa-folder" : "fa-file"} me-1`}
-                          />
-                          {entry.name}
-                        </td>
-                        <td className="text-muted text-end text-nowrap">
-                          {entry.kind === "file" ? formatBytes(entry.size) : ""}
-                        </td>
-                        {!selected && (
-                          <td className="text-muted text-nowrap">
-                            {DateTime.fromSeconds(entry.mtime).toFormat("yyyy-LL-dd HH:mm")}
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                  {listing.entries.length === 0 && (
-                    <tr>
-                      <td className="text-muted">Empty folder</td>
-                    </tr>
-                  )}
-                </tbody>
-              </Table>
-            </div>
-          </div>
-          {selected && (
-            <div className="col-md-8">
-              <Preview base={base} path={path} entry={selected} />
-            </div>
-          )}
+      {selected && (
+        <div className="mt-2">
+          <Preview base={base} path={path} entry={selected} />
+        </div>
+      )}
+      {/* The file shown replaces the list */}
+      {listing && !selected && (
+        <div style={{ maxHeight: "65vh", overflow: "auto" }}>
+          <Table size="sm" hover className="small" data-testid="file-list">
+            <tbody>
+              {folder && (
+                <tr role="button" onClick={() => onNavigate(parentPath(folder))}>
+                  <td colSpan={3}>
+                    <i className="fa fa-level-up-alt" /> ..
+                  </td>
+                </tr>
+              )}
+              {listing.entries.map((entry) => {
+                const entryPath = joinPath(folder, entry.name);
+                return (
+                  <tr
+                    key={entry.name}
+                    role="button"
+                    data-testid="file-entry"
+                    data-name={entry.name}
+                    data-kind={entry.kind}
+                    onClick={() => onNavigate(entryPath)}
+                  >
+                    <td className="text-break">
+                      <i
+                        className={`fa ${entry.kind === "dir" ? "fa-folder" : "fa-file"} me-1`}
+                      />
+                      {entry.name}
+                    </td>
+                    <td className="text-muted text-end text-nowrap">
+                      {entry.kind === "file" ? formatBytes(entry.size) : ""}
+                    </td>
+                    <td className="text-muted text-nowrap">
+                      {DateTime.fromSeconds(entry.mtime).toFormat("yyyy-LL-dd HH:mm")}
+                    </td>
+                  </tr>
+                );
+              })}
+              {listing.entries.length === 0 && (
+                <tr>
+                  <td className="text-muted">Empty folder</td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
         </div>
       )}
     </div>
