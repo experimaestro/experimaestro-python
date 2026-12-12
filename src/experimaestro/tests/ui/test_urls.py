@@ -150,16 +150,76 @@ async def test_job_detail_url(ui, provider):
 
 @pytest.mark.anyio
 @pytest.mark.ui("browser")
-async def test_logo_zoomed_on_hover(ui):
-    """The logo fits in the menu, and is zoomed when the menu is hovered"""
+async def test_logo(ui):
+    """The logo is across the bottom edge of the menu; when there is little
+    space, it is smaller, and zoomed when the menu is hovered"""
 
-    async def wait_for_width(condition: str) -> None:
+    async def wait_for(condition: str) -> None:
         await ui.page.wait_for_function(
-            "() => { const width = document.querySelector('.menu-logo')"
-            f".getBoundingClientRect().width; return {condition}; }}"
+            """() => {
+                const menu = document.querySelector('.main-menu')
+                    .getBoundingClientRect();
+                const logo = document.querySelector('.menu-logo')
+                    .getBoundingClientRect();
+                const middle = (logo.top + logo.bottom) / 2;
+                return Math.abs(middle - menu.bottom) < 2 && %s;
+            }"""
+            % condition
         )
 
+    await wait_for("logo.width > 100")
+    await ui.page.set_viewport_size({"width": 800, "height": 700})
     await ui.page.mouse.move(500, 600)
-    await wait_for_width("width > 0 && width < 40")
+    await wait_for("logo.width > 0 && logo.width < 50")
     await ui.page.locator(".main-menu").hover()
-    await wait_for_width("width > 55")
+    await wait_for("logo.width > 65")
+
+
+@pytest.mark.anyio
+@pytest.mark.ui("browser")
+async def test_experiment_menu(ui):
+    """The pages about an experiment are in a menu of their own, also shown
+    (for all the experiments) with the list of experiments"""
+    menu = ui.page.locator(".experiment-menu")
+    main = ui.page.locator(".main-menu a.nav-link")
+    await ui._nav("Experiments")
+    assert await main.all_inner_texts() == ["Experiments", "Orphans"]
+    active = ui.page.locator(".main-menu a.nav-link.active")
+    assert await active.all_inner_texts() == ["Experiments"]
+    selector = menu.get_by_title("Experiment", exact=True)
+    assert await selector.input_value() == ""
+    pages = menu.locator("a.nav-link")
+    assert await pages.count() == 5
+    list_bounds = await menu.bounding_box()
+
+    await ui.open_experiment("baseline", "20260101_100000")
+    assert await selector.input_value() == "baseline"
+    assert await active.all_inner_texts() == ["Experiments"]
+    # The same header as the list
+    assert await menu.bounding_box() == list_bounds
+    assert await pages.all_inner_texts() == [
+        "Jobs",
+        "Graph",
+        "Services",
+        "Actions",
+        "Files",
+    ]
+    # The run is kept from a page to the next one
+    await ui._nav("Graph")
+    assert _path(ui) == "/xps/baseline/graph?run=20260101_100000"
+
+    await ui._nav("Orphans")
+    assert not await menu.count()
+
+    # No files for all the experiments
+    await ui._nav("Experiments")
+    await ui._nav("Jobs")
+    assert _path(ui) == "/all/jobs"
+    files = pages.filter(has_text="Files")
+    assert await files.get_attribute("aria-disabled") == "true"
+
+    # An experiment selected from the list: its jobs
+    await ui._nav("Experiments")
+    await selector.select_option("sweep")
+    await ui.settle()
+    assert _path(ui) == "/xps/sweep/jobs"

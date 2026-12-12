@@ -1,23 +1,26 @@
 import React from "react";
 import Form from "react-bootstrap/Form";
 import { useAppSelector, useNavigate } from "./store";
-import { RESULTS } from "./routes";
+import { RESULTS, isScoped } from "./routes";
 
 export const ExperimentSelector: React.FC = () => {
   const navigate = useNavigate();
   const route = useAppSelector((state) => state.db.route);
   const experiments = useAppSelector((state) => state.db.experiments);
-  const currentExperiment = useAppSelector((state) => state.db.currentExperiment);
+  // All the experiments when null (also with their list)
+  const experiment = route.experiment;
 
-  // Hide selector if there are 0 or 1 experiments
+  // Nothing to select: only the name of what is shown
   if (experiments.ids.length <= 1) {
-    return null;
+    return <strong>{experiment ?? "All experiments"}</strong>;
   }
 
   const handleChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const value = event.target.value;
     navigate({
       ...route,
+      // From the list of experiments: its jobs
+      view: isScoped(route.view) ? route.view : "tasks",
       experiment: value === "" ? null : value,
       run: null,
       job: null,
@@ -36,12 +39,13 @@ export const ExperimentSelector: React.FC = () => {
 
   return (
     <Form.Select
-      value={currentExperiment || ""}
+      value={experiment ?? ""}
       onChange={handleChange}
-      style={{ width: "auto" }}
+      style={{ width: "auto", maxWidth: "100%" }}
       size="sm"
+      title="Experiment"
     >
-      <option value="">All Experiments</option>
+      <option value="">All experiments</option>
       {experiments.ids.map((expId) => {
         const exp = experiments.byId[expId];
         const status = getExperimentStatus(expId);

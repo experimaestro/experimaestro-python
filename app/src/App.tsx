@@ -18,8 +18,7 @@ import Actions from "./Actions";
 import ExperimentFiles from "./ExperimentFiles";
 import Orphans from "./Orphans";
 import LogViewer from "./LogViewer";
-import { ExperimentSelector } from "./ExperimentSelector";
-import { RunSelector, RunStarted } from "./RunSelector";
+import { ExperimentMenu } from "./ExperimentMenu";
 
 import { useAppSelector, useNavigate } from "./store";
 import { actions, jobsKey } from "./reducers";
@@ -59,6 +58,24 @@ function useHistory() {
   }, []);
 }
 
+const CONNECTION = {
+  connected: { label: "Connected", color: "#2ecc40" },
+  connecting: { label: "Connecting…", color: "#ffdc00" },
+  disconnected: { label: "Disconnected", color: "#ff4136" },
+};
+
+// Connection to the server (only a dot on small screens)
+const ConnectionStatus = () => {
+  const status = useAppSelector((state) => state.db.connectionStatus);
+  const { label, color } = CONNECTION[status] ?? CONNECTION.disconnected;
+  return (
+    <span className="connection-status small text-light" title={label}>
+      <span className="d-none d-sm-inline">{label} </span>
+      <span className="connection-dot" style={{ background: color }} />
+    </span>
+  );
+};
+
 export default () => {
   const dispatch = useDispatch();
   const connected = useAppSelector((state) => state.db.connected);
@@ -91,26 +108,16 @@ export default () => {
     setShowQuitModal(false);
   };
 
-  // The scoped views keep the shown experiment and run
+  // The scoped views keep the shown experiment and run (all the experiments,
+  // from their list)
   const routeOf = (view: View): Route => {
     if (!isScoped(view)) return viewRoute(view);
-    const scoped = isScoped(route.view)
-      ? viewRoute(view, route.experiment, route.run)
-      : viewRoute(view, currentExperiment, currentRun);
+    const scoped = viewRoute(view, route.experiment, route.run);
     return view === "files" ? { ...scoped, path: RESULTS } : scoped;
   };
   const link = (view: View) => linkProps(routeOf(view), navigate);
 
   const openExperiment = (id: string) => navigate(viewRoute("tasks", id));
-
-  const breadcrumb = (
-    <div className="text-muted small mb-1">
-      <a className="text-reset text-decoration-none" {...link("experiments")}>
-        Experiments
-      </a>
-      {currentExperiment ? ` / ${currentExperiment}` : " / all"}
-    </div>
-  );
 
   return (
     <>
@@ -140,75 +147,20 @@ export default () => {
 
       <Navbar bg="dark" variant="dark" expand="lg" className="main-menu">
         <Container>
-          <Navbar.Brand
+          <a
+            className="menu-logo"
+            title="Experimaestro"
+            aria-label="Experimaestro"
             {...link("experiments")}
-            style={{ cursor: "pointer", display: "inline-flex", alignItems: "center" }}
           >
-            {/* Small, zoomed when the menu is hovered (theme/_menu.scss) */}
-            <span className="menu-logo">
-              <img src="/favicon.svg" alt="" />
-            </span>
-            Experimaestro
-            <span
-              title={
-                connectionStatus === "connected"
-                  ? "Connected"
-                  : connectionStatus === "connecting"
-                    ? "Connecting…"
-                    : "Disconnected"
-              }
-              style={{
-                display: "inline-block",
-                width: 10,
-                height: 10,
-                borderRadius: "50%",
-                marginLeft: 8,
-                verticalAlign: "middle",
-                background:
-                  connectionStatus === "connected"
-                    ? "#2ecc40"
-                    : connectionStatus === "connecting"
-                      ? "#ffdc00"
-                      : "#ff4136",
-              }}
-            />
-          </Navbar.Brand>
-          <Navbar.Toggle aria-controls="basic-navbar-nav" />
-          <Navbar.Collapse id="basic-navbar-nav">
-            <Nav className="me-auto" activeKey={view}>
-              <Nav.Link eventKey="experiments" {...link("experiments")}>
-                Experiments
-              </Nav.Link>
-              <Nav.Link eventKey="tasks" {...link("tasks")}>
-                Tasks
-              </Nav.Link>
-              <Nav.Link eventKey="graph" {...link("graph")}>
-                Graph
-              </Nav.Link>
-              <Nav.Link eventKey="services" {...link("services")}>
-                Services
-              </Nav.Link>
-              <Nav.Link eventKey="actions" {...link("actions")}>
-                Actions
-              </Nav.Link>
-              <Nav.Link eventKey="files" {...link("files")}>
-                Files
-              </Nav.Link>
-              <Nav.Link eventKey="orphans" {...link("orphans")}>
-                Orphans
-              </Nav.Link>
-              <Warnings />
-            </Nav>
-            {/* The run below the experiment, so that both have room */}
-            <div className="d-flex flex-column gap-1 ms-3">
-              {isScoped(view) && <ExperimentSelector />}
-              {isScoped(view) && <RunSelector />}
-              {isScoped(view) && <RunStarted />}
-            </div>
+            <img src="/favicon.svg" alt="" />
+          </a>
+          {/* Always shown, also when the menu is collapsed */}
+          <div className="d-flex align-items-center gap-2 ms-auto order-lg-1">
+            <ConnectionStatus />
             <Button
               variant="outline-light"
               size="sm"
-              className="ms-2"
               title="Experimaestro log"
               onClick={() => setShowLog(true)}
             >
@@ -219,34 +171,49 @@ export default () => {
               <Button
                 variant="outline-light"
                 size="sm"
-                className="ms-2"
                 onClick={() => setShowQuitModal(true)}
               >
                 <i className="fas fa-power-off me-1" />
                 Stop
               </Button>
             )}
+          </div>
+          <Navbar.Toggle aria-controls="basic-navbar-nav" className="ms-2" />
+          <Navbar.Collapse id="basic-navbar-nav">
+            <Nav className="me-auto" activeKey={isScoped(view) ? "experiments" : view}>
+              <Nav.Link eventKey="experiments" {...link("experiments")}>
+                Experiments
+              </Nav.Link>
+              <Nav.Link eventKey="orphans" {...link("orphans")}>
+                Orphans
+              </Nav.Link>
+              <Warnings />
+            </Nav>
           </Navbar.Collapse>
         </Container>
       </Navbar>
+      {(isScoped(view) || view === "experiments") && (
+        <ExperimentMenu view={view} link={link} />
+      )}
       <ProviderConnection />
       <ActiveServices />
 
-      <Container
-        className="mt-2"
-        // The graph uses the whole width of the page
-        fluid={view === "graph"}
-        style={{ paddingLeft: view === "graph" ? undefined : 80 }}
-      >
-        {view === "experiments" && <Experiments onOpen={openExperiment} />}
-        {isScoped(view) && breadcrumb}
-        {view === "tasks" && <Tasks />}
-        {view === "graph" && <TaskGraph />}
-        {view === "services" && <Services />}
-        {view === "actions" && <Actions />}
-        {view === "files" && <ExperimentFiles />}
-        {view === "orphans" && <Orphans />}
-      </Container>
+      {/* Aligned with the menus, but for the graph */}
+      <div className={view === "graph" ? undefined : "page"}>
+        <Container
+          className="mt-2"
+          // The graph uses the whole width of the page
+          fluid={view === "graph"}
+        >
+          {view === "experiments" && <Experiments onOpen={openExperiment} />}
+          {view === "tasks" && <Tasks />}
+          {view === "graph" && <TaskGraph />}
+          {view === "services" && <Services />}
+          {view === "actions" && <Actions />}
+          {view === "files" && <ExperimentFiles />}
+          {view === "orphans" && <Orphans />}
+        </Container>
+      </div>
 
       {showLog && (
         <LogViewer

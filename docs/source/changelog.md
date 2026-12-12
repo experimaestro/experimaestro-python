@@ -9,6 +9,8 @@
   [fallback launchers](#launcher-fallbacks).
 - The web UI [browses the files](interfaces.md#web-interface) of an experiment
   run, starting with its results (`xp.resultspath`).
+- The web UI has a separate menu for the pages about an experiment; the *Tasks*
+  page is now called *Jobs* (same URL).
 - `SlurmLauncher` accepts `priority`.
 - [Stray jobs](cli.md#cleaning-up): an experiment has none until its latest run
   has ended normally, and the running jobs of deleted experiments are stray.

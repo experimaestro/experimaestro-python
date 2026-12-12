@@ -48,6 +48,8 @@ async def test_run_started_full_date(ui):
 async def test_run_options_show_start(ui):
     """The runs are listed with their start (their id, when it is a date)"""
     await ui.open_experiment("baseline")
-    labels = await ui.page.locator("select[title='Run'] option").all_inner_texts()
-    assert any(label.startswith("★ 2026-01-02 09:00:00") for label in labels)
+    labels = await ui.page.locator("select[aria-label='Run'] option").all_inner_texts()
+    assert any(label.startswith("⭐ 2026-01-02 09:00:00") for label in labels)
     assert any(label.startswith("2026-01-01 10:00:00") for label in labels)
+    # Each run is listed once
+    assert len(labels) == 2

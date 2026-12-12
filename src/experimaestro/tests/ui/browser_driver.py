@@ -17,6 +17,7 @@ on free-threaded Python.
 """
 
 import json
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -259,12 +260,12 @@ class BrowserDriver:
 
     async def runs(self, experiment_id: str) -> list[str]:
         await self.open_experiment(experiment_id)
-        selector = self.page.locator("select[title='Run']")
+        selector = self.page.locator("select[aria-label='Run']")
         if not await selector.count():
             # Not shown for a single run
             return [self.provider.get_current_run(experiment_id)]
         values = await selector.locator("option").evaluate_all(
-            "options => options.map(o => o.value)"
+            "options => options.map(o => o.dataset.runId)"
         )
         return [value for value in values if value]
 
@@ -276,16 +277,28 @@ class BrowserDriver:
         await self._experiment_row(experiment_id).locator("td").nth(1).click()
         await self.settle()
         if run_id is not None:
-            selector = self.page.locator("select[title='Run']")
+            selector = self.page.locator("select[aria-label='Run']")
             await selector.wait_for()
-            await selector.select_option(run_id)
+            option = selector.locator(f"option[data-run-id='{run_id}']")
+            await selector.select_option(await option.get_attribute("value"))
             await self.settle()
 
     def _run_started(self) -> Locator:
-        return self.page.locator(".run-started")
+        """Where the start of the run is shown: the run selector, or a text
+        when there is a single run"""
+        return self.page.locator("select[aria-label='Run'], .run-started")
 
     async def run_started(self) -> str:
-        return (await self._run_started().inner_text()).strip()
+        if not await self.page.locator("select[aria-label='Run']").count():
+            return (await self._run_started().inner_text()).strip()
+        label = await self._run_started().evaluate(
+            "select => select.selectedOptions[0].textContent"
+        )
+        match = re.search(
+            r"(\d{4}-\d\d-\d\d \d\d:\d\d)[:\d.]* \((.* ago|just now)\)", label
+        )
+        assert match, label
+        return f"Started {match[1]} ({match[2]})"
 
     async def _experiment_action(
         self, experiment_id: str, title: str, confirm: str

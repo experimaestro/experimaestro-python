@@ -11,7 +11,7 @@ The web interface provides a browser-based dashboard for monitoring experiments.
 ```{figure} img/webui-tasks.png
 :alt: Web UI tasks screen
 
-Tasks view: filter, sort and monitor jobs by status, tags, duration and CO₂,
+Jobs view: filter, sort and monitor jobs by status, tags, duration and CO₂,
 with live progress and per-job logs/actions.
 ```
 
@@ -35,6 +35,12 @@ Then open `http://localhost:12345` in your browser.
 
 ### Features
 
+- **Menus**: The main menu leads to the pages about the whole workspace
+  (experiments, orphans, warnings). Below it, with the list of experiments and
+  the pages of an experiment, a second menu has the selectors of the experiment
+  and of its run, and the pages about them: jobs, graph, services, actions and
+  files. With *All experiments* selected (as in the list of experiments), these
+  pages show the jobs, services, etc. of all of them
 - **Experiments List**: Status (failed, running, done, *stopped* — no longer
   running but with unfinished jobs — or empty, as in the TUI), job counts,
   host, duration and CO₂ per experiment, with buttons to **kill** all the running jobs of an experiment
@@ -87,11 +93,11 @@ Then open `http://localhost:12345` in your browser.
   dependencies with their status (click a dependency to open its details,
   e.g. to find the job at the source of a failure)
 - **Experiment Filtering**: Filter jobs by experiment ID and run (the run
-  selector, below the experiment one, lists the runs with their start; the
+  selector, next to the experiment one, lists the runs with their start; the
   current one is starred)
-- **Run start**: Below the selectors, when the run shown (the current one or
-  a past one) started, e.g. `Started 2026-12-03 09:42 (2 h ago)` — the full
-  date and time when hovering it
+- **Run start**: The run selector tells when the runs started, e.g.
+  `2026-12-03 09:42:10 (2 h ago)`, the current one with a ⭐; hover it for the full date and time of the run
+  shown. With a single run, only its start is shown
 - **Log Viewing**: View stdout/stderr logs directly in the browser (stderr
   first), once the job has started (the logs of a waiting or scheduled job
   are those of an earlier run, and are not shown). The end of a log is shown first and followed as it grows; earlier
@@ -119,7 +125,7 @@ Then open `http://localhost:12345` in your browser.
   A service whose pages use relative URLs keeps working after the experiment
   is launched again
 - **Active Services**: The services starting or running, of all the
-  experiments, are listed under the navigation bar on every page (with their
+  experiments, are listed under the menus on every page (with their
   experiment), with links to open them, see their logs or stop them
 - **Links**: Each page has its own URL, which can be bookmarked or shared, and
   the browser's back and forward buttons move between the pages (see below)

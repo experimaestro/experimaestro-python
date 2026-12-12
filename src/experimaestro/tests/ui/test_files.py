@@ -255,7 +255,7 @@ async def test_files_open_on_results(ui, run_files):
     assert await shown() == {"learn", "scores.csv"}
     assert not await fallback.count()
 
-    await ui.page.locator("select[title='Run']").select_option(FORMER)
+    await ui.page.locator("select[aria-label='Run']").select_option(FORMER)
     await fallback.wait_for()
     assert "notes.txt" in await shown()
 

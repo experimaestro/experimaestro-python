@@ -444,8 +444,6 @@ export default ({ onOpen }: { onOpen: (id: string) => void }) => {
 
   return (
     <div className="mt-3">
-      <h5 className="mb-3">Experiments</h5>
-
       <div className="d-flex align-items-center flex-wrap gap-2 mb-1">
         {groups !== null && (
           <Button

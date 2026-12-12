@@ -1,30 +1,74 @@
-/* Logo of the menu: a white disc within the menu, zoomed when the menu is
-   hovered (it then straddles its bottom edge). Scaled, so that nothing moves */
-.menu-logo {
+/* The logo of the menu is a white disc on the left of the page, centred on the
+   bottom edge of the main menu (half over it, half below). When there is little
+   space, it is smaller, and zoomed when this menu is hovered. The menus and the pages leave it some room (when the margins
+   of the page are not enough), so that it never hides anything */
+$logo-left: 8px;
+
+:root {
+  --logo: 104px;
+  --logo-zoom: 1; // no need, it is large enough
+  // Left of the menus and pages: the logo (zoomed), with its margins
+  --logo-room: calc(#{$logo-left * 2} + var(--logo) * var(--logo-zoom));
+}
+
+// Smaller when there is little space
+@media (max-width: 991.98px) {
+  :root {
+    --logo: 48px;
+    --logo-zoom: 1.4;
+  }
+}
+
+.main-menu {
   position: relative;
+
+  // The first link is aligned with the pages
+  .navbar-nav {
+    margin-left: calc(-1 * var(--bs-navbar-nav-link-padding-x));
+  }
+}
+
+.connection-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.menu-logo {
+  position: absolute;
   z-index: 1031;
-  display: inline-flex;
+  left: $logo-left;
+  bottom: calc(var(--logo) / -2);
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-right: 12px;
+  width: var(--logo);
+  height: var(--logo);
   border-radius: 50%;
   background: #fff;
   border: 1px solid #212529;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  transform-origin: 80% 20%;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transform-origin: left center;
   transition: transform 0.15s ease-out;
 }
 
 .menu-logo img {
-  width: 22px;
+  width: 70%;
   height: auto;
 }
 
 .main-menu:hover .menu-logo,
 .main-menu:has(:focus-visible) .menu-logo {
-  transform: scale(1.9);
+  transform: scale(var(--logo-zoom));
+}
+
+@media (max-width: 1559.98px) {
+  .main-menu,
+  .experiment-menu,
+  .page {
+    padding-left: var(--logo-room);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
