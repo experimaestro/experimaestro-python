@@ -587,6 +587,16 @@ class TuiDriver:
     async def job_file(self, job_id: str, path: str) -> ShownFile:
         raise NotImplementedError("the TUI has no file browser")
 
+    async def experiment_files(
+        self, experiment_id: str, folder: str = "", run_id: str | None = None
+    ) -> dict[str, str]:
+        raise NotImplementedError("the TUI has no file browser")
+
+    async def experiment_file(
+        self, experiment_id: str, path: str, run_id: str | None = None
+    ) -> ShownFile:
+        raise NotImplementedError("the TUI has no file browser")
+
     async def kill_job(self, job_id: str) -> Notification:
         await self._show_jobs()
         await self._select_row(self._table("#jobs-table"), job_id)

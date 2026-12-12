@@ -1,21 +1,23 @@
-"""File browser routes for the WebUI: the files of a job folder
+"""File browser routes for the WebUI: the files of a job or of an experiment run
 
 The files are listed and read through the state provider (``list_dir``,
 ``read_file_range``), so that they are read where they are: on the remote host
 for remote workspaces (through the SSH connection of the monitor, by blocks);
 whole files (downloads, images) are copied with rsync when the transport can
-(``sync_file``), so that large files do not hold the connection. As for the logs, the routes are synchronous functions,
-run by FastAPI in a thread pool.
+(``sync_file``), so that large files do not hold the connection. As for the
+logs, the routes are synchronous functions, run by FastAPI in a thread pool.
 """
 
 import dataclasses
 import logging
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from experimaestro.scheduler.action_operations import run_experiment
 from experimaestro.scheduler.remote.protocol import RemoteError
 from experimaestro.utils.files import MAX_RANGE
 from experimaestro.webui.routes.logs import _check_auth, _int_param
@@ -41,17 +43,33 @@ class _BadPath(Exception):
     pass
 
 
-def _job_file(request: Request, task_id: str, job_id: str) -> Path:
-    """The file of a job folder given by the ``path`` parameter (relative to
-    the job folder, within it)"""
-    raw = request.query_params.get("path", "")
-    relative = PurePosixPath(raw)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise PermissionError(f"{raw} is not a path in the job folder")
+def _job_folder(request: Request, task_id: str, job_id: str) -> Path:
     job = request.app.state.server.state_provider.get_job(task_id, job_id)
     if job is None or job.path is None:
         raise _BadPath("job not found")
-    return Path(job.path) / relative
+    return Path(job.path)
+
+
+def _run_folder(request: Request, experiment_id: str) -> Path:
+    """The folder of an experiment run (``runId``: the current one by default)"""
+    run = run_experiment(
+        request.app.state.server.state_provider,
+        experiment_id,
+        request.query_params.get("runId") or None,
+    )
+    if run is None:
+        raise _BadPath("experiment run not found")
+    return Path(run.workdir)
+
+
+def _requested_path(request: Request, folder: Callable[[], Path]) -> Path:
+    """The file given by the ``path`` parameter (relative to the folder, within
+    it)"""
+    raw = request.query_params.get("path", "")
+    relative = PurePosixPath(raw)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise PermissionError(f"{raw} is not a path in the folder")
+    return folder() / relative
 
 
 def _error(e: Exception, path: str) -> JSONResponse:
@@ -67,11 +85,22 @@ def _error(e: Exception, path: str) -> JSONResponse:
 @router.get("/api/jobs/{task_id}/{job_id}/files")
 def job_files(request: Request, task_id: str, job_id: str):
     """The files of a folder of a job (``path``: relative to the job folder)"""
+    return _list_files(request, lambda: _job_folder(request, task_id, job_id))
+
+
+@router.get("/api/experiments/{experiment_id}/files")
+def experiment_files(request: Request, experiment_id: str):
+    """The files of a folder of an experiment run (``path``: relative to the
+    run folder; ``runId``: the current run by default)"""
+    return _list_files(request, lambda: _run_folder(request, experiment_id))
+
+
+def _list_files(request: Request, folder: Callable[[], Path]) -> Response:
     if not _check_auth(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     provider = request.app.state.server.state_provider
     try:
-        path = _job_file(request, task_id, job_id)
+        path = _requested_path(request, folder)
         entries = provider.list_dir(path)
     except Exception as e:
         return _error(e, request.query_params.get("path", ""))
@@ -81,7 +110,20 @@ def job_files(request: Request, task_id: str, job_id: str):
 @router.get("/api/jobs/{task_id}/{job_id}/file")
 def job_file(request: Request, task_id: str, job_id: str):
     """The content of a file of a job (``path``: relative to the job folder),
-    whole or its first ``length`` bytes
+    see :func:`_send_file`"""
+    return _send_file(request, lambda: _job_folder(request, task_id, job_id))
+
+
+@router.get("/api/experiments/{experiment_id}/file")
+def experiment_file(request: Request, experiment_id: str):
+    """The content of a file of an experiment run (``path``: relative to the
+    run folder; ``runId``: the current run by default), see
+    :func:`_send_file`"""
+    return _send_file(request, lambda: _run_folder(request, experiment_id))
+
+
+def _send_file(request: Request, folder: Callable[[], Path]) -> Response:
+    """The content of a file, whole or its first ``length`` bytes
 
     The type of the file is given as ``Content-Type``, and its size as
     ``X-File-Size``. A whole file is sent from a local file: the file itself
@@ -94,7 +136,7 @@ def job_file(request: Request, task_id: str, job_id: str):
     provider = request.app.state.server.state_provider
     length = _int_param(request, "length")
     try:
-        path = _job_file(request, task_id, job_id)
+        path = _requested_path(request, folder)
         # Checks the file, and gives its size and type
         first = provider.read_file_range(
             path, 0, 0 if length is None else min(length, MAX_RANGE)

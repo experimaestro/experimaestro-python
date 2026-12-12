@@ -146,3 +146,20 @@ async def test_job_detail_url(ui, provider):
     # Back opens the job again
     await ui.page.go_back()
     await modal.wait_for()
+
+
+@pytest.mark.anyio
+@pytest.mark.ui("browser")
+async def test_logo_zoomed_on_hover(ui):
+    """The logo fits in the menu, and is zoomed when the menu is hovered"""
+
+    async def wait_for_width(condition: str) -> None:
+        await ui.page.wait_for_function(
+            "() => { const width = document.querySelector('.menu-logo')"
+            f".getBoundingClientRect().width; return {condition}; }}"
+        )
+
+    await ui.page.mouse.move(500, 600)
+    await wait_for_width("width > 0 && width < 40")
+    await ui.page.locator(".main-menu").hover()
+    await wait_for_width("width > 55")

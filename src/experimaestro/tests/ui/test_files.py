@@ -1,4 +1,5 @@
-"""The file browser of the web UI: the files of a job folder and their preview"""
+"""The file browser of the web UI: the files of a job folder or of an experiment
+run, and their preview"""
 
 import base64
 import json
@@ -9,7 +10,7 @@ import pytest
 from experimaestro.webui.routes import files as files_routes
 
 from .conftest import DRIVERS
-from .drivers import job_folder
+from .drivers import job_folder, run_folder
 from .scenario import LEARN_DONE
 
 pytestmark = pytest.mark.anyio
@@ -166,3 +167,100 @@ async def test_files_page_served(web, job_files):
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
+
+
+# --- Files of an experiment run
+
+#: Former and current runs of the "baseline" experiment
+FORMER, CURRENT = "20260101_100000", "20260102_090000"
+
+
+@pytest.fixture
+def run_files(provider):
+    """Files written by both runs of an experiment (only the current one has
+    results)"""
+    for run_id in (FORMER, CURRENT):
+        folder = run_folder(provider, "baseline", run_id)
+        (folder / "notes.txt").write_text(f"notes of {run_id}\n")
+    results = folder / "results"
+    results.mkdir()
+    (results / "scores.csv").write_text("name,score\nalpha,0.5\n")
+    # Results often link to the files of the jobs
+    job = job_folder(provider, "pkg.Learn", LEARN_DONE)
+    (job / "runs").mkdir()
+    (job / "runs" / "metrics.txt").write_text("loss 0.1\n")
+    (results / "learn").symlink_to(job / "runs")
+    return folder
+
+
+@WITH_FILES
+async def test_experiment_files(ui, run_files):
+    """The files of the current run are listed and previewed, following the
+    links to the files of the jobs"""
+    files = await ui.experiment_files("baseline")
+    assert files["results"] == "dir" and files["notes.txt"] == "file"
+    assert await ui.experiment_files("baseline", "results") == {
+        "learn": "dir",
+        "scores.csv": "file",
+    }
+    scores = await ui.experiment_file("baseline", "results/scores.csv")
+    assert scores.mime == "text/csv" and "alpha" in scores.text
+    metrics = await ui.experiment_file("baseline", "results/learn/metrics.txt")
+    assert "loss 0.1" in metrics.text
+
+
+@WITH_FILES
+async def test_former_run_files(ui, run_files):
+    """The files are those of the run shown"""
+    assert "results" not in await ui.experiment_files("baseline", run_id=FORMER)
+    notes = await ui.experiment_file("baseline", "notes.txt", run_id=FORMER)
+    assert f"notes of {FORMER}" in notes.text
+    notes = await ui.experiment_file("baseline", "notes.txt")
+    assert f"notes of {CURRENT}" in notes.text
+
+
+async def test_only_run_files(web, run_files):
+    """Only the files of the run folder are sent"""
+
+    def status(path, **kwargs):
+        return web.experiment_response(
+            "file", kwargs.pop("xp", "baseline"), path=path, **kwargs
+        ).status_code
+
+    assert status("notes.txt") == 200
+    assert status(f"../{FORMER}/notes.txt") == 403
+    assert status(str(run_files / "notes.txt")) == 403
+    assert status("missing.txt") == 404
+    assert status("results") == 400
+    assert status("notes.txt", run_id="missing") == 404
+    assert status("notes.txt", xp="missing") == 404
+    web.client.cookies.clear()
+    assert status("notes.txt") == 401
+
+
+@pytest.mark.ui("browser")
+async def test_files_open_on_results(ui, run_files):
+    """The Files page opens on the results, or on the run folder when there
+    are none; its URL names the file shown"""
+
+    async def shown() -> set[str]:
+        await ui.page.get_by_test_id("file-list").wait_for()
+        await ui.settle()
+        return set(await ui._listed_files(ui.page.locator("body")))
+
+    fallback = ui.page.get_by_test_id("file-fallback")
+    await ui.open_experiment("baseline")
+    await ui._nav("Files")
+    assert ui.page.url == f"{ui.url}/xps/baseline/files/results"
+    assert await shown() == {"learn", "scores.csv"}
+    assert not await fallback.count()
+
+    await ui.page.locator("select[title='Run']").select_option(FORMER)
+    await fallback.wait_for()
+    assert "notes.txt" in await shown()
+
+    await ui.page.goto(f"{ui.url}/xps/baseline/files/results/scores.csv")
+    await ui.page.get_by_test_id("csv-table").wait_for()
+
+    await ui.page.goto(f"{ui.url}/all/files")
+    await ui.page.get_by_text("Select an experiment").wait_for()

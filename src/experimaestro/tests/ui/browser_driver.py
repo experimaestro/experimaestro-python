@@ -615,7 +615,12 @@ class BrowserDriver:
         """Open the Files tab of a job, then the folders down to ``folder``"""
         modal = await self._open_job_detail(job_id)
         await modal.get_by_role("tab", name="Files", exact=True).click()
-        files = modal.get_by_test_id("file-list")
+        await self._open_folder(modal, folder)
+        return modal
+
+    async def _open_folder(self, browser: Locator, folder: str) -> None:
+        """Open the folders down to ``folder`` in a file browser"""
+        files = browser.get_by_test_id("file-list")
         await files.wait_for()
         for name in [part for part in folder.split("/") if part]:
             await files.locator(f"[data-testid=file-entry][data-name='{name}']").click()
@@ -625,24 +630,61 @@ class BrowserDriver:
                 arg=name,
             )
             await self.settle()
-        return modal
 
     async def job_files(self, job_id: str, folder: str = "") -> dict[str, str]:
         modal = await self._open_job_files(job_id, folder)
+        files = await self._listed_files(modal)
+        await self._close_modals()
+        return files
+
+    async def _open_experiment_files(
+        self, experiment_id: str, folder: str, run_id: str | None
+    ) -> Locator:
+        """Open the Files page from the run folder, then the folders down to
+        ``folder``"""
+        await self.open_experiment(experiment_id, run_id)
+        await self._nav("Files")
+        page = self.page.locator("body")
+        await page.get_by_test_id("file-list").wait_for()
+        await page.get_by_test_id("file-breadcrumb").get_by_text("run folder").click()
+        await self.page.wait_for_function("window.location.pathname.endsWith('/files')")
+        await self.settle()
+        await self._open_folder(page, folder)
+        return page
+
+    async def experiment_files(
+        self, experiment_id: str, folder: str = "", run_id: str | None = None
+    ) -> dict[str, str]:
+        return await self._listed_files(
+            await self._open_experiment_files(experiment_id, folder, run_id)
+        )
+
+    async def experiment_file(
+        self, experiment_id: str, path: str, run_id: str | None = None
+    ) -> ShownFile:
+        folder, _, name = path.rpartition("/")
+        page = await self._open_experiment_files(experiment_id, folder, run_id)
+        return await self._preview(page, name)
+
+    async def _listed_files(self, browser: Locator) -> dict[str, str]:
         files = {}
-        for entry in await modal.get_by_test_id("file-entry").all():
+        for entry in await browser.get_by_test_id("file-entry").all():
             name = await entry.get_attribute("data-name")
             kind = await entry.get_attribute("data-kind")
             assert name is not None and kind is not None
             files[name] = kind
-        await self._close_modals()
         return files
 
     async def job_file(self, job_id: str, path: str) -> ShownFile:
         folder, _, name = path.rpartition("/")
-        modal = await self._open_job_files(job_id, folder)
-        await modal.locator(f"[data-testid=file-entry][data-name='{name}']").click()
-        preview = modal.get_by_test_id("file-preview")
+        shown = await self._preview(await self._open_job_files(job_id, folder), name)
+        await self._close_modals()
+        return shown
+
+    async def _preview(self, browser: Locator, name: str) -> ShownFile:
+        """Open a file of the folder shown in a file browser"""
+        await browser.locator(f"[data-testid=file-entry][data-name='{name}']").click()
+        preview = browser.get_by_test_id("file-preview")
         await preview.wait_for()
         kind = await preview.get_attribute("data-kind")
         content = preview.get_by_test_id("file-content")
@@ -659,7 +701,6 @@ class BrowserDriver:
             ).wait_for()
             text = await content.inner_text()
         mime = await preview.get_attribute("data-mime")
-        await self._close_modals()
         return ShownFile(mime or None, text, kind)
 
     async def job_path(self, job_id: str) -> str:

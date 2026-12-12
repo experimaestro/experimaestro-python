@@ -1,0 +1,34 @@
+/* Logo of the menu: a white disc within the menu, zoomed when the menu is
+   hovered (it then straddles its bottom edge). Scaled, so that nothing moves */
+.menu-logo {
+  position: relative;
+  z-index: 1031;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid #212529;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transform-origin: 80% 20%;
+  transition: transform 0.15s ease-out;
+}
+
+.menu-logo img {
+  width: 22px;
+  height: auto;
+}
+
+.main-menu:hover .menu-logo,
+.main-menu:has(:focus-visible) .menu-logo {
+  transform: scale(1.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-logo {
+    transition: none;
+  }
+}

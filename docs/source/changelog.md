@@ -7,6 +7,8 @@
   `monitor --remote NAME` monitors it with the same experimaestro version.
 - Jobs queued by their launcher show why they are pending, and can be moved to
   [fallback launchers](#launcher-fallbacks).
+- The web UI [browses the files](interfaces.md#web-interface) of an experiment
+  run, starting with its results (`xp.resultspath`).
 - `SlurmLauncher` accepts `priority`.
 - [Stray jobs](cli.md#cleaning-up): an experiment has none until its latest run
   has ended normally, and the running jobs of deleted experiments are stray.

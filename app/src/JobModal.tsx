@@ -65,8 +65,8 @@ const JobModal = ({
           >
             {tab === "files" && (
               <FileBrowser
-                taskId={job.taskId}
-                jobId={job.jobId}
+                base={`/api/jobs/${encodeURIComponent(job.taskId)}/${encodeURIComponent(job.jobId)}`}
+                rootLabel="job folder"
                 path={path}
                 onNavigate={onPathChange}
               />

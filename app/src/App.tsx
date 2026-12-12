@@ -15,6 +15,7 @@ import ActiveServices from "./ActiveServices";
 import ProviderConnection from "./ProviderConnection";
 import Warnings from "./Warnings";
 import Actions from "./Actions";
+import ExperimentFiles from "./ExperimentFiles";
 import Orphans from "./Orphans";
 import LogViewer from "./LogViewer";
 import { ExperimentSelector } from "./ExperimentSelector";
@@ -24,6 +25,7 @@ import { useAppSelector, useNavigate } from "./store";
 import { actions, jobsKey } from "./reducers";
 import client from "./client";
 import {
+  RESULTS,
   Route,
   View,
   currentLocationRoute,
@@ -90,12 +92,13 @@ export default () => {
   };
 
   // The scoped views keep the shown experiment and run
-  const routeOf = (view: View): Route =>
-    isScoped(view)
-      ? isScoped(route.view)
-        ? { ...route, view, job: null }
-        : viewRoute(view, currentExperiment, currentRun)
-      : viewRoute(view);
+  const routeOf = (view: View): Route => {
+    if (!isScoped(view)) return viewRoute(view);
+    const scoped = isScoped(route.view)
+      ? viewRoute(view, route.experiment, route.run)
+      : viewRoute(view, currentExperiment, currentRun);
+    return view === "files" ? { ...scoped, path: RESULTS } : scoped;
+  };
   const link = (view: View) => linkProps(routeOf(view), navigate);
 
   const openExperiment = (id: string) => navigate(viewRoute("tasks", id));
@@ -135,38 +138,15 @@ export default () => {
         </Modal.Footer>
       </Modal>
 
-      <Navbar bg="dark" variant="dark" expand="lg">
+      <Navbar bg="dark" variant="dark" expand="lg" className="main-menu">
         <Container>
           <Navbar.Brand
             {...link("experiments")}
             style={{ cursor: "pointer", display: "inline-flex", alignItems: "center" }}
           >
-            {/* Logo sits in a white, dark-bordered disc that straddles the
-                navbar's bottom edge: top half over the dark navbar, bottom half
-                over the white content below. */}
-            <span
-              style={{
-                position: "relative",
-                zIndex: 1031,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: 60,
-                height: 60,
-                marginTop: -6,
-                marginBottom: -26,
-                marginRight: 12,
-                borderRadius: "50%",
-                background: "#fff",
-                border: "2px solid #212529",
-                boxShadow: "0 2px 6px rgba(0, 0, 0, 0.35)",
-              }}
-            >
-              <img
-                src="/favicon.svg"
-                alt=""
-                style={{ width: 42, height: "auto" }}
-              />
+            {/* Small, zoomed when the menu is hovered (theme/_menu.scss) */}
+            <span className="menu-logo">
+              <img src="/favicon.svg" alt="" />
             </span>
             Experimaestro
             <span
@@ -210,6 +190,9 @@ export default () => {
               </Nav.Link>
               <Nav.Link eventKey="actions" {...link("actions")}>
                 Actions
+              </Nav.Link>
+              <Nav.Link eventKey="files" {...link("files")}>
+                Files
               </Nav.Link>
               <Nav.Link eventKey="orphans" {...link("orphans")}>
                 Orphans
@@ -261,6 +244,7 @@ export default () => {
         {view === "graph" && <TaskGraph />}
         {view === "services" && <Services />}
         {view === "actions" && <Actions />}
+        {view === "files" && <ExperimentFiles />}
         {view === "orphans" && <Orphans />}
       </Container>
 

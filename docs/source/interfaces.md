@@ -103,6 +103,11 @@ Then open `http://localhost:12345` in your browser.
   installed): images, JSON (as a tree), JSON lines, CSV/TSV (as a table, the
   first 1000 rows) and text files; at most the first MiB of a file is shown,
   and any file can be downloaded
+- **Experiment Files**: The *Files* page browses the folder of the run shown
+  (the current one, or the one chosen with the run selector) with the same
+  previews. It opens on the results of the run
+  ([`xp.resultspath`](experiments/plan.md)), or on the whole run folder when
+  there are none. Each run has its own results
 - **Orphan & Stray Jobs**: Jobs no experiment references, with their disk
   usage; kill or delete them one by one, or all at once (with confirmation)
 - **Services**: The services of the selected experiment (of all experiments by
@@ -128,6 +133,7 @@ Then open `http://localhost:12345` in your browser.
 | `/xps/<experiment>/graph` | Dependency graph (`?run=<run>` for a past run) |
 | `/xps/<experiment>/services` | Services of an experiment |
 | `/xps/<experiment>/actions` | Actions of an experiment |
+| `/xps/<experiment>/files/<path>` | A folder or file of an experiment run (`<path>` relative to the run folder, e.g. `results`; `?run=<run>` for a past run) |
 | `/xps/<experiment>/jobs/<task>/<job>` | Details of a job (`.../logs` for its logs) |
 | `/xps/<experiment>/jobs/<task>/<job>/files/<path>` | A folder or file of a job (`<path>` relative to the job folder) |
 | `/all/jobs`, `/all/services`, ... | The same pages, for all the experiments |
@@ -435,7 +441,7 @@ The SSH options (`--remote-xpm`, `-o`, …) are given before the command, see
    the lines before it are shown with the bar as last drawn. An open log is
    checked every second, less and less often (up to every 30 s) while it does
    not change. A log rewritten by a restarted job is detected and read again.
-   The files of the job folders (web UI *Files* tab) are listed and
+   The files of the job and run folders (web UI *Files* tab and page) are listed and
    previewed the same way: their type is detected on the remote host, and
    only what is shown is sent. Files sent whole (downloads, images) are
    copied with rsync into the local cache instead, so that a large file does

@@ -1,5 +1,5 @@
-// Files of a job folder (webui/routes/files.py): a folder listing and a
-// preview of the selected file (image, JSON, CSV/TSV, text)
+// Files of a job or experiment run folder (webui/routes/files.py): a folder
+// listing and a preview of the selected file (image, JSON, CSV/TSV, text)
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Breadcrumb, Button, Spinner, Table } from "react-bootstrap";
@@ -62,6 +62,12 @@ function parentPath(path: string): string {
   return i < 0 ? "" : path.slice(0, i);
 }
 
+// URL of a request about a path (base may have parameters, e.g. the run)
+function requestUrl(base: string, request: "files" | "file", path: string): string {
+  const [root, params] = base.split("?");
+  return `${root}/${request}?${params ? `${params}&` : ""}path=${encodeURIComponent(path)}`;
+}
+
 async function errorOf(res: Response): Promise<string> {
   const body = await res.json().catch(() => ({}));
   return `${res.status} ${body.error ?? res.statusText}`;
@@ -77,7 +83,7 @@ const Preview = ({
   entry: FileEntry;
 }) => {
   const kind = previewKind(entry.name, entry.mime);
-  const url = `${base}/file?path=${encodeURIComponent(path)}`;
+  const url = requestUrl(base, "file", path);
   const [content, setContent] = useState<{ text: string; size: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -242,18 +248,22 @@ function renderText(kind: PreviewKind, text: string, truncated: boolean): React.
 type Listing = { folder: string; entries: FileEntry[] };
 
 export const FileBrowser = ({
-  taskId,
-  jobId,
+  base,
+  rootLabel,
   path,
+  optional,
   onNavigate,
 }: {
-  taskId: string;
-  jobId: string;
-  // Folder or file shown, relative to the job folder
+  // URL of the API of the folder browsed (with its parameters, if any)
+  base: string;
+  // Name of this folder
+  rootLabel: string;
+  // Folder or file shown, relative to the folder browsed
   path: string;
+  // Folder which may be missing or empty: the whole folder is then shown
+  optional?: string;
   onNavigate: (path: string) => void;
 }) => {
-  const base = `/api/jobs/${encodeURIComponent(taskId)}/${encodeURIComponent(jobId)}`;
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -270,9 +280,7 @@ export const FileBrowser = ({
     if (known) return;
     let cancelled = false;
     const list = (folder: string) =>
-      fetch(`${base}/files?path=${encodeURIComponent(folder)}`, {
-        credentials: "same-origin",
-      });
+      fetch(requestUrl(base, "files", folder), { credentials: "same-origin" });
     (async () => {
       setError(null);
       try {
@@ -283,8 +291,19 @@ export const FileBrowser = ({
           folder = parentPath(path);
           res = await list(folder);
         }
+        const missing = path !== "" && path === optional && res.status === 404;
+        if (missing) {
+          folder = "";
+          res = await list(folder);
+        }
         if (!res.ok) throw new Error(await errorOf(res));
-        const entries: FileEntry[] = await res.json();
+        let entries: FileEntry[] = await res.json();
+        if (folder !== "" && folder === optional && entries.length === 0) {
+          folder = "";
+          res = await list(folder);
+          if (!res.ok) throw new Error(await errorOf(res));
+          entries = await res.json();
+        }
         if (!cancelled) setListing({ folder, entries });
       } catch (e) {
         if (!cancelled) {
@@ -296,13 +315,18 @@ export const FileBrowser = ({
     return () => {
       cancelled = true;
     };
-  }, [base, path, reload]);
+  }, [base, path, optional, reload]);
 
   const folder = listing?.folder ?? "";
   const selected =
     listing && path !== listing.folder
-      ? listing.entries.find((e) => joinPath(listing.folder, e.name) === path)
+      ? listing.entries.find(
+          (e) => e.kind === "file" && joinPath(listing.folder, e.name) === path,
+        )
       : undefined;
+  // The whole folder is shown instead of the optional one
+  const fallback =
+    listing !== null && path !== "" && path === optional && folder === "" && !selected;
   const crumbs = folder ? folder.split("/") : [];
 
   return (
@@ -310,7 +334,7 @@ export const FileBrowser = ({
       <div className="d-flex align-items-center">
         <Breadcrumb className="mb-0 flex-grow-1" data-testid="file-breadcrumb">
           <Breadcrumb.Item active={crumbs.length === 0} onClick={() => onNavigate("")}>
-            <i className="fa fa-folder" /> job folder
+            <i className="fa fa-folder" /> {rootLabel}
           </Breadcrumb.Item>
           {crumbs.map((name, i) => (
             <Breadcrumb.Item
@@ -338,6 +362,11 @@ export const FileBrowser = ({
         <Alert variant="danger" className="mt-2" data-testid="file-error">
           {error}
         </Alert>
+      )}
+      {fallback && (
+        <div className="text-muted small mt-2" data-testid="file-fallback">
+          No files in <code>{optional}</code>: showing the {rootLabel}
+        </div>
       )}
       {listing && (
         <div className="row mt-2">

@@ -1,6 +1,7 @@
 import React from "react";
 import Form from "react-bootstrap/Form";
 import { useAppSelector, useNavigate } from "./store";
+import { RESULTS } from "./routes";
 
 export const ExperimentSelector: React.FC = () => {
   const navigate = useNavigate();
@@ -15,7 +16,14 @@ export const ExperimentSelector: React.FC = () => {
 
   const handleChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const value = event.target.value;
-    navigate({ ...route, experiment: value === "" ? null : value, run: null, job: null });
+    navigate({
+      ...route,
+      experiment: value === "" ? null : value,
+      run: null,
+      job: null,
+      // The files of another experiment: from its results
+      path: route.view === "files" ? RESULTS : undefined,
+    });
   };
 
   // Helper to get experiment status color

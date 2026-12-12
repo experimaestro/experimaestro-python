@@ -63,6 +63,17 @@ def job_folder(provider: "StateProvider", task_id: str, job_id: str) -> Path:
     return Path(job.path)
 
 
+def run_folder(provider: "StateProvider", experiment_id: str, run_id: str) -> Path:
+    """Folder of an experiment run, where the experiment writes its files (for
+    a remote provider, in the workspace of its server)"""
+    run = next(
+        run
+        for run in provider.get_experiment_runs(experiment_id)
+        if run.run_id == run_id
+    )
+    return server_path(provider, run.workdir)
+
+
 def log_file(provider: "StateProvider", task_id: str, job_id: str, stream: str) -> Path:
     """Log file of a job stream, where the job writes it (for a remote
     provider, in the workspace of its server)"""
@@ -141,7 +152,7 @@ class ActionRun:
 
 @dataclass
 class ShownFile:
-    """A file of a job folder, as shown by its preview"""
+    """A file of a job or run folder, as shown by its preview"""
 
     #: Type of the file (None when unknown)
     mime: str | None
@@ -298,6 +309,20 @@ class UIDriver(Protocol):
 
     async def job_file(self, job_id: str, path: str) -> ShownFile:
         """Preview of a file of a job (path relative to the job folder)"""
+        ...
+
+    async def experiment_files(
+        self, experiment_id: str, folder: str = "", run_id: str | None = None
+    ) -> dict[str, str]:
+        """Files of a folder of an experiment run (relative to the run folder;
+        the current run by default), as :meth:`job_files`"""
+        ...
+
+    async def experiment_file(
+        self, experiment_id: str, path: str, run_id: str | None = None
+    ) -> ShownFile:
+        """Preview of a file of an experiment run (path relative to the run
+        folder; the current run by default)"""
         ...
 
     async def copy_job_id(self, job_id: str, *, shift: bool = False) -> str | None:

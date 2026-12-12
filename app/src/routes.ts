@@ -3,12 +3,14 @@
 //   /                                     experiments
 //   /orphans                              orphan jobs
 //   /xps/<xp>/<view>[?run=<run>]          view of an experiment (run)
+//   /xps/<xp>/files[/<path>][?run=<run>]  files of the run folder (path of a
+//                                         folder or file within it)
 //   /all/<view>                           view of all the experiments
 //   .../<view>/<task>/<job>[/logs]        job detail (details or logs tab)
 //   .../<view>/<task>/<job>/files[/<path>] files of the job folder (path of a
 //                                         folder or file within it)
 //
-// with <view> one of jobs, graph, services, actions. The route is kept in
+// with <view> one of jobs, graph, services, actions, files. The route is kept in
 // the store (state.db.route): the components navigate by dispatching
 // actions.navigate, and App keeps the browser URL in sync with it.
 
@@ -22,10 +24,11 @@ export type View =
   | "graph"
   | "orphans"
   | "services"
-  | "actions";
+  | "actions"
+  | "files";
 
 // Views shown for an experiment (or all of them)
-export type ScopedView = "tasks" | "graph" | "services" | "actions";
+export type ScopedView = "tasks" | "graph" | "services" | "actions" | "files";
 
 export type JobRoute = {
   taskId: string;
@@ -42,13 +45,19 @@ export type Route = {
   run: string | null;
   // Job whose detail is shown (tasks and graph views)
   job: JobRoute | null;
+  // Files view: the folder or file shown, relative to the run folder
+  path?: string;
 };
+
+// Where an experiment stores its results (xp.resultspath), in the run folder
+export const RESULTS = "results";
 
 const SEGMENTS: { [view in ScopedView]: string } = {
   tasks: "jobs",
   graph: "graph",
   services: "services",
   actions: "actions",
+  files: "files",
 };
 
 const VIEWS: { [segment: string]: ScopedView } = Object.fromEntries(
@@ -96,7 +105,14 @@ export function parseRoute(pathname: string, search: string): Route {
     job = { taskId: rest[1], jobId: rest[2], tab };
     if (tab === "files") job.path = rest.slice(4).join("/");
   }
-  return { view, experiment, run: experiment === null ? null : run, job };
+  const parsed: Route = {
+    view,
+    experiment,
+    run: experiment === null ? null : run,
+    job,
+  };
+  if (view === "files") parsed.path = rest.slice(1).join("/");
+  return parsed;
 }
 
 export function formatRoute(r: Route): string {
@@ -109,11 +125,10 @@ export function formatRoute(r: Route): string {
     parts.push(r.job.taskId, r.job.jobId);
     if (r.job.tab === "logs") parts.push("logs");
   }
-  if (r.job?.tab === "files") {
-    parts.push("files");
-    // The path keeps its "/"
-    parts.push(...(r.job.path ?? "").split("/").filter((p) => p !== ""));
-  }
+  // The paths keep their "/"
+  const segments = (path?: string) => (path ?? "").split("/").filter((p) => p !== "");
+  if (r.job?.tab === "files") parts.push("files", ...segments(r.job.path));
+  if (r.view === "files") parts.push(...segments(r.path));
   const path = "/" + parts.map(encodeURIComponent).join("/");
   return r.run !== null && r.experiment !== null
     ? `${path}?run=${encodeURIComponent(r.run)}`

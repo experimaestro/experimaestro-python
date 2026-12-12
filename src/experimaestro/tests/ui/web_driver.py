@@ -409,7 +409,10 @@ class WebDriver:
         return {entry["name"]: entry["kind"] for entry in response.json()}
 
     async def job_file(self, job_id: str, path: str) -> ShownFile:
-        response = self.file_response(job_id, path)
+        return self._shown_file(self.file_response(job_id, path))
+
+    @staticmethod
+    def _shown_file(response) -> ShownFile:
         response.raise_for_status()
         mime = response.headers["content-type"].split(";")[0].strip()
         try:
@@ -417,6 +420,35 @@ class WebDriver:
         except UnicodeDecodeError:
             text = None
         return ShownFile(None if mime == "application/octet-stream" else mime, text)
+
+    async def experiment_files(
+        self, experiment_id: str, folder: str = "", run_id: str | None = None
+    ) -> dict[str, str]:
+        response = self.experiment_response(
+            "files", experiment_id, path=folder, run_id=run_id
+        )
+        response.raise_for_status()
+        return {entry["name"]: entry["kind"] for entry in response.json()}
+
+    async def experiment_file(
+        self, experiment_id: str, path: str, run_id: str | None = None
+    ) -> ShownFile:
+        return self._shown_file(
+            self.experiment_response(
+                "file", experiment_id, path=path, run_id=run_id, length=1024 * 1024
+            )
+        )
+
+    def experiment_response(
+        self, request: str, experiment_id: str, run_id: str | None = None, **params
+    ):
+        """Answer of the server to a request (``files`` or ``file``) about the
+        files of an experiment run"""
+        if run_id is not None:
+            params["runId"] = run_id
+        return self.client.get(
+            f"/api/experiments/{experiment_id}/{request}", params=params
+        )
 
     def file_response(self, job_id: str, path: str, **params):
         """Answer of the server to the request of a file of a job (as the
