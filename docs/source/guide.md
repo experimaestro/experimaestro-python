@@ -8,6 +8,7 @@ throughout the documentation are defined in [Concepts](./concepts.md).
 | Goal | Page |
 |------|------|
 | Install experimaestro | [Installation](./installation.md) |
+| Know if experimaestro fits my needs | [Comparison with other tools](./comparison.md) |
 | Run my first experiment | [Tutorial](./tutorial.md) |
 | Describe parameters and nested objects | [Configurations](./experiments/config.md) |
 | Write the code of a task, and its dependencies | [Tasks](./experiments/task.md) |

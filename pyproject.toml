@@ -7,10 +7,22 @@ name = "experimaestro"
 authors = [
     {name = "Benjamin Piwowarski", email = "benjamin@piwowarski.fr"}
 ]
-description = "Experimaestro is a computer science experiment manager"
+description = "Python experiment manager for machine learning research: typed configurations, task dependencies, caching and Slurm job submission"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
-keywords = ["experiment manager"]
+keywords = [
+    "experiment manager",
+    "experiment management",
+    "machine learning",
+    "hyperparameters",
+    "reproducibility",
+    "research",
+    "slurm",
+    "hpc",
+    "workflow",
+    "job scheduler",
+    "caching",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
@@ -23,7 +35,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Distributed Computing",
 ]
 requires-python = ">=3.11.5"
 dynamic = ["version"]

@@ -10,9 +10,9 @@
 </div>
 
 
-**Experimaestro** is a Python framework designed for researchers and engineers who need to manage complex, large-scale experimental workflows without losing track of reproducibility.
+**Experimaestro** is a Python experiment manager for machine learning and other computational research. You describe experiments as typed Python configurations and tasks; it runs them in the order of their dependencies, on your machine or on a **Slurm** cluster, and never computes the same result twice.
 
-Unlike traditional schedulers, Experimaestro focuses on the **experimental logic**: how configurations relate to each other and how results are organized.
+Use it to compare models, hyperparameters, ablations or datasets when an experiment has several steps (prepare, train, evaluate) and many variants. Unlike job schedulers, it focuses on the **experimental logic**: how configurations relate to each other and how results are organized. See how it [compares with Hydra, Snakemake, MLflow, DVC and others](https://experimaestro-python.readthedocs.io/en/latest/comparison.html).
 
 
 ### Why Experimaestro?
@@ -32,7 +32,7 @@ The full documentation is at [experimaestro-python.readthedocs.io](https://exper
 - [Tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html) — the main concepts on a small example that runs in seconds (fitting a line); the [experimaestro-demo](https://github.com/experimaestro/experimaestro-demo) repository applies them to a CNN trained on MNIST.
 - [Configurations](https://experimaestro-python.readthedocs.io/en/stable/experiments/config.html) & [Tasks](https://experimaestro-python.readthedocs.io/en/stable/experiments/task.html) — define parameters, dependencies and execution logic.
 - [Launchers](https://experimaestro-python.readthedocs.io/en/stable/launchers/index.html) & [Connectors](https://experimaestro-python.readthedocs.io/en/stable/connectors/index.html) — control where and how your code runs.
-- [How it differs](https://experimaestro-python.readthedocs.io/en/stable/index.html#difference-with-other-projects) from Slurm, OAR, Comet, Sacred and other experiment managers.
+- [Comparison with other tools](https://experimaestro-python.readthedocs.io/en/latest/comparison.html) — Hydra and submitit, Snakemake, MLflow, Weights & Biases, DVC, Ray Tune, exca: when to use which.
 
 # Screenshots
 

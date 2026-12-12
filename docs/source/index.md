@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: "Experimaestro is a Python experiment manager for machine learning research: typed configurations, task dependencies, caching, Slurm job submission and monitoring."
+---
+
 # Experimaestro
 
 ```{image} ./img/icon-adaptive.svg
@@ -8,9 +14,9 @@
 
 Documentation for {{ version_badge }}
 
-**Experimaestro** is a Python framework designed for researchers and engineers who need to manage complex, large-scale experimental workflows without losing track of reproducibility.
+**Experimaestro** is a Python experiment manager for machine learning and other computational research. You describe experiments as typed Python configurations and tasks; it runs them in the order of their dependencies, on your machine or on a **Slurm** cluster, and never computes the same result twice.
 
-Unlike traditional schedulers, Experimaestro focuses on the **experimental logic**: how configurations relate to each other and how results are organized.
+Use it to compare models, hyperparameters, ablations or datasets when an experiment has several steps (prepare, train, evaluate) and many variants. Unlike job schedulers, it focuses on the **experimental logic**: how configurations relate to each other and how results are organized.
 
 ![Experimaestro TUI](./img/tui-jobs.png)
 
@@ -69,41 +75,12 @@ Experimaestro solves common pain points in research workflows by providing:
 
 ## Difference with Other Projects
 
-Experimaestro differentiates itself from traditional job scheduling software
-like [OAR](https://oar.imag.fr) and [Slurm](https://slurm.schedmd.com), which
-focus more on resource allocation than on managing experimental workflows. It
-also stands apart from other experiment management tools like
-[Comet](https://www.comet.ml), [Sacred](https://github.com/IDSIA/sacred),
-[FGLab](https://github.com/Kaixhin/FGLab), and
-[Sumatra](http://neuralensemble.org/sumatra/). For instance, Comet emphasizes
-collaboration and note-taking for machine learning experiments but is not
-open-source and focuses on single-shot experiments. Sumatra and FGLab, based on
-parameter files, offer less flexibility. Sacred, though open-source and allowing
-for pre-processing steps, doesn't support the construction of complex
-experimental plans like Experimaestro.
-
-A closer relative is [exca](https://github.com/facebookresearch/exca)
-("execute and cache seamlessly in python"), which—like Experimaestro—combines
-configuration, caching, and cluster execution. exca decorates
-[Pydantic](https://docs.pydantic.dev) model methods with `@infra.apply` to cache
-their results and submit jobs through [submitit](https://github.com/facebookincubator/submitit).
-Experimaestro goes further: it computes a unique identifier from the *full*
-configuration for automatic deduplication and reuse across runs, composes tasks
-into explicit dependency graphs and experimental plans, and abstracts execution
-through pluggable launchers (direct, Slurm) and connectors (local, SSH) with
-built-in monitoring.
-
-Experimaestro's distinct features include:
-
-1. **Comprehensive Task Composition**: It allows for the composition of types
-   and tasks within an experimental plan.
-2. **Parameter Monitoring**: Offers a clear method to monitor experimental
-   parameters using tags.
-3. **Automated Output Organization**: Efficiently manages task outputs in the
-   file system, simplifying result storage.
-4. **Imperative Experiment Definition**: Unlike other tools that define
-   experiments declaratively, Experimaestro adopts an imperative approach,
-   enhancing flexibility in complex experimental planning.
+Experimaestro builds graphs of tasks from typed Python configurations, reuses
+what was already computed, and runs the rest locally or on Slurm. Configuration
+tools (Hydra), trackers (MLflow, Weights & Biases), file-based workflows
+(Snakemake, DVC) and hyperparameter search (Ray Tune) solve related problems:
+[Comparison with other tools](./comparison.md) says when to use which, and how
+to combine them.
 
 ```{toctree}
 ---
@@ -114,6 +91,7 @@ installation
 tutorial
 concepts
 guide
+comparison
 ```
 
 ```{toctree}
