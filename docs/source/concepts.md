@@ -90,8 +90,9 @@ Launcher
   [Launchers](launchers/index.md).
 
 Connector
-: How the files and processes of a machine are accessed: locally, or over
-  SSH. See [Connectors](connectors/index.md).
+: How the files and processes of a machine are accessed. Only the local
+  connector is supported: tasks run on the machine running the experiment, or
+  through SLURM. See [Connectors](connectors/index.md).
 
 Token
 : A counter of units that limits how many jobs run at the same time. See

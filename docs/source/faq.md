@@ -12,8 +12,7 @@ For developers). If neither is available, the scheduler will fail with an
 ``OSError`` when it tries to create those links.
 
 Enable Developer Mode (recommended) or run the experiment from an elevated
-shell. SSH support is currently not functional on any platform and is unrelated
-to this requirement.
+shell.
 
 ## Controlling tasks
 

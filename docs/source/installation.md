@@ -30,7 +30,7 @@ projects](experiments/projects.md) for the layout of a project.
 |-------|--------------|-----|
 | `carbon` | `pip install "experimaestro[carbon]"` | [Carbon footprint](experiments/carbon.md) of the jobs (CodeCarbon, or Zeus on macOS) |
 | `huggingface` | `pip install "experimaestro[huggingface]"` | Saving and loading configurations on the [HuggingFace Hub](serialization.md#huggingface-integration) |
-| `ssh` | `pip install "experimaestro[ssh]"` | The [SSH connector](connectors/index.md) (alpha); not needed to monitor a remote workspace |
+| `ssh` | `pip install "experimaestro[ssh]"` | The [SSH connector](connectors/index.md#connectors), which is not supported; not needed to monitor a remote workspace |
 
 ## On a cluster
 

@@ -160,4 +160,5 @@ there is no launcher for OAR.
   [datamaestro](https://github.com/experimaestro/datamaestro).
 - **Detecting code changes**: changing the code of a task does not run it
   again.
-- **Cloud execution**: tasks run on the local machine or through Slurm.
+- **Cloud or SSH execution**: tasks run on the machine running the
+  experiment, or through Slurm.

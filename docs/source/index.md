@@ -56,7 +56,7 @@ Experimaestro solves common pain points in research workflows by providing:
 
 - 📁 **Organized by Design** Results are automatically cached in a predictable directory structure derived from task identifiers. No more "results_v2_final_fixed.pt"—your file system stays as clean as your code.
 
-- 🏗️ **Built-in Scalability** Seamlessly transition from local testing to high-performance clusters. Use **Connectors** (Local, SSH) and **Launchers** (Direct, Slurm) to run the same experimental code across different environments.
+- 🏗️ **Built-in Scalability** Seamlessly transition from local testing to high-performance clusters: **Launchers** (Direct, Slurm) run the same experimental code on your machine or on a cluster, and remote workspaces let you follow a cluster's experiments from your laptop over SSH.
 
 - 📺 **Real-time Monitoring** Track running and completed experiments as they progress, from a textual (terminal) UI or a web UI.
 

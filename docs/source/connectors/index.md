@@ -6,7 +6,7 @@ Experimaestro uses SSH for two different things, which should not be confused:
 |---|---|---|
 | What for | Monitoring and managing, from your laptop, a workspace that lives on a cluster | Running the tasks of an experiment on another machine |
 | How | The system `ssh` command (and `rsync`), with experimaestro installed on the remote host | {py:class}`~experimaestro.connectors.ssh.SshConnector`, through the `[ssh]` extra (paramiko) |
-| Status | Stable | Alpha, not functional at the moment |
+| Status | Stable | Not supported |
 
 **To run experiments on a cluster**, run `experimaestro run` *on the cluster*
 (e.g. on its login node, in a `tmux` or `screen` session): jobs are submitted to
@@ -60,7 +60,8 @@ processes on it. Launchers use one to start the jobs.
 - {py:class}`~experimaestro.connectors.local.LocalConnector`: the local
   machine (the default).
 - {py:class}`~experimaestro.connectors.ssh.SshConnector`: a remote machine
-  through SSH (alpha, not functional at the moment).
+  through SSH. **Not supported**: it does not work, and is not maintained. To
+  use a cluster, run the experiment on the cluster (see above).
 
 New connectors can be added by plugins, through the `experimaestro.connectors`
 entry point.

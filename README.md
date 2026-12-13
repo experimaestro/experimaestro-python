@@ -20,7 +20,7 @@ Use it to compare models, hyperparameters, ablations or datasets when an experim
 - **🧩 Configuration-as-Code:** Define your experiments using strongly-typed Python objects. Forget about fragile JSON/YAML files; benefit from IDE autocompletion, type checking, and recursive parameter management.
 - **🛡️ Deduplication & Reproducibility:** Every task is assigned a unique identifier based on its parameters. If you try to run the same experiment twice, Experimaestro knows—ensuring you never waste compute time on results you already have.
 - **📁 Organized by Design:** Results are automatically cached in a predictable directory structure derived from task identifiers. No more "results_v2_final_fixed.pt"—your file system stays as clean as your code.
-- **🏗️ Built-in Scalability:** Seamlessly transition from local testing to high-performance clusters. Use **Connectors** (Local, SSH) and **Launchers** (Direct, Slurm) to run the same experimental code across different environments.
+- **🏗️ Built-in Scalability:** Seamlessly transition from local testing to high-performance clusters: **Launchers** (Direct, Slurm) run the same experimental code on your machine or on a cluster, and remote workspaces let you follow a cluster's experiments from your laptop over SSH.
 - **📺 Real-time Monitoring:** Track running and completed experiments as they progress, from a textual (terminal) UI or a web UI.
 - **🌱 [Carbon Footprint](https://experimaestro-python.readthedocs.io/en/stable/experiments/carbon.html):** Track the **energy and CO₂ of your jobs**, and add them up for a whole project or group of experiments, with per-experiment and per-task details.
 
