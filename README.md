@@ -210,3 +210,9 @@ A number of libraries and tools are built around experimaestro:
 **Starting points** — [experiment-template](https://github.com/experimaestro/experiment-template) (minimal skeleton) and [experimaestro-demo](https://github.com/experimaestro/experimaestro-demo) (fuller MNIST example, also the [tutorial](https://experimaestro-python.readthedocs.io/en/stable/tutorial.html)).
 
 See the [Experimaestro projects guide](https://experimaestro-python.readthedocs.io/en/stable/experiments/projects.html) for how to structure your own project.
+
+## License
+
+Experimaestro is distributed under the GNU Lesser General Public License,
+version 3 or later ([LICENSE](LICENSE), which completes the GPL in
+[COPYING](COPYING)). Versions up to 3.1.2 were released under the GPL 3.0.
