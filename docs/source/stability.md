@@ -20,6 +20,10 @@ section, or "(beta)" in a heading) and in their docstrings.
 | [Auxiliary workspace folders](settings.md#auxiliary-folders-beta) (`backup`, `move`, `use`) | Beta | 2.4 | Replace `alt_workspaces` (removed in 3.0); a warning is logged when they are used |
 | [SLURM pilot allocations](launchers/index.md#pilot-allocations-beta) | Beta | 2.9 | |
 
+A feature leaves alpha when it is complete and reliable, and leaves beta when
+its API and on-disk formats have not needed to change for a while; the
+changelog says when.
+
 ## Not supported
 
 The [SSH connector](connectors/index.md#connectors), meant to run the tasks
@@ -27,7 +31,3 @@ of an experiment on another machine through SSH, does not work and is not
 maintained. [Remote workspaces](connectors/index.md#remote-workspaces),
 which follow and manage a cluster's experiments from your laptop over SSH,
 are stable.
-
-A feature leaves alpha when it is complete and reliable, and leaves beta when
-its API and on-disk formats have not needed to change for a while; the
-changelog says when.
