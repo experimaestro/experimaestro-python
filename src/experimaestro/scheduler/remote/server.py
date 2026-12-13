@@ -252,7 +252,8 @@ class StateProviderServer:
                 response = create_error_response(
                     request_id, INTERNAL_ERROR, str(e), {"type": type(e).__name__}
                 )
-        self._send_response(response)
+        # Traced before the answer is sent: the client may stop the server as
+        # soon as it has the answer, and the trace would then be lost
         trace.debug(
             "%s #%s %s: %.3fs, %s",
             method,
@@ -261,6 +262,7 @@ class StateProviderServer:
             time.perf_counter() - start,
             format_size(len(response)),
         )
+        self._send_response(response)
 
     def _send_response(self, response: str):
         """Send a JSON-RPC response (thread-safe)"""
