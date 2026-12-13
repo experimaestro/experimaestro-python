@@ -74,6 +74,9 @@ def test_stray_job_detection():
     with tempfile.TemporaryDirectory(prefix="xpm_stray_test_") as workdir:
         workdir_path = Path(workdir)
         experiment_id = "stray_test"
+        # The jobs submitted for real: the graceful exits leave them to the
+        # scheduler (shared by the tests), which goes on with them
+        jobs = []
 
         # Phase 1: Start experiment with value=1
         with experiment(workdir_path, experiment_id) as _:
@@ -86,6 +89,7 @@ def test_stray_job_detection():
             # Now submit for real
             task1 = ControllableTask.C(value=1)
             task1.submit()
+            jobs.append(task1.__xpm__.job)
 
             # Wait for task to start
             counter = 0
@@ -102,6 +106,7 @@ def test_stray_job_detection():
             with experiment(workdir_path, experiment_id) as _:
                 task2 = ControllableTask.C(value=2)
                 task2.submit()
+                jobs.append(task2.__xpm__.job)
 
                 # Check for stray jobs using a fresh state provider
                 provider = WorkspaceStateProvider(workdir_path)
@@ -145,25 +150,26 @@ def test_stray_job_detection():
                 # Exit gracefully to not wait for task2
                 raise GracefulExperimentExit()
         finally:
-            # Clean up: signal task2 to finish if it started
+            # The wait file of task2
             with experiment(workdir_path, experiment_id, run_mode=RunMode.DRY_RUN):
                 task2_dry = ControllableTask.C(value=2)
                 task2_dry.submit(run_mode=RunMode.DRY_RUN)
                 task2_wait = task2_dry.wait
 
-            # Release task2 whether it started or not (it may start later)
-            if not task2_wait.exists():
-                task2_wait.parent.mkdir(parents=True, exist_ok=True)
-                task2_wait.write_text("done")
-            task2_touch = task2_dry.touch
-            if task2_touch.exists():
-                # Let it end before the workspace is removed
+            # Release the tasks whether they started or not (they may start
+            # later)
+            for path in (wait_path, task2_wait):
+                if not path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("done")
+
+            # The scheduler may not even have started task2 yet: wait until it
+            # is done with the jobs (process ended, state recorded, hooks run)
+            # before the workspace is removed
+            for job in jobs:
                 wait_for(
-                    lambda: (
-                        any(task2_touch.parent.glob("*.done"))
-                        or any(task2_touch.parent.glob("*.failed"))
-                    ),
-                    "task2 to end",
+                    lambda job=job: job.settled is not None and job.settled.done(),
+                    f"{job.relpath} to settle",
                 )
 
 
