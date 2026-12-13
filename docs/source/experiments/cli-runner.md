@@ -18,8 +18,8 @@ ablations, several seeds), write a [plan](plans.md) in a Python file
 (`experimaestro run myproject/xps/penalties.py`). A YAML file can also name such a definition
 with `experiment: myproject.xps.penalties:xp` and give one configuration of
 it, e.g. the best one of the plan exported with `plan show --patch ID`: see
-[Single configurations in YAML files](plans.md#single-configurations-in-yaml-files).
-Existing YAML files can be [converted to Python](plans.md#moving-from-yaml-files).
+[Single configurations in YAML files](plans/yaml.md#single-configurations-in-yaml-files).
+Existing YAML files can be [converted to Python](plans/yaml.md#moving-from-yaml-files).
 
 It exits with code 1 if jobs failed (their log files are listed), so that
 scripts and CI jobs can tell; a failed job does not stop the others. Within
@@ -155,7 +155,7 @@ your specification, a {py:class}`~experimaestro.experiments.ConfigSpec` field
 mirrors them (`model: ConfigSpec[Model]`, given in YAML as `model:
 {hidden_dim: 256}`), and `spec.model.to_config()` builds the configuration:
 see [Specifications from
-configurations](plans.md#specifications-from-configurations) for the
+configurations](plans/specifications.md#specifications-from-configurations) for the
 options, and how plans sweep these parameters.
 
 ## Pre-experiment setup
@@ -164,7 +164,7 @@ options, and how plans sweep these parameters.
 either from a file path (`pre_experiment.py`) or from a module name
 (`mypackage.pre_experiment`, useful when the setup is shared by several
 experiments). Use it to set environment variables, configure logging, or mock
-heavy modules. An experiment defined [in Python](plans.md#experiment-definitions)
+heavy modules. An experiment defined [in Python](plans/definitions.md#experiment-definitions)
 imports the module itself, before the experiment.
 
 Mocking is worth a special mention: with

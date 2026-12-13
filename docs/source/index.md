@@ -110,13 +110,26 @@ documenting
 ```{toctree}
 ---
 maxdepth: 1
+caption: "Define plans"
+---
+experiments/plans
+experiments/plans/writing
+experiments/plans/specifications
+experiments/plans/scopes
+experiments/plans/definitions
+experiments/plans/tuning
+experiments/plans/yaml
+experiments/grid_search
+```
+
+```{toctree}
+---
+maxdepth: 1
 caption: "Run experiments"
 ---
 experiments
 experiments/plan
 experiments/cli-runner
-experiments/grid_search
-experiments/plans
 experiments/projects
 settings
 launchers/index

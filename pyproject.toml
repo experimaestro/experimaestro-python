@@ -96,6 +96,9 @@ docs = [
 huggingface = [
     "huggingface-hub>0.17",
 ]
+optuna = [
+    "optuna>=4",
+]
 ssh = [
     "paramiko>=3.3",
     "fabric>=3",
@@ -192,7 +195,7 @@ module = [
     "arpeggio.*", "codecarbon.*", "docutils.*", "huggingface_hub.*",
     "humanfriendly.*", "IPython.*", "ipywidgets.*", "lightning_fabric.*",
     "playwright.*", "psutil.*", "pynvml.*", "pyperclip.*", "pytorch_lightning.*", "rpyc.*",
-    "sortedcontainers.*", "sphobjinv.*", "torch.*", "torchmetrics.*", "tqdm.*",
+    "optuna.*", "sortedcontainers.*", "sphobjinv.*", "torch.*", "torchmetrics.*", "tqdm.*",
     "xpm_fake_module.*", "yaml.*", "zeus.*", "zeus_apple_silicon.*",
 ]
 ignore_missing_imports = true

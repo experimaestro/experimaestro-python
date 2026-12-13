@@ -17,6 +17,7 @@ throughout the documentation are defined in [Concepts](./concepts.md).
 | Launch an experiment, and do it right | [Running experiments](./experiments.md) |
 | Drive experiments from `YAML` files | [The CLI experiment runner](./experiments/cli-runner.md) |
 | Compare many parameter combinations | [Plans](./experiments/plans.md) (or [grid search in YAML files](./experiments/grid_search.md)) |
+| Search hyperparameters (random search, Optuna) | [Hyperparameter tuning](./experiments/plans/tuning.md) |
 | Lay out a project | [Experimaestro projects](./experiments/projects.md) |
 | Develop a project and its libraries, and release it | [Developing a project and its libraries together](./experiments/projects.md#developing-a-project-and-its-libraries-together) |
 | Run on a cluster | [Launchers](./launchers/index.md) |
@@ -51,6 +52,16 @@ points to a complete project.
 - [Serialization](./serialization.md): save and reload configurations.
 - [Documenting](./documenting.md): document your own configurations.
 
+## 📋 Defining plans
+
+- [Plans](./experiments/plans.md): declare the runs of an experiment (alpha,
+  recommended): [writing plans](./experiments/plans/writing.md),
+  [scopes](./experiments/plans/scopes.md),
+  [experiment definitions](./experiments/plans/definitions.md),
+  [hyperparameter tuning](./experiments/plans/tuning.md) and
+  [YAML files](./experiments/plans/yaml.md);
+  [grid search in YAML files](./experiments/grid_search.md) still works.
+
 ## ▶️ Running experiments
 
 - [Running experiments](./experiments.md): the two ways to launch an
@@ -60,8 +71,6 @@ points to a complete project.
   code, and tagging the values that vary.
 - [The CLI experiment runner](./experiments/cli-runner.md): the `YAML`
   configuration format and `experimaestro run`.
-- [Plans](./experiments/plans.md): declare the runs of an experiment (alpha,
-  recommended); [grid search in YAML files](./experiments/grid_search.md) still works.
 - [Experimaestro projects](./experiments/projects.md): how to lay out a project.
 - [Settings](./settings.md): workspaces, auxiliary folders, remote workspaces,
   and lock file permissions.

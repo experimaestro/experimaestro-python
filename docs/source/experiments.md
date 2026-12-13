@@ -99,7 +99,7 @@ something out of the code:
 Task identifiers only depend on the parameters of the tasks: moving from one form
 to the next does not run again what is already computed, as long as the tasks get
 the same values. YAML files can be
-[converted to plans](experiments/plans.md#moving-from-yaml-files).
+[converted to plans](experiments/plans/yaml.md#moving-from-yaml-files).
 
 ## Good practices
 
@@ -239,7 +239,7 @@ experimaestro --workdir /path/to/workspace workspace orphans
   [pin the libraries](experiments/projects.md#developing-a-project-and-its-libraries-together) you develop
   along with the project)
 - a plan tags the parameters its runs vary (see
-  [Tags and ids](experiments/plans.md#tags-and-ids)); the
+  [Tags and ids](experiments/plans/writing.md#tags-and-ids)); the
   [analysis](experiments/analysis.md) tools then group results by tag rather
   than by directory name
 

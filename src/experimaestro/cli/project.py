@@ -40,6 +40,10 @@ from .remote import RemoteWorkspace, SSHOptions
 
 REMOTE_FILE = "remote.yaml"
 
+#: The journals of the searches (hyperparameter tuning), never copied (nor
+#: their lock and temporary files)
+JOURNAL_SUFFIX = ".xpm-journal.jsonl"
+
 #: Default rsync options
 DEFAULT_OPTIONS = ["-az"]
 
@@ -262,8 +266,10 @@ class RemoteProject:
             return
 
         config = self.config.sync
-        # Always: --delete must not remove the outputs of the experiments
-        excludes = [f"/{REMOTE_FILE}", *config.exclude]
+        # Always: --delete must not remove the outputs of the experiments,
+        # and the journals of the searches recorded on the remote host must
+        # not be replaced by the local copies
+        excludes = [f"/{REMOTE_FILE}", f"*{JOURNAL_SUFFIX}*", *config.exclude]
         if not Path(self.config.output).is_absolute():
             excludes.append(f"/{self.config.output.removeprefix('./').rstrip('/')}/")
         options = config.options

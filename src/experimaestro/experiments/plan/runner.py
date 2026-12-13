@@ -348,11 +348,17 @@ def varying_fields(specs: list[Any], spec: Any, prefix: str = "") -> dict[str, A
 
 def _tags_line(patch: ResolvedPatch) -> str:
     in_id = set(patch.id.split(","))
-    return " ".join(
+    line = " ".join(
         text
         for k, v in patch.tags.items()
         if (text := f"{k}={_format_value(v)}") not in in_id
     )
+    if patch.open is not None:
+        tuned = ", ".join(
+            f"{patch.open.names[f.path]} ~ {f.distribution}" for f in patch.open.fields
+        )
+        line = f"{line}  tuned: {tuned}" if line else f"tuned: {tuned}"
+    return line
 
 
 def _expression_line(expression: str | None) -> list[str]:
@@ -373,6 +379,9 @@ def styled_patches(resolved: Plan, expression: str | None = None) -> Text:
         if tags := _tags_line(p):
             text.append(" " * (width - len(p.id) + 2))
             text.append(tags, style="cyan")
+    if resolved._context is not None:
+        text.append("\n")
+        text.append(resolved._context.tuning.describe(), style="dim")
     return text
 
 
@@ -503,7 +512,11 @@ def _import_experiment(definition: ExperimentDefinition) -> ExperimentDefinition
 
 
 def resolve_plan(
-    loaded: LoadedExperiment, extra_conf: list[str], patches: list[str]
+    loaded: LoadedExperiment,
+    extra_conf: list[str],
+    patches: list[str],
+    trials: int | None = None,
+    parallel: int | None = None,
 ) -> ResolvedTarget:
     """Resolves the plan of a definition, keeping only the given patches
 
@@ -516,6 +529,18 @@ def resolve_plan(
             sys.path.append(str(path))
     definition = _import_experiment(definition)
     cls = definition._spec_class()
+    if trials is not None or parallel is not None:
+        if definition.tuning is None:
+            raise click.UsageError(
+                f"{definition.id}: --trials and --parallel need a definition"
+                " with tuning=Tuning(...)"
+            )
+        changes = {"trials": trials, "parallel": parallel}
+        definition = definition.replace(
+            tuning=definition.tuning.replace(
+                **{k: v for k, v in changes.items() if v is not None}
+            )
+        )
 
     try:
         extra = None if loaded.from_yaml else command_line_patch(cls, extra_conf)
@@ -540,7 +565,7 @@ def resolve_plan(
                 f"unknown patch {', '.join(unknown)}; the patches are:\n"
                 + format_patches(resolved, expression)
             )
-        resolved = Plan(cls, [by_id[i] for i in patches])
+        resolved = Plan(cls, [by_id[i] for i in patches], context=resolved._context)
     return ResolvedTarget(definition, resolved, expression)
 
 
@@ -568,6 +593,11 @@ def prepare_definition(
     assert not isinstance(experiment, str)
     if definition.takes_plan:
         argument: Any = plan
+    elif any(p.open is not None for p in plan.patches):
+        raise click.ClickException(
+            f"{definition.id}: the plan has tuned fields, and run(helper, spec)"
+            " takes one specification: use run(helper, plan: Plan[Spec])"
+        )
     elif len(plan) > 1:
         raise click.ClickException(
             f"{definition.id}: the plan has {len(plan)} patches, and"

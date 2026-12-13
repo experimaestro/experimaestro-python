@@ -145,12 +145,15 @@ class Item:
         names: tuple[str, ...] = (),
         marks: tuple[Mark, ...] = (),
         prefix: tuple[str, ...] = (),
+        space: tuple[Any, ...] = (),
     ):
         self.cls = cls
         self.assignments = assignments
         self.names = names
         self.marks = marks
         self.prefix = prefix
+        #: The tuned fields (:class:`~.tuning.TunedField`): an open patch
+        self.space = space
 
     def evolve(
         self,
@@ -158,6 +161,7 @@ class Item:
         assignments: tuple[Assignment, ...] | None = None,
         marks: tuple[Mark, ...] | None = None,
         prefix: tuple[str, ...] | None = None,
+        space: tuple[Any, ...] | None = None,
     ) -> "Item":
         return Item(
             self.cls,
@@ -165,6 +169,7 @@ class Item:
             self.names,
             self.marks if marks is None else marks,
             self.prefix if prefix is None else prefix,
+            self.space if space is None else space,
         )
 
     @property
@@ -188,6 +193,7 @@ class Item:
             self.names + patch.names,
             self.marks + tuple(m.prefixed(self.prefix) for m in patch.marks),
             self.prefix,
+            self.space,
         )
         return apply_steps(item, patch.steps)
 
@@ -262,6 +268,7 @@ def apply_steps(item: Item, steps: Iterable[Step]) -> Item:
                     assignments=item.assignments + (step.prefixed(item.prefix),)
                 )
             case MapStep():
+                refuse_tuned(item, "map")
                 q = to_patch(step.fn(item.view()))
                 if step.named:
                     q = Patch(q.cls, flag_steps(q.steps, named=True), q.names, q.marks)
@@ -289,6 +296,17 @@ def apply_steps(item: Item, steps: Iterable[Step]) -> Item:
                 )
                 item = x.evolve(prefix=item.prefix)
     return item
+
+
+def refuse_tuned(item: Item, method: str):
+    """map, where and expand do not apply to the trials of a search (yet)"""
+    if item.space:
+        from .resolve import PlanError
+
+        raise PlanError(
+            f"{method}() cannot be applied to a tunable plan yet: apply it"
+            " before combining with tunable(...)"
+        )
 
 
 def static_assignments(steps: Iterable[Step]) -> list[Assignment]:
@@ -776,7 +794,10 @@ class Where(_Unary):
         self.pred = pred
 
     def evaluate(self, ctx: Item) -> list[Item]:
-        return [x for x in self.inner.evaluate(ctx) if self.pred(x.view())]
+        items = self.inner.evaluate(ctx)
+        for x in items:
+            refuse_tuned(x, "where")
+        return [x for x in items if self.pred(x.view())]
 
 
 class Map(_Unary):
@@ -785,7 +806,10 @@ class Map(_Unary):
         self.fn = fn
 
     def evaluate(self, ctx: Item) -> list[Item]:
-        return [x.extend(to_patch(self.fn(x.view()))) for x in self.inner.evaluate(ctx)]
+        items = self.inner.evaluate(ctx)
+        for x in items:
+            refuse_tuned(x, "map")
+        return [x.extend(to_patch(self.fn(x.view()))) for x in items]
 
 
 class Expand(_Unary):
@@ -794,11 +818,10 @@ class Expand(_Unary):
         self.fn = fn
 
     def evaluate(self, ctx: Item) -> list[Item]:
-        return [
-            y
-            for x in self.inner.evaluate(ctx)
-            for y in to_plan(self.fn(x.view())).evaluate(x)
-        ]
+        items = self.inner.evaluate(ctx)
+        for x in items:
+            refuse_tuned(x, "expand")
+        return [y for x in items for y in to_plan(self.fn(x.view())).evaluate(x)]
 
 
 class Tagged(_Unary):

@@ -2,7 +2,7 @@
 
 import copy
 from collections.abc import Iterator
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 import attr
 
@@ -15,7 +15,11 @@ from .paths import (
     path_type,
     spec_class_of,
 )
-from .resolve import ResolvedPatch
+from .plan import overlaps
+from .resolve import PlanError, ResolvedPatch
+
+if TYPE_CHECKING:
+    from .tuning import Search, Trial, TuningContext
 
 S = TypeVar("S")
 
@@ -36,16 +40,32 @@ class SpecView:
     whose value differs raises :class:`VaryingField`.
     """
 
-    def __init__(self, values: list[Any], path: tuple[str, ...], hint: str):
+    def __init__(
+        self,
+        values: list[Any],
+        path: tuple[str, ...],
+        hint: str,
+        tuned: frozenset[tuple[str, ...]] = frozenset(),
+    ):
         object.__setattr__(self, "_values", values)
         object.__setattr__(self, "_path", path)
         object.__setattr__(self, "_hint", hint)
+        object.__setattr__(self, "_tuned", tuned)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
         values = [getattr(v, name) for v in self._values]
-        return _view(values, self._path + (name,), self._hint)
+        path = self._path + (name,)
+        if self._tuned:
+            if any(path[: len(t)] == t for t in self._tuned):
+                raise VaryingField(
+                    f"{'.'.join(path)} is tuned in this scope: read it from"
+                    " the trials (iterate with each())"
+                )
+            if any(t[: len(path)] == path for t in self._tuned):
+                return SpecView(values, path, self._hint, self._tuned)
+        return _view(values, path, self._hint)
 
     def __setattr__(self, name, value):
         raise AttributeError("the specification of a scope is read-only")
@@ -91,11 +111,13 @@ class Scope(Generic[S]):
         patches: list[ResolvedPatch],
         prefix: tuple[str, ...] = (),
         fixed: dict[str, Any] | None = None,
+        context: "TuningContext | None" = None,
     ):
         self.cls = cls
         self._patches = patches
         self._prefix = prefix
         self._fixed = fixed or {}
+        self._context = context
 
     # --- Content
 
@@ -114,9 +136,18 @@ class Scope(Generic[S]):
     def spec(self) -> S:
         """Read-only view of the specification (see :class:`SpecView`)"""
         specs = self._specs()
+        tuned = self._tuned()
+        if tuned:
+            return SpecView(specs, self._prefix, "", tuned)  # type: ignore[return-value]
         if _all_equal(specs):
             return copy.deepcopy(specs[0])
         return SpecView(specs, self._prefix, "")  # type: ignore[return-value]
+
+    def _tuned(self) -> frozenset[tuple[str, ...]]:
+        """The tuned fields of the scope's open patches"""
+        return frozenset(
+            f.names for p in self._patches if p.open is not None for f in p.open.fields
+        )
 
     @property
     def tags(self) -> dict[str, Any]:
@@ -160,11 +191,21 @@ class Scope(Generic[S]):
         """
         if not paths:
             for p in self._patches:
-                yield self._sub([p], {})
+                if p.open is not None:
+                    yield from self._search(p).run(self)
+                else:
+                    yield self._sub([p], {})
             return
 
         flat = as_paths(paths)
         names = [self._names(p) for p in flat]
+        tuned = self._tuned()
+        for n in names:
+            if any(overlaps(n, t) for t in tuned):
+                raise VaryingField(
+                    f"{'.'.join(n)} is tuned: its values are only known in the"
+                    " trials (iterate with each())"
+                )
         nested = [spec_class_of(path_type(p)) is not None for p in flat]
         keys: list[tuple] = []
         groups: list[list[ResolvedPatch]] = []
@@ -184,7 +225,56 @@ class Scope(Generic[S]):
             yield self._sub(patches, fixed)
 
     def _sub(self, patches, fixed) -> "Scope[S]":
-        return Scope(self.cls, patches, self._prefix, {**self._fixed, **fixed})
+        return Scope(
+            self.cls, patches, self._prefix, {**self._fixed, **fixed}, self._context
+        )
+
+    # --- Tuning
+
+    def _search(self, patch: ResolvedPatch) -> "Search":
+        if self._context is None:
+            raise PlanError(
+                f"{patch.id} has tuned fields, but the definition has no"
+                " tuning=Tuning(...)"
+            )
+        return self._context.search(patch)
+
+    def report(self, task: Any, metric: Any) -> None:
+        """Reports the task measuring a trial (see :class:`~.tuning.Trial`)"""
+        raise PlanError(
+            "only the trials of a search are reported (the patches of a"
+            " tunable plan, iterated with each())"
+        )
+
+    def trials(self) -> "list[Trial]":
+        """The trials of the searches below this scope (so far)"""
+        return [
+            t
+            for p in self._patches
+            if p.open is not None
+            for t in self._search(p).trials
+        ]
+
+    def best(self, k: int | None = None) -> "Trial | list[Trial]":
+        """The best trial of the searches below this scope
+
+        Only the trials with a result are ranked (after the loop over the
+        trials, all of them). With ``k``, the ``k`` best ones, best first.
+        """
+        trials = self.trials()
+        if not trials:
+            raise PlanError("no search in this scope (or not iterated yet)")
+        search = trials[0].search
+        ranked = sorted(
+            (t for t in trials if t.value is not None),
+            key=lambda t: t.value,  # type: ignore[arg-type,return-value]
+            reverse=search.tuning.maximize,
+        )
+        if k is not None:
+            return ranked[:k]
+        if not ranked:
+            raise PlanError("no trial has a result")
+        return ranked[0]
 
     def __iter__(self) -> Iterator["Scope[S]"]:
         return self.each()
@@ -200,7 +290,7 @@ class Scope(Generic[S]):
         if nested is None:
             raise TypeError(f"{path} is not a nested specification field")
         patches = [p for p in self._patches if get_value(p.spec, names) is not None]
-        return Scope(nested, patches, names, dict(self._fixed))
+        return Scope(nested, patches, names, dict(self._fixed), self._context)
 
     def __repr__(self):
         return f"Scope({self.id or 'root'}, {len(self._patches)} patches)"

@@ -384,6 +384,11 @@ class experiment(BaseExperiment):
         time.sleep(3)
 
     @property
+    def experiment_base(self) -> Path:
+        """The experiment's folder (holds its runs)"""
+        return self._experiment_base
+
+    @property
     def run_mode(self):
         return self.workspace.run_mode
 

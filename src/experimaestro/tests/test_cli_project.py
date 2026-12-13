@@ -320,6 +320,26 @@ def test_sync_options(setup):
     assert not {"kept.log", "remote.yaml"} & names
 
 
+def test_sync_keeps_the_search_journals(setup):
+    """The journals of the searches are never copied, nor deleted, whatever the
+    options: the remote host keeps those of its runs"""
+    local = setup.project / "tuning" / "search-1.xpm-journal.jsonl"
+    local.parent.mkdir()
+    local.write_text("local\n")
+    remote = setup.folder / "tuning" / "search-1.xpm-journal.jsonl"
+    remote.parent.mkdir(parents=True)
+    remote.write_text("remote\n")
+    only_remote = setup.folder / "tuning" / "search-2.xpm-journal.jsonl"
+    only_remote.write_text("remote\n")
+    lock = setup.folder / "tuning" / "search-2.xpm-journal.jsonl.lock"
+    lock.touch()
+    setup.configure(options=["-a"], delete=True, include=[])
+    result = setup.xpm("run", "--sync", "there", "--run-mode", "dry_run", "xp.yaml")
+    assert result.returncode == 0, result.err
+    assert remote.read_text() == "remote\n"
+    assert only_remote.exists() and lock.exists()
+
+
 def test_dry_run(setup):
     """--dry-run explains what would be done, and changes nothing"""
     run = ("run", "--sync", "there", "--dry-run", "-c", "mode=fail", "xp.yaml")

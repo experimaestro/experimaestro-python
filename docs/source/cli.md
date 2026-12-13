@@ -203,7 +203,7 @@ module with several of them needs a `NAME`: `experimaestro plan list MODULE`
 lists them). A YAML file gives a
 single configuration (`experiment: MODULE:NAME` to run one of a definition,
 see
-[Single configurations in YAML files](experiments/plans.md#single-configurations-in-yaml-files)).
+[Single configurations in YAML files](experiments/plans/yaml.md#single-configurations-in-yaml-files)).
 
 ### run Options
 
@@ -244,9 +244,9 @@ experimaestro plan search -i xps tag:ablation   # find experiment definitions
 
 | Command | Description |
 |---------|-------------|
-| `plan list TARGET` | Print the plan's expression (as a comment), then the ids of its patches (a YAML file of a single configuration: `default`). A module with several definitions and no `NAME`: their tree (with their [parents](experiments/plans.md#hierarchy-tags-and-search)), names, ids, titles and tags |
+| `plan list TARGET` | Print the plan's expression (as a comment), then the ids of its patches (a YAML file of a single configuration: `default`). A module with several definitions and no `NAME`: their tree (with their [parents](experiments/plans/definitions.md#hierarchy-tags-and-search)), names, ids, titles and tags |
 | `plan show TARGET` | Print the plan's expression (as a comment), the shared fields, then each patch; with a single patch, a YAML file running it alone. A YAML file: its merged configuration (`--pre-yaml`, `--post-yaml`, `-c`), as JSON |
-| `plan search [TERMS…]` | Find definitions, in the current folder or under `-i ROOT` (a folder, a Python file, a module or a package; can be repeated). Terms: words, `tag:T`, `tag:k=v`, `under:a/b` (see [Hierarchy, tags and search](experiments/plans.md#hierarchy-tags-and-search)). Prints them as a tree of `MODULE:NAME`; `--flat`: one `MODULE:NAME` per line; `--json` |
+| `plan search [TERMS…]` | Find definitions, in the current folder or under `-i ROOT` (a folder, a Python file, a module or a package; can be repeated). Terms: words, `tag:T`, `tag:k=v`, `under:a/b` (see [Hierarchy, tags and search](experiments/plans/definitions.md#hierarchy-tags-and-search)). Prints them as a tree of `MODULE:NAME`; `--flat`: one `MODULE:NAME` per line; `--json` |
 
 The output is coloured when it is a terminal (and `NO_COLOR` is not set);
 `plan --color …` / `plan --no-color …` force it.
@@ -665,7 +665,7 @@ See {ref}`slurm-python-environments`.
 ### Convert YAML Files to Python
 
 The `refactor yaml-to-plan` command converts YAML experiment files (or all those of a
-folder) to Python files with [plans](experiments/plans.md#moving-from-yaml-files), and
+folder) to Python files with [plans](experiments/plans/yaml.md#moving-from-yaml-files), and
 checks that they give the same specifications:
 
 ```bash

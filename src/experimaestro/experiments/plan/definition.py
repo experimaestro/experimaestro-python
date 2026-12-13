@@ -18,6 +18,8 @@ from .scope import Plan
 if TYPE_CHECKING:
     from experimaestro.experiments.cli import ExperimentHelper
 
+    from .tuning import Tuning
+
 
 def is_empty_plan(plan: PlanExpr) -> bool:
     """True for the empty patch (the default plan of a definition)"""
@@ -164,6 +166,9 @@ class ExperimentDefinition:
     #: The experiment's tags (YAML ``tags:``)
     tags: tuple[str, ...] = ()
     pythonpath: tuple[Path, ...] = ()
+    #: How the searches of the plan (``tunable``) are run (default: the
+    #: parent's); required when the plan has tuned fields
+    tuning: "Tuning | None" = None
     #: The module where the definition was created (not an import of it)
     origin: str | None = dataclasses.field(
         default=None, init=False, compare=False, repr=False
@@ -183,8 +188,11 @@ class ExperimentDefinition:
                 object.__setattr__(self, "experiment", parent.experiment)
             if not self.paper:
                 object.__setattr__(self, "paper", parent.paper)
+            if self.tuning is None:
+                object.__setattr__(self, "tuning", parent.tuning)
             tags = tuple(dict.fromkeys(parent.tags + tags))
             pythonpath = pythonpath or parent.pythonpath
+        self._resolve_journal_folder()
         object.__setattr__(self, "tags", tags)
         object.__setattr__(self, "pythonpath", pythonpath)
         if self.experiment is None:
@@ -297,6 +305,42 @@ class ExperimentDefinition:
         """Resolves the plan (with ``extra`` combined last, right side winning)"""
         from .resolve import resolve
 
+        from .resolve import PlanError
+        from .tuning import TuningContext
+
         plan = self.full_plan if extra is None else self.full_plan >> extra
         cls = self._spec_class()
-        return Plan(cls, resolve(plan, cls, self.initial_assignments()))
+        patches = resolve(plan, cls, self.initial_assignments())
+        is_open = any(p.open is not None for p in patches)
+        if is_open and self.tuning is None:
+            raise PlanError(
+                "the plan has tuned fields (tunable): give the definition"
+                " tuning=Tuning(...)"
+            )
+        if self.tuning is not None and not is_open:
+            raise PlanError("tuning= is given, but the plan has no tunable(...)")
+        context = None
+        if self.tuning is not None:
+            context = TuningContext(self.tuning, self.journal_folder())
+        return Plan(cls, patches, context=context)
+
+    def journal_folder(self) -> Path | None:
+        """The folder of a ``Journal.folder`` (absolute, see below)"""
+        if self.tuning is None:
+            return None
+        return self.tuning.journal.path
+
+    def _resolve_journal_folder(self):
+        """Makes a relative ``Journal.folder`` relative to the module of the
+        definition (when it is created: ``replace`` keeps it)"""
+        from .tuning import Journal
+
+        if self.tuning is None or (path := self.tuning.journal.path) is None:
+            return
+        if path.is_absolute():
+            return
+        module = sys.modules.get(self.origin or "")
+        file = getattr(module, "__file__", None) if module is not None else None
+        base = Path(file).parent if file else Path.cwd()
+        tuning = self.tuning.replace(journal=Journal.folder(base / path))
+        object.__setattr__(self, "tuning", tuning)

@@ -586,6 +586,18 @@ def load_target(
     default=None,
     help="Working environment",
 )
+@click.option(
+    "--trials",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Number of trials per search (overrides the definition's tuning)",
+)
+@click.option(
+    "--parallel",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Trials running at once per search (overrides the definition's tuning)",
+)
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
 @target_options
 @click.command(cls=RichCommand)
@@ -611,6 +623,8 @@ def experiments_cli(  # noqa: C901
     watcher: str,
     polling_interval: float,
     debug: bool,
+    trials: int | None,
+    parallel: int | None,
 ):
     """Run an experiment"""
 
@@ -640,7 +654,7 @@ def experiments_cli(  # noqa: C901
             resolve_plan,
         )
 
-        resolved = resolve_plan(loaded, extra_conf, patch_ids)
+        resolved = resolve_plan(loaded, extra_conf, patch_ids, trials, parallel)
         loaded = prepare_definition(loaded, resolved, list(sys.argv))
     helper, xp_spec, xp_meta = loaded.helper, loaded.spec, loaded.metadata
     python_path, mod, xp_file = loaded.python_path, loaded.module, loaded.xp_file

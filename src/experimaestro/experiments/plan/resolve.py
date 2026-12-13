@@ -9,8 +9,8 @@ import attr
 
 from experimaestro.experiments.specification import MISSING
 
-from .paths import default_instance, get_value, leaf_paths
-from .plan import Assignment, Item, PlanExpr, _below, to_plan
+from .paths import default_instance, get_value, leaf_paths, set_value
+from .plan import Assignment, Item, PlanExpr, _below, overlaps, to_plan
 
 logger = logging.getLogger("xpm.plan")
 
@@ -33,9 +33,58 @@ class ResolvedPatch:
     assignments: list[tuple[str, Any]]
     #: Full path of each tag (short name → dotted path)
     tag_paths: dict[str, str]
+    #: A patch with tuned fields: its trials are proposed during the run
+    open: "OpenPatch | None" = None
 
     def __repr__(self):
         return f"ResolvedPatch({self.id})"
+
+
+@attr.define
+class OpenPatch:
+    """What a patch with tuned fields needs to build its trials"""
+
+    cls: type
+    item: Item
+    #: The tuned fields (TunedField)
+    fields: tuple[Any, ...]
+    #: Tag name of each tuned field (dotted path → short name)
+    names: dict[str, str]
+    #: The specification without the tuned values
+    base_spec: Any
+
+    def trial(self, n: int, values: dict[str, Any]) -> ResolvedPatch:
+        """The patch of trial n (values: dotted path → value)"""
+        assignments = list(self.item.assignments)
+        by_position = sorted(self.fields, key=lambda f: f.position, reverse=True)
+        for f in by_position:
+            assignments.insert(
+                f.position, Assignment(f.names, values[f.path], tag=True)
+            )
+        spec = default_instance(self.cls)
+        for a in assignments:
+            set_value(spec, self.cls, a.names, a.value)
+        errors = _validate(spec, self.cls)
+        if errors:
+            raise PlanError(f"trial {n}: invalid values:\n- " + "\n- ".join(errors))
+        base = self.base_patch
+        tags = dict(base.tags)
+        paths = dict(base.tag_paths)
+        for f in self.fields:
+            name = self.names[f.path]
+            tags[name] = values[f.path]
+            paths[name] = f.path
+        prefix = "" if base.id == "default" else f"{base.id},"
+        return ResolvedPatch(
+            id=f"{prefix}trial-{n}",
+            tags=tags,
+            spec=spec,
+            assignments=[(a.path, a.value) for a in assignments],
+            tag_paths=paths,
+        )
+
+    #: The resolved patch (set at resolution)
+    base_patch: Any = None
 
 
 def _validate(spec: Any, cls: type, where: str = "") -> list[str]:
@@ -134,10 +183,18 @@ def resolve(
     if not items:
         raise PlanError("the plan has no patch")
 
-    # Validation
+    # Validation (a tuned field takes an example value)
     errors = []
     for ix, item in enumerate(items):
-        for error in _validate(item.spec, cls):
+        for f in item.space:
+            for a in item.assignments[f.position :]:
+                if overlaps(a.names, f.names):
+                    errors.append(
+                        f"patch {ix + 1}: {f.path} is tuned, then assigned"
+                        f" ({a.path}): the assignment would replace the trials'"
+                        " values"
+                    )
+        for error in _validate(_example_spec(item, cls), cls):
             errors.append(f"patch {ix + 1}: {error}")
     if errors:
         raise PlanError("invalid patches:\n- " + "\n- ".join(errors))
@@ -145,7 +202,12 @@ def resolve(
     # Duplicates (the first one is kept)
     kept: list[Item] = []
     for item in items:
-        if (same := next((k for k in kept if k.spec == item.spec), None)) is not None:
+        if (
+            same := next(
+                (k for k in kept if k.spec == item.spec and k.space == item.space),
+                None,
+            )
+        ) is not None:
             logger.warning(
                 "Ignoring a patch that repeats another one: %s (same as %s)",
                 _describe(item),
@@ -158,7 +220,8 @@ def resolve(
     defaults = default_instance(cls)
     item_tags = [_item_tags(item, defaults) for item in kept]
     short = _short_names(
-        path for tags in item_tags for path, (label, _) in tags.items() if not label
+        [path for tags in item_tags for path, (label, _) in tags.items() if not label]
+        + [f.names for item in kept for f in item.space]
     )
     result: list[ResolvedPatch] = []
     for item, tags in zip(kept, item_tags):
@@ -170,15 +233,23 @@ def resolve(
             paths[name] = ".".join(path)
             if not named:
                 id_parts.append(f"{name}={_format_value(value)}")
-        result.append(
-            ResolvedPatch(
-                id=",".join(id_parts) if id_parts else "default",
-                tags=values,
-                spec=item.spec,
-                assignments=[(a.path, a.value) for a in item.assignments],
-                tag_paths=paths,
-            )
+        patch = ResolvedPatch(
+            id=",".join(id_parts) if id_parts else "default",
+            tags=values,
+            spec=item.spec,
+            assignments=[(a.path, a.value) for a in item.assignments],
+            tag_paths=paths,
         )
+        if item.space:
+            patch.open = OpenPatch(
+                cls,
+                item,
+                item.space,
+                {f.path: short[f.names] for f in item.space},
+                item.spec,
+                patch,
+            )
+        result.append(patch)
 
     seen: dict[str, int] = {}
     for ix, patch in enumerate(result):
@@ -189,6 +260,19 @@ def resolve(
             )
         seen[patch.id] = ix
     return result
+
+
+def _example_spec(item: Item, cls: type) -> Any:
+    """The specification, with an example value for each tuned field"""
+    if not item.space:
+        return item.spec
+    spec = default_instance(cls)
+    assignments = list(item.assignments)
+    for f in sorted(item.space, key=lambda f: f.position, reverse=True):
+        assignments.insert(f.position, Assignment(f.names, f.distribution.example()))
+    for a in assignments:
+        set_value(spec, cls, a.names, a.value)
+    return spec
 
 
 def _describe(item: Item) -> str:
