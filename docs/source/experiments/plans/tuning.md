@@ -148,6 +148,29 @@ Deleting one restarts its search. Committing them records the searches with
 the code: someone else running the project gets the same trials, reusing their
 jobs if they share the workspace.
 
+**What each run did.** The journal belongs to the search, shared by the runs;
+each run records in its `plan.json` (in the run folder) what it did with each
+search, updated as the search goes:
+
+```json
+"searches": [{
+  "patch": "size=small",
+  "journal": ".../tuning/size=small-3f2a….xpm-journal.jsonl",
+  "key": "3f2a…",
+  "tuning": "tuning: RandomSearch(seed=0), 40 trials and 4 in parallel per search (Journal.experiment())",
+  "state": "complete",
+  "replayed": {"events": 40, "trials": 20, "results": 20},
+  "added": {"trials": [20, 39], "results": [20, 39]},
+  "best": {"trial": "size=small,trial-27", "value": 0.412}
+}]
+```
+
+`replayed` is what the run read from the journal (events, trials and results),
+`added` the trials it proposed and the results it received (first and last
+trial numbers), `state` is `running`, `complete`, `stopped` (the loop was left
+early) or `failed`. A journal shorter than the `replayed.events` of an earlier
+run was replaced or truncated (e.g. an older version from git).
+
 :::{warning}
 `--sync` never copies the journals to the remote host, nor deletes them there,
 whatever the [sync options](../../cli.md): the journals written by the runs

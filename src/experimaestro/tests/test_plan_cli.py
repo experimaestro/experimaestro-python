@@ -45,6 +45,7 @@ def _unload_fixtures():
             "plans_fixture",
             "plans_yaml_fixture",
             "plans_grid_fixture",
+            "plans_tuning_fixture",
             "proj",
         ) or (name.startswith(("proj.", "pkg"))):
             sys.modules.pop(name, None)
@@ -289,6 +290,32 @@ def test_plan_is_recorded(run, tmp_path):
     assert [p["id"] for p in data["patches"]] == ["reference", "decay=0.1", "dim=64"]
     assert data["shared"]["seed"] == 12
     assert data["patches"][2]["tags"] == {"dim": 64}
+
+
+def test_searches_are_recorded(run, tmp_path):
+    """Each run records in its plan.json what it did with the searches"""
+
+    def searches() -> list[dict]:
+        folder = tmp_path / "workdir" / "experiments" / "search"
+        records = [
+            json.loads(path.read_text())
+            for path in sorted(folder.glob("*/plan.json"))
+            if not path.parent.is_symlink()
+        ]
+        return records[-1]["searches"]
+
+    result = run("plans_tuning_fixture:search", dry_run=False)
+    assert result.exit_code == 0, result.output
+    (first,) = searches()
+    assert first["state"] == "complete"
+    assert first["added"] == {"trials": [0, 1], "results": [0, 1]}
+
+    result = run("--trials", "3", "plans_tuning_fixture:search", dry_run=False)
+    assert result.exit_code == 0, result.output
+    (second,) = searches()
+    assert second["replayed"]["trials"] == 2
+    assert second["added"]["trials"] == [2, 2]
+    assert "3 trials" in second["tuning"]
 
 
 def test_yaml_plan_function(run, plan, tmp_path):

@@ -7,7 +7,6 @@ __lazy_modules__ = [  # PEP 810 (Python 3.15+)
 import datetime
 import importlib
 import inspect
-import json
 import logging
 import sys
 from pathlib import Path
@@ -242,10 +241,21 @@ class LoadedExperiment:
     plan_record: dict | None = None
 
 
-def write_plan_record(xp: "Experiment", record: dict | None):
-    """Writes plan.json in the run folder"""
-    if record is not None and xp.workdir is not None and Path(xp.workdir).is_dir():
-        (Path(xp.workdir) / "plan.json").write_text(json.dumps(record, indent=2))
+def write_plan_record(xp: "Experiment", record: dict | None, spec: Any = None):
+    """Writes plan.json in the run folder
+
+    With a plan holding searches (``spec``), the searches update it as they
+    run (key ``searches``).
+    """
+    from experimaestro.experiments.plan.scope import Scope
+    from experimaestro.utils.atomic import atomic_write_json
+
+    if record is None or xp.workdir is None or not Path(xp.workdir).is_dir():
+        return
+    path = Path(xp.workdir) / "plan.json"
+    atomic_write_json(path, record, indent=2)
+    if isinstance(spec, Scope) and spec._context is not None:
+        spec._context.attach(path, record)
 
 
 def merge_yaml(
@@ -762,7 +772,7 @@ def experiments_cli(  # noqa: C901
                 xp.workspace.python_path.extend(python_path)
 
                 # Run the experiment
-                write_plan_record(xp, loaded.plan_record)
+                write_plan_record(xp, loaded.plan_record, xp_spec)
                 helper.xp = xp
                 helper.run(list(args), xp_spec)
 
@@ -895,7 +905,7 @@ def experiments_cli(  # noqa: C901
                     xp.workspace.python_path.extend(python_path)
 
                     # Run the experiment
-                    write_plan_record(xp, loaded.plan_record)
+                    write_plan_record(xp, loaded.plan_record, xp_spec)
                     helper.xp = xp
 
                     helper.run(list(args), xp_spec)

@@ -222,3 +222,31 @@ def test_locked_journal(tmp_path):
         with create_file_lock(journal.with_name(journal.name + ".lock")):
             with pytest.raises(RuntimeError, match="another process"):
                 search(definition(plan, Journal.folder(folder), trials=1).resolve())
+
+
+def test_run_record(tmp_path):
+    """Each run records in its plan.json what it did with each search"""
+    folder = tmp_path / "journal"
+    plan = tunable({p.x: uniform(0, 1)})
+
+    def run_search(trials: int) -> dict:
+        record_file = tmp_path / "plan.json"
+        with TemporaryExperiment("tune", workdir=tmp_path / "ws"):
+            resolved = definition(plan, Journal.folder(folder), trials=trials).resolve()
+            assert resolved._context is not None
+            resolved._context.attach(record_file, {"definition": "tune"})
+            search(resolved)
+        (record,) = json.loads(record_file.read_text())["searches"]
+        return record
+
+    first = run_search(4)
+    assert first["state"] == "complete"
+    assert first["replayed"] == {"events": 0, "trials": 0, "results": 0}
+    assert first["added"] == {"trials": [0, 3], "results": [0, 3]}
+    assert first["journal"].endswith(".xpm-journal.jsonl")
+    assert first["best"]["trial"].startswith("trial-")
+
+    second = run_search(6)
+    assert second["replayed"] == {"events": 8, "trials": 4, "results": 4}
+    assert second["added"] == {"trials": [4, 5], "results": [4, 5]}
+    assert second["key"] == first["key"]

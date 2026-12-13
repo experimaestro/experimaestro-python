@@ -486,6 +486,22 @@ class TuningContext:
         #: The folder of a Journal.folder (resolved); None otherwise
         self.folder = folder
         self.searches: dict[int, "Search"] = {}
+        #: The run's plan.json and its content (see :meth:`attach`)
+        self.plan_file: Path | None = None
+        self.plan_record: dict | None = None
+
+    def attach(self, plan_file: Path, record: dict):
+        """Records the searches in the run's plan.json (key ``searches``)"""
+        self.plan_file, self.plan_record = plan_file, record
+
+    def save(self):
+        """Writes the run's plan.json with the state of the searches"""
+        from experimaestro.utils.atomic import atomic_write_json
+
+        if self.plan_file is None or self.plan_record is None:
+            return
+        self.plan_record["searches"] = [s.record() for s in self.searches.values()]
+        atomic_write_json(self.plan_file, self.plan_record, indent=2)
 
     def search(self, patch: "ResolvedPatch") -> "Search":
         if (search := self.searches.get(id(patch))) is None:
@@ -534,6 +550,11 @@ class Search:
         self._journal: Path | None = None
         self._lines: list[str] = []
         self._lock: Any = None
+        # What this run did (recorded in its plan.json)
+        self.replayed = {"events": 0, "trials": 0, "results": 0}
+        self.added_trials: list[int] = []
+        self.added_results: list[int] = []
+        self.state = "not started"
         self.space = {f.path: f.distribution for f in self.open.fields}
 
     # --- Identity and journal
@@ -641,20 +662,54 @@ class Search:
         # Replays the journal (locked until the search ends)
         path = self.journal_path()
         self._lock_journal(path)
+        self.state = "running"
         try:
             self._replay(driver, path, scope)
             self._open_journal(path)
+            self.context.save()
             yield from self._iterate(driver, scope)
+            self.state = "complete"
+        except GeneratorExit:
+            self.state = "stopped"
+            raise
+        except BaseException:
+            self.state = "failed"
+            raise
         finally:
+            self.context.save()
             self._journal = None
             if self._lock is not None:
                 self._lock.release()
                 self._lock = None
 
+    def record(self) -> dict:
+        """What this run did with the search (for its plan.json)"""
+        best = self.ranked()
+        path = self.journal_path() if self.tuning.journal.kind != "none" else None
+        return {
+            "patch": self.patch.id,
+            "journal": None if path is None else str(path),
+            "key": self.key,
+            "tuning": self.tuning.describe(),
+            "state": self.state,
+            "replayed": dict(self.replayed),
+            "added": {
+                "trials": _span(self.added_trials),
+                "results": _span(self.added_results),
+            },
+            "best": (
+                None
+                if not best
+                else {"trial": best[0].id, "value": self.results[best[0].n]}
+            ),
+        }
+
     def _replay(self, driver: TuningDriver, path: Path | None, scope) -> None:
         """Replays the journal to the driver (the trials, and their results)"""
         warned = False
-        for event in self._read_journal(path):
+        events = self._read_journal(path)
+        self.replayed["events"] = len(events)
+        for event in events:
             if "propose" in event:
                 fields = {f.path: f.distribution for f in self.open.fields}
                 values = {p: fields[p].decode(v) for p, v in event["values"].items()}
@@ -670,6 +725,8 @@ class Search:
             elif "tell" in event:
                 driver.tell(event["tell"], event["value"])
                 self.results[event["tell"]] = event["value"]
+                self.replayed["results"] += 1
+        self.replayed["trials"] = len(self.trials)
         if self.trials:
             logger.info(
                 "Search %s: %d trials replayed from %s",
@@ -701,6 +758,7 @@ class Search:
                 break
             values = driver.ask()
             trial = self._trial(values, scope)
+            self.added_trials.append(trial.n)
             self._write(
                 {
                     "propose": trial.n,
@@ -738,6 +796,8 @@ class Search:
             self.results[n] = value
             driver.tell(n, value)
             self._write({"tell": n, "value": value})
+            self.added_results.append(n)
+            self.context.save()
             logger.info("Search %s: %s → %s", self.patch.id, trial.id, value)
 
     # --- Results
@@ -750,6 +810,11 @@ class Search:
             key=lambda t: self.results[t.n],  # type: ignore[arg-type,return-value]
             reverse=self.tuning.maximize,
         )
+
+
+def _span(numbers: list[int]) -> list[int]:
+    """[first, last] of trial numbers ([] if none)"""
+    return [min(numbers), max(numbers)] if numbers else []
 
 
 class Trial(Scope):
