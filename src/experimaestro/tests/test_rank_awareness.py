@@ -13,6 +13,9 @@ def env():
     return instance
 
 
+# run() installs the filesystem protocol checker as a job's: in this process
+# (a test worker), it would check every later test as a job process
+@patch("experimaestro.utils.protocol_check.install_from_env")
 @patch("experimaestro.run.atexit.register")
 @patch("experimaestro.run.signal.signal")
 @patch("experimaestro.run.os.chdir")
@@ -32,6 +35,7 @@ def test_task_runner_rank_detection(
     mock_os_chdir,
     mock_signal,
     mock_atexit,
+    mock_install_protocol_check,
     env,
     tmp_path,
 ):

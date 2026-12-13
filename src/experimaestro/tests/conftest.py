@@ -175,6 +175,17 @@ def _protocol_check(request):
     start = len(check.violations)
     yield
 
+    if check.role != "experiment" or check.report_dir is not None:
+        # e.g. TaskRunner.run() called in this process: the later tests of
+        # this worker would be checked as a job process
+        role = check.role
+        check.role, check.report_dir = "experiment", None
+        pytest.fail(
+            f"The test installed the protocol checker as a {role!r} process"
+            " (mock experimaestro.utils.protocol_check.install_from_env)",
+            pytrace=False,
+        )
+
     violations = check.violations[start:] + read_reports(
         Path(os.environ[ENV_PROTOCOL_CHECK])
     )
