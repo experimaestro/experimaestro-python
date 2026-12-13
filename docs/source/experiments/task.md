@@ -414,6 +414,15 @@ class LongRunningTask(Task):
 - The {py:attr}`~experimaestro.TaskCancelled.remaining_time` attribute contains the remaining time until SIGKILL (if known from the launcher)
 :::
 
+### Removed job folder
+
+A running job checks every 10 seconds that its folder still exists
+(`XPM_JOB_FOLDER_CHECK_INTERVAL` sets the interval). If the folder was
+removed, for example with the workspace, the job can no longer write its
+results, so it is stopped: the task gets a `TaskCancelled`, as with `SIGTERM`,
+and the process is killed if it has not ended 30 seconds later. Nothing is
+written, since the folder is gone.
+
 ## Handling task events
 
 Callbacks can be registered to accomplish some actions e.g. on task completion.

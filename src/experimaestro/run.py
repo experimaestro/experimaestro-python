@@ -7,6 +7,7 @@ import signal
 import sys
 import json
 import threading
+import time
 import traceback
 from typing import TYPE_CHECKING
 from experimaestro.notifications import progress, report_eoj, start_of_job
@@ -19,6 +20,10 @@ from experimaestro.utils.atomic import atomic_write_json
 from experimaestro.utils.crashpoints import crashpoint
 from experimaestro.core.objects import ConfigInformation
 import experimaestro.taskglobals as taskglobals
+from experimaestro.taskglobals import (
+    ENV_FOLDER_CHECK_INTERVAL,
+    ENV_FOLDER_REMOVED_GRACE,
+)
 import atexit
 
 if TYPE_CHECKING:
@@ -61,6 +66,23 @@ def run(parameters: Path):
 
         # Execute the task
         task.execute()
+
+
+#: Defaults of the job folder check (see ``TaskRunner._watch_folder``)
+DEFAULT_FOLDER_CHECK_INTERVAL = 10.0
+
+DEFAULT_FOLDER_REMOVED_GRACE = 30.0
+
+
+def _env_seconds(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        logger.warning("Invalid %s value %r", name, value)
+        return default
 
 
 def rmfile(path: Path):
@@ -434,6 +456,38 @@ class TaskRunner:
         # MockJob for tracking state (loaded from status.json)
         self._mock_job: "MockJob | None" = None
 
+        # Set when the job folder was removed while the job runs: nothing
+        # can be written there any more
+        self.folder_removed = False
+
+    def _watch_folder(self, interval: float, grace: float):
+        """Stops the job when its folder is removed
+
+        A job whose folder was deleted (e.g. by ``experimaestro jobs
+        delete``, or a workspace removed by hand) can no longer publish
+        anything: it is cancelled as by SIGTERM (the task gets a
+        ``TaskCancelled``), then killed if it does not end within
+        ``grace`` seconds. The folder must be missing for two
+        checks in a row, so that a transient error (NFS) does not stop it.
+        """
+        folder = self.scriptpath.parent
+        missing = 0
+        while True:
+            time.sleep(interval)
+            if folder.is_dir():
+                missing = 0
+                continue
+            missing += 1
+            if missing < 2:
+                continue
+
+            logger.warning("The job folder %s was removed: stopping the job", folder)
+            self.folder_removed = True
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(grace)
+            logger.warning("The job did not end after its folder was removed")
+            os._exit(1)
+
     def _load_mock_job(self) -> "MockJob":
         """Load MockJob from disk for state tracking."""
         from experimaestro.scheduler.state_provider import MockJob
@@ -480,7 +534,7 @@ class TaskRunner:
             Whether the marker was written
         """
         with self._outcome_lock:
-            if self._outcome is not None:
+            if self._outcome is not None or self.folder_removed:
                 return False
             if kind == "done" and self._cancelled:
                 logger.info("Job cancelled: not marking it as done")
@@ -539,8 +593,9 @@ class TaskRunner:
         if not env.slave:
             rmfile(self.pidfile)
 
-        # Load MockJob for state tracking
-        self._mock_job = self._load_mock_job()
+        # Load MockJob for state tracking (none if the folder was removed)
+        if not self.folder_removed:
+            self._mock_job = self._load_mock_job()
 
         # Stop carbon tracking and record metrics
         if self._carbon_tracker is not None:
@@ -560,7 +615,7 @@ class TaskRunner:
                 except Exception:
                     pass
 
-            if workspace_path and self._job_start_time:
+            if workspace_path and self._job_start_time and self._mock_job:
                 _stop_carbon_tracking(
                     self._carbon_tracker,
                     self._carbon_reporter_thread,
@@ -598,7 +653,9 @@ class TaskRunner:
 
         if self.started and not env.slave:
             # Report final state: "error" if .failed exists, "done" otherwise
-            final_state = "error" if self.failedpath.exists() else "done"
+            final_state = (
+                "error" if self.folder_removed or self.failedpath.exists() else "done"
+            )
             report_eoj(final_state)
         logger.info("Finished cleanup")
 
@@ -669,7 +726,12 @@ class TaskRunner:
         Spawns a cleanup thread and raises TaskCancelled to allow the
         task to do its own cleanup if needed.
         """
-        logger.warning("SIGTERM received, initiating graceful termination")
+        if self.folder_removed:
+            message = "Job folder removed"
+            logger.warning("Job folder removed, initiating graceful termination")
+        else:
+            message = "Job terminated by SIGTERM"
+            logger.warning("SIGTERM received, initiating graceful termination")
 
         # Mark as cancelled to prevent marking as done if task catches exception
         self._cancelled = True
@@ -678,7 +740,7 @@ class TaskRunner:
         # This runs regardless of whether the task catches TaskCancelled
         cleanup_thread = threading.Thread(
             target=self._background_cleanup,
-            args=("cancelled", "Job terminated by SIGTERM"),
+            args=("cancelled", message),
             daemon=True,
         )
         self._cleanup_thread = cleanup_thread
@@ -695,7 +757,10 @@ class TaskRunner:
 
         # Raise exception to interrupt main thread
         # Task can catch this to do its own cleanup
-        raise TaskCancelled("Job cancelled by SIGTERM", remaining_time=remaining_time)
+        raise TaskCancelled(
+            "Job folder removed" if self.folder_removed else "Job cancelled by SIGTERM",
+            remaining_time=remaining_time,
+        )
 
     def run(self):
         # Test suite only: checks the filesystem protocol of this process
@@ -720,8 +785,22 @@ class TaskRunner:
         try:
             workdir = self.scriptpath.parent
             os.chdir(workdir)
-            os.getpid()
             logger.info("Working in directory %s", workdir)
+
+            # Stops the job if its folder is removed
+            threading.Thread(
+                target=self._watch_folder,
+                args=(
+                    _env_seconds(
+                        ENV_FOLDER_CHECK_INTERVAL, DEFAULT_FOLDER_CHECK_INTERVAL
+                    ),
+                    _env_seconds(
+                        ENV_FOLDER_REMOVED_GRACE, DEFAULT_FOLDER_REMOVED_GRACE
+                    ),
+                ),
+                name="xpm-folder-watch",
+                daemon=True,
+            ).start()
 
             # Identify non-zero ranks in distributed settings (SLURM, DDP, etc.)
             # A process is a slave if any distributed rank environment variable is > 0

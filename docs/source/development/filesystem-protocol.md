@@ -332,6 +332,8 @@ and by the master job process while running.
 `.failed`) **before** it releases the job lock and removes its pid file. A
 process that acquires the job lock and finds neither pid nor marker may
 therefore conclude that the previous run died.
+A job whose folder was removed while it runs publishes nothing: it stops by
+itself (see `TaskRunner._watch_folder`), and its lock went with the folder.
 
 **I3 — Markers are final and exclusive.** `.done` and `.failed` are written
 atomically with fsync; only the scheduler, under the job lock and before

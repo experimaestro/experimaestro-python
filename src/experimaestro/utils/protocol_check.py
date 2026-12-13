@@ -245,6 +245,9 @@ class ProtocolChecker:
 
     def _check_outcome(self, m: re.Match, path: str, operation: str, what: str):
         base = f"{m['dir']}/{m['name']}"
+        if not os.path.isdir(m["dir"]):
+            # The job folder was removed: no outcome can be published
+            return
         if not (os.path.exists(f"{base}.done") or os.path.exists(f"{base}.failed")):
             self._report("I2", f"{what} before .done/.failed", path, operation)
 

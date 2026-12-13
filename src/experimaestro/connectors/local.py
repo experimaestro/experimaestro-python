@@ -23,7 +23,19 @@ from . import (
 from experimaestro.tokens import Token, CounterToken
 from experimaestro.utils import logger
 from experimaestro.utils.protocol_check import ENV_PROTOCOL_CHECK
+from experimaestro.taskglobals import (
+    ENV_FOLDER_CHECK_INTERVAL,
+    ENV_FOLDER_REMOVED_GRACE,
+)
 from experimaestro.utils.psutils import aio_wait_pid
+
+#: Environment variables given to the job processes, even when the job
+#: defines its own environment
+FORWARDED_VARIABLES = (
+    ENV_PROTOCOL_CHECK,
+    ENV_FOLDER_CHECK_INTERVAL,
+    ENV_FOLDER_REMOVED_GRACE,
+)
 
 
 class PsutilProcess(Process):
@@ -174,9 +186,12 @@ class LocalProcessBuilder(ProcessBuilder):
         else:
             env = self.environ or None
 
-        # Test suite only: the job processes check the filesystem protocol
-        if env is not None and (check := os.environ.get(ENV_PROTOCOL_CHECK)):
-            env = {**env, ENV_PROTOCOL_CHECK: check}
+        # Settings read by the job process itself (the protocol check is for
+        # the test suite only)
+        if env is not None:
+            for name in FORWARDED_VARIABLES:
+                if (value := os.environ.get(name)) is not None:
+                    env = {**env, name: value}
 
         cwd = str(self.workingDirectory) if self.workingDirectory else None
 

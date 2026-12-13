@@ -6,6 +6,13 @@ if TYPE_CHECKING:
     from experimaestro.carbon.base import BaseCarbonTracker
     from experimaestro.core.objects import Config
 
+#: Seconds between two checks that the job folder still exists (read by the
+#: job process, see ``TaskRunner._watch_folder``)
+ENV_FOLDER_CHECK_INTERVAL = "XPM_JOB_FOLDER_CHECK_INTERVAL"
+
+#: Seconds left to a task to end once its folder was removed
+ENV_FOLDER_REMOVED_GRACE = "XPM_JOB_FOLDER_REMOVED_GRACE"
+
 
 class LauncherInformation:
     """Minimal launcher information available during task execution.

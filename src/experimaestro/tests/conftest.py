@@ -24,6 +24,10 @@ from experimaestro.connectors import Process  # noqa: E402
 # Set shorter poll interval for tests (before any imports that read it)
 os.environ.setdefault("XPM_POLL_INTERVAL_MAX", "5.0")
 
+# Test jobs stop soon after their folder is removed: a test that ends before
+# its jobs (failure, timeout) leaves no process behind
+os.environ.setdefault("XPM_JOB_FOLDER_CHECK_INTERVAL", "1.0")
+
 
 class MockProcess(Process):
     """Mock process for testing that immediately returns success.
