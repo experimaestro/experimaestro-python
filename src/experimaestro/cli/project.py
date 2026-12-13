@@ -18,6 +18,7 @@ __lazy_modules__ = [  # PEP 810 (Python 3.15+)
 import datetime
 import json
 import os
+import queue
 import re
 import shlex
 import subprocess
@@ -575,7 +576,13 @@ class RunFollower:
         self.returncode: int | None = None
         self._stop_requested = False
         self._stop_sent = False
-        self._condition = threading.Condition()
+        # Ctrl+C interrupts wait(), so it does not wait on a Condition: one
+        # interrupted while its lock is released fails to release it again
+        # ("cannot release un-acquired lock") instead of raising
+        # KeyboardInterrupt. The lock is only held to read or change the
+        # state, and the changes are signalled through a queue.
+        self._lock = threading.Lock()
+        self._changes: queue.SimpleQueue[None] = queue.SimpleQueue()
         self._thread = threading.Thread(target=self._read, daemon=True)
         self._thread.start()
 
@@ -592,13 +599,13 @@ class RunFollower:
             reader.feed(data)
         reader.close()
         code = self.process.wait()
-        with self._condition:
+        with self._lock:
             self.returncode = code
             self.ended = True
-            self._condition.notify_all()
+        self._changes.put(None)
 
     def _on_event(self, event: dict) -> None:
-        with self._condition:
+        with self._lock:
             match event.get("event"):
                 case "runner":
                     # From the start script: the process started by nohup
@@ -616,7 +623,7 @@ class RunFollower:
                     self.started = True
                 case "stopped":
                     self.stopped = True
-            self._condition.notify_all()
+        self._changes.put(None)
 
     def _send_stop(self) -> None:
         if self._stop_sent or not isinstance(self.pid, int):
@@ -631,7 +638,7 @@ class RunFollower:
 
     def stop(self) -> None:
         """Asks the run to stop (only done if its experiment has not started)"""
-        with self._condition:
+        with self._lock:
             self._stop_requested = True
             if self.ready:
                 self._send_stop()
@@ -640,13 +647,18 @@ class RunFollower:
         """Waits until the run has ended (returns True) or, with ``detach``,
         until its experiment has started (returns False)"""
         deadline = time.monotonic() + self.DETACH_TIMEOUT
-        with self._condition:
-            while not self.ended:
+        while True:
+            with self._lock:
+                if self.ended:
+                    break
                 if detach and (
                     self.started or (not self.ready and time.monotonic() > deadline)
                 ):
                     return False
-                self._condition.wait(1.0)
+            try:
+                self._changes.get(timeout=1.0)
+            except queue.Empty:
+                pass
         self._thread.join()
         return True
 
