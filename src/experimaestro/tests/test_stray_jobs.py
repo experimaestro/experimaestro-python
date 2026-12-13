@@ -56,9 +56,6 @@ class ControllableTask(Task):
             time.sleep(0.1)
 
 
-MAX_WAIT_ITERATIONS = 50  # 5 seconds max wait
-
-
 def test_stray_job_detection():
     """Test that a running job becomes stray when experiment is relaunched with different params.
 
@@ -92,12 +89,7 @@ def test_stray_job_detection():
             jobs.append(task1.__xpm__.job)
 
             # Wait for task to start
-            counter = 0
-            while not touch_path.exists():
-                time.sleep(0.1)
-                counter += 1
-                if counter >= MAX_WAIT_ITERATIONS:
-                    raise AssertionError("Timeout waiting for task1 to start")
+            wait_for(touch_path.exists, "task1 to start")
 
             raise GracefulExperimentExit()
 
@@ -189,12 +181,7 @@ def test_running_state_detection():
             task.submit()
 
             # Wait for task to start
-            counter = 0
-            while not touch_path.exists():
-                time.sleep(0.1)
-                counter += 1
-                if counter >= MAX_WAIT_ITERATIONS:
-                    raise AssertionError("Timeout waiting for task to start")
+            wait_for(touch_path.exists, "task to start")
 
             # Create a fresh provider to check the running state
             provider = WorkspaceStateProvider(workdir_path)
@@ -244,12 +231,7 @@ def test_completed_job_not_stray():
             task.submit()
 
             # Wait for task to start
-            counter = 0
-            while not touch_path.exists():
-                time.sleep(0.1)
-                counter += 1
-                if counter >= MAX_WAIT_ITERATIONS:
-                    raise AssertionError("Timeout waiting for task to start")
+            wait_for(touch_path.exists, "task to start")
 
             # Signal to finish immediately
             with open(wait_path, "w") as f:
@@ -266,12 +248,7 @@ def test_completed_job_not_stray():
             task2.submit()
 
             # Wait for task2 to start
-            counter = 0
-            while not touch_path2.exists():
-                time.sleep(0.1)
-                counter += 1
-                if counter >= MAX_WAIT_ITERATIONS:
-                    raise AssertionError("Timeout waiting for task2 to start")
+            wait_for(touch_path2.exists, "task2 to start")
 
             # Now check that the first job is NOT stray (it's completed)
             provider = WorkspaceStateProvider(workdir_path)
