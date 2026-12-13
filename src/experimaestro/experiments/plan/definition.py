@@ -303,10 +303,7 @@ class ExperimentDefinition:
 
     def resolve(self, extra: PlanExpr | None = None) -> Plan:
         """Resolves the plan (with ``extra`` combined last, right side winning)"""
-        from .resolve import resolve
-
-        from .resolve import PlanError
-        from .tuning import TuningContext
+        from .resolve import PlanError, resolve
 
         plan = self.full_plan if extra is None else self.full_plan >> extra
         cls = self._spec_class()
@@ -321,6 +318,8 @@ class ExperimentDefinition:
             raise PlanError("tuning= is given, but the plan has no tunable(...)")
         context = None
         if self.tuning is not None:
+            from .tuning import TuningContext
+
             context = TuningContext(self.tuning, self.journal_folder())
         return Plan(cls, patches, context=context)
 
@@ -333,12 +332,12 @@ class ExperimentDefinition:
     def _resolve_journal_folder(self):
         """Makes a relative ``Journal.folder`` relative to the module of the
         definition (when it is created: ``replace`` keeps it)"""
-        from .tuning import Journal
-
         if self.tuning is None or (path := self.tuning.journal.path) is None:
             return
         if path.is_absolute():
             return
+        from .tuning import Journal
+
         module = sys.modules.get(self.origin or "")
         file = getattr(module, "__file__", None) if module is not None else None
         base = Path(file).parent if file else Path.cwd()
