@@ -9,9 +9,30 @@ if ! test -d "$XPM_SLURM_DIR"; then
     exit 1
 fi
 
+if test -f "$XPM_SLURM_DIR/sacct.fail"; then
+    echo "sacct: error: Problem talking to the database" 1>&2
+    exit 1
+fi
+
+# Jobs asked for (e.g. ",12,34,")
+jobids=""
+for arg in "$@"; do
+    case "$arg" in
+        --jobs=*) jobids=",${arg#--jobs=},";;
+    esac
+done
 
 find "$XPM_SLURM_DIR/jobs" -name "*.start" | while read name; do
     jobid=${name%.start}
+    if test -n "$jobids"; then
+        case "$jobids" in
+            *",$(basename $jobid),"*) ;;
+            *) continue;;
+        esac
+    elif test -f "$jobid.yesterday"; then
+        # Like real SLURM, only list the jobs of the current day by default
+        continue
+    fi
     sf="$jobid.status"
     timeout_marker="$jobid.timeout"
     if test -f "$sf"; then

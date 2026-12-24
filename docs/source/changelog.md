@@ -12,6 +12,8 @@
 - The web UI has a separate menu for the pages about an experiment; the *Tasks*
   page is now called *Jobs* (same URL).
 - `SlurmLauncher` accepts `priority`.
+- SLURM jobs that end just before midnight are not waited for forever anymore,
+  and the jobs are still followed after an error of `sacct`.
 - [Stray jobs](cli.md#cleaning-up): an experiment has none until its latest run
   has ended normally, and the running jobs of deleted experiments are stray.
 

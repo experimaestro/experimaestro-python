@@ -4,6 +4,7 @@ import math
 import threading
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Iterable
 from typing import (
     Any,
     TYPE_CHECKING,
@@ -299,6 +300,47 @@ class SlurmJobState:
         return f"{self.slurm_state} ({self.start}-{self.end})"
 
 
+class SacctError(RuntimeError):
+    """sacct ended with an error: the state of the jobs is unknown"""
+
+
+def _sacct(
+    launcher: "SlurmLauncher", jobids: Iterable[str] | None = None
+) -> dict[str, SlurmJobState]:
+    """States of SLURM jobs from the accounting, by job ID
+
+    :param jobids: the jobs to look for, whenever they ran. Without them, sacct
+        only lists the jobs of the current day: a job that ended before midnight
+        is not there.
+    :raises SacctError: if sacct fails
+    """
+    builder = launcher.connector.processbuilder()
+    builder.command = [f"{launcher.binpath}/sacct", "-n", "-p"]
+    if jobids is not None:
+        builder.command.append("--jobs=" + ",".join(jobids))
+    builder.command.append("--format=JobID,State,Start,End")
+    handler = OutputCaptureHandler()
+    builder.detach = False
+    builder.stdout = Redirect.pipe(handler)
+    builder.environ = launcher.launcherenv
+    process = builder.start()
+    output = handler.output.decode("utf-8")
+    if code := process.wait():
+        raise SacctError(f"sacct failed with code {code}")
+
+    states: dict[str, SlurmJobState] = {}
+    for line in output.splitlines():
+        line = line.strip()
+        if line:
+            try:
+                jobid, state, start, end, *_ = line.split("|")
+                states[jobid] = SlurmJobState(state, start, end)
+                logger.debug("Parsed line: %s", line)
+            except ValueError:
+                logger.error("Could not parse line %s", line)
+    return states
+
+
 class SlurmProcessWatcher(threading.Thread):
     """Process that calls sacct at regular interval to check job status"""
 
@@ -310,6 +352,9 @@ class SlurmProcessWatcher(threading.Thread):
         self.launcher = launcher
         self.count = 0  # Will be incremented to 1 by first get() call
         self.jobs: dict[str, SlurmJobState] = {}
+        # IDs of the jobs asked for (protected by updating_jobs): looked for by
+        # ID when sacct does not list them
+        self.requested: set[str] = set()
 
         self.cv = ThreadingCondition()
         self.fetched_event = threading.Event()
@@ -367,6 +412,11 @@ class SlurmProcessWatcher(threading.Thread):
         finally:
             SlurmProcessWatcher.release(watcher)
 
+    def _request(self, jobid: str):
+        """Follow this job, even when it is not one of the current day"""
+        with self.updating_jobs:
+            self.requested.add(jobid)
+
     def getjob(self, jobid, timeout=None, *, wait_for_update: bool = True):
         """Get job state from the watcher (blocking).
 
@@ -376,6 +426,8 @@ class SlurmProcessWatcher(threading.Thread):
             wait_for_update: If True (default), wait for the next poll cycle.
                 If False, return current cached data immediately after first fetch.
         """
+        self._request(jobid)
+
         # Ensures that we have fetched at least once
         self.fetched_event.wait()
 
@@ -403,6 +455,8 @@ class SlurmProcessWatcher(threading.Thread):
         Returns:
             SlurmJobState or None if job not found
         """
+        self._request(jobid)
+
         # If already fetched, return immediately
         if self.fetched_event.is_set():
             with self.updating_jobs:
@@ -438,6 +492,7 @@ class SlurmProcessWatcher(threading.Thread):
 
         Returns an asyncio.Event that will be set when the job finishes.
         """
+        self._request(jobid)
         event = loop.create_future()
         with self.async_waiters_lock:
             if jobid not in self.async_waiters:
@@ -452,6 +507,7 @@ class SlurmProcessWatcher(threading.Thread):
 
         Returns an asyncio.Future that will be set on next state update.
         """
+        self._request(jobid)
         future = loop.create_future()
         with self.async_waiters_lock:
             if jobid not in self.async_state_waiters:
@@ -540,57 +596,76 @@ class SlurmProcessWatcher(threading.Thread):
                 ", ".join(cancel_ids),
             )
 
+    def _fetch_jobs(self) -> dict[str, SlurmJobState]:
+        """Ask SLURM for the state of the jobs
+
+        The jobs of the current day are listed; those asked for that are not
+        there (e.g. ended before midnight) are then looked for by ID.
+        """
+        jobs = _sacct(self.launcher)
+
+        with self.updating_jobs:
+            old_jobs = self.jobs
+            missing = self.requested - jobs.keys()
+
+        # The state of a finished job does not change: no need to ask again
+        for jobid in list(missing):
+            old = old_jobs.get(jobid)
+            if old and old.finished():
+                jobs[jobid] = old
+                missing.remove(jobid)
+
+        if missing:
+            logger.debug("Jobs not listed by sacct, asking for them: %s", missing)
+            try:
+                found = _sacct(self.launcher, sorted(missing))
+            except SacctError as e:
+                logger.warning("Could not get the state of %s: %s", missing, e)
+                found = old_jobs
+            jobs.update({jobid: found[jobid] for jobid in missing & found.keys()})
+
+        # Carry forward reason from previous poll
+        for jobid, state in jobs.items():
+            old = old_jobs.get(jobid)
+            if old and old.reason:
+                state.reason = old.reason
+        return jobs
+
+    def _poll(self):
+        """Update the state of the jobs"""
+        logger.debug("Checking SLURM state with sacct")
+        jobs = self._fetch_jobs()
+        with self.updating_jobs:
+            self.jobs = jobs
+
+        # Check pending jobs via squeue to get reasons
+        pending_ids = [
+            jid for jid, js in self.jobs.items() if js.slurm_state == "PENDING"
+        ]
+        if pending_ids:
+            try:
+                self._check_pending_reasons(pending_ids)
+            except Exception:
+                # (e.g. no squeue command): the jobs are still followed
+                logger.warning(
+                    "Could not get the reasons why SLURM jobs are pending",
+                    exc_info=True,
+                )
+
+        self.last_check_time = datetime.now()
+
     def run(self):
         while self.count > 0:
-            builder = self.launcher.connector.processbuilder()
-            builder.command = [
-                f"{self.launcher.binpath}/sacct",
-                "-n",
-                "-p",
-                "--format=JobID,State,Start,End",
-            ]
-            handler = OutputCaptureHandler()
-            builder.detach = False
-            builder.stdout = Redirect.pipe(handler)
-            builder.environ = self.launcher.launcherenv
-            logger.debug("Checking SLURM state with sacct")
-            process = builder.start()
-
-            with self.updating_jobs:
-                old_jobs = self.jobs
-                self.jobs = {}
-                output = handler.output.decode("utf-8")
-                for line in output.split("\n"):
-                    line = line.strip()
-                    if line:
-                        try:
-                            jobid, state, start, end, *_ = line.split("|")
-                            new_state = SlurmJobState(state, start, end)
-                            # Carry forward reason from previous poll
-                            old = old_jobs.get(jobid)
-                            if old and old.reason:
-                                new_state.reason = old.reason
-                            self.jobs[jobid] = new_state
-                            logger.debug("Parsed line: %s", line)
-                        except ValueError:
-                            logger.error("Could not parse line %s", line)
-            process.kill()
-
-            # Check pending jobs via squeue to get reasons
-            pending_ids = [
-                jid for jid, js in self.jobs.items() if js.slurm_state == "PENDING"
-            ]
-            if pending_ids:
-                try:
-                    self._check_pending_reasons(pending_ids)
-                except Exception:
-                    # (e.g. no squeue command): the jobs are still followed
-                    logger.warning(
-                        "Could not get the reasons why SLURM jobs are pending",
-                        exc_info=True,
-                    )
-
-            self.last_check_time = datetime.now()
+            try:
+                self._poll()
+            except Exception:
+                # The thread must go on, or the jobs would be waited for
+                # forever: the last known states are kept until the next poll
+                logger.warning(
+                    "Could not get the state of the SLURM jobs, trying again in %ss",
+                    self.launcher.interval,
+                    exc_info=True,
+                )
 
             # Notify async waiters for finished jobs
             self._notify_async_waiters()
@@ -636,28 +711,13 @@ class SlurmProcessWatcher(threading.Thread):
 def _sacct_job(launcher: "SlurmLauncher", jobid: str) -> SlurmJobState | None:
     """State of a SLURM job from the accounting (None if unknown)
 
-    Unlike the watcher (which lists the jobs of the current day), the job is
-    asked for by its ID: sacct then looks for it whenever it ran.
+    The job is asked for by its ID: sacct then looks for it whenever it ran.
     """
-    builder = launcher.connector.processbuilder()
-    builder.command = [
-        f"{launcher.binpath}/sacct",
-        "-n",
-        "-p",
-        f"--jobs={jobid}",
-        "--format=JobID,State,Start,End",
-    ]
-    handler = OutputCaptureHandler()
-    builder.detach = False
-    builder.stdout = Redirect.pipe(handler)
-    builder.environ = launcher.launcherenv
-    builder.start().wait()
-    for line in handler.output.decode("utf-8").splitlines():
-        fields = line.strip().split("|")
-        # The job itself (not its steps, e.g. <jobid>.batch)
-        if len(fields) >= 4 and fields[0] == str(jobid):
-            return SlurmJobState(*fields[1:4])
-    return None
+    try:
+        return _sacct(launcher, [str(jobid)]).get(str(jobid))
+    except SacctError as e:
+        logger.warning("Could not get the state of SLURM job %s: %s", jobid, e)
+        return None
 
 
 class BatchSlurmProcess(Process):

@@ -394,6 +394,67 @@ def test_slurm_watcher_reuse_after_cleanup(slurmlauncher: SlurmLauncher):
     assert p.wait() == 0
 
 
+def _job_ended_yesterday(launcher: SlurmLauncher, jobid: str, code: int = 0):
+    """A job that sacct only reports when asked for its ID"""
+    jobs = launcher.binpath.parent / "slurm" / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / f"{jobid}.yesterday").touch()
+    (jobs / f"{jobid}.status").write_text(str(code))
+    (jobs / f"{jobid}.start").write_text("2000-01-01T23:00:00")
+
+
+@pytest.mark.timeout(30)
+def test_slurm_ended_before_midnight(slurmlauncher: SlurmLauncher):
+    """The end of a job that sacct does not list anymore is seen (#334)"""
+    _job_ended_yesterday(slurmlauncher, "yesterday-ok")
+    _job_ended_yesterday(slurmlauncher, "yesterday-failed", code=1)
+
+    assert BatchSlurmProcess(slurmlauncher, "yesterday-ok").wait() == 0
+    failed = BatchSlurmProcess(slurmlauncher, "yesterday-failed")
+    assert asyncio.run(failed.aio_wait()) == 1
+
+    # Asked for without waiting (e.g. the pilots)
+    with SlurmProcessWatcher.get(slurmlauncher) as watcher:
+        while not (state := watcher.getjob("yesterday-ok", wait_for_update=False)):
+            time.sleep(0.01)
+        assert state.finished()
+        # Still known after the next polls
+        for _ in range(3):
+            assert watcher.getjob("yesterday-ok").finished()
+
+
+@pytest.mark.timeout(30)
+def test_slurm_watcher_survives_errors(slurmlauncher: SlurmLauncher):
+    """The watcher goes on (with the states it knows) when sacct fails or cannot
+    be started"""
+    _job_ended_yesterday(slurmlauncher, "known")
+    _job_ended_yesterday(slurmlauncher, "unknown")
+    sacct = slurmlauncher.binpath / "sacct"
+    moved = slurmlauncher.binpath / "sacct.moved"
+    fail = slurmlauncher.binpath.parent / "slurm" / "sacct.fail"
+
+    with SlurmProcessWatcher.get(slurmlauncher) as watcher:
+        while not watcher.getjob("known"):
+            pass
+
+        fail.touch()
+        try:
+            for _ in range(3):
+                assert watcher.getjob("known").finished()
+        finally:
+            fail.unlink()
+
+        sacct.rename(moved)
+        try:
+            for _ in range(3):
+                assert watcher.getjob("known").finished()
+        finally:
+            moved.rename(sacct)
+
+        assert watcher.is_alive()
+        assert BatchSlurmProcess(slurmlauncher, "unknown").wait() == 0
+
+
 def test_slurm_rejection_recorded(tmp_path: Path):
     """A job SLURM refuses to start: the reason is kept in the .failed marker
     written by the scheduler, and shown in the job details"""
